@@ -12,6 +12,7 @@ import {
   type QueryInterpreter,
   type QueryMonthRow,
   quotaExceededText,
+  RESTRICTED_LINE,
   type SenderMembership,
   UNIT_NOT_FOUND_TEXT,
   type WhatsappQuery,
@@ -729,7 +730,7 @@ describe("consultas da E12b", () => {
     expect(text).toContain("Açougue, 01/12 a 10/12, Centro:");
     expect(text).toContain("R$ 500,00");
     expect(text).toContain(
-      "https://app.test/lancamentos?from=2026-12-01&to=2026-12-10&unitIds=unit-1&supplierId=s-1",
+      "https://app.test/lancamentos?from=2026-12-01&to=2026-12-10&type=expense&unitIds=unit-1&supplierId=s-1",
     );
     expect(calls.records).toEqual([expect.objectContaining({ queryKind: "by_supplier" })]);
   });
@@ -796,6 +797,177 @@ describe("consultas da E12b", () => {
     });
     await handlers.freeForm(context, { text: SECRET, usage: [] });
     expect(calls.itemTotal[0]).toMatchObject({ type: "expense", itemId: "c-eq" });
+  });
+});
+
+describe("consultas da E12b: homônimos, links e sensível", () => {
+  const category = (
+    id: string,
+    name: string,
+    extra: { kind?: string; isSensitive?: boolean; parentId?: string | null } = {},
+  ) => ({ id, name, kind: "expense", isSensitive: false, parentId: null, ...extra });
+  const MANAGER = { role: "manager" as const, allUnits: false, unitIds: [UNIT] };
+  const homonyms = [
+    category("c-vendas", "Vendas", { kind: "revenue" }),
+    category("c-rb", "Bebidas", { kind: "revenue", parentId: "c-vendas" }),
+    category("c-eb", "Bebidas"),
+  ];
+  const byCategory = (item: string | null, type: "revenue" | "expense" | null = null) => ({
+    query: "by_category" as const,
+    item,
+    type,
+    period: { kind: "this_month" as const },
+    unit: { kind: "current" as const },
+  });
+
+  it("homônimos aparecem com rótulos distintos na pergunta de volta", async () => {
+    const { handlers, context, calls } = setup({
+      query: byCategory("bebidas"),
+      catalog: { categories: homonyms as never },
+    });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    const text = calls.replies[0]?.text ?? "";
+    expect(calls.replies[0]?.purpose).toBe("question");
+    expect(text).toContain("- Bebidas (Vendas, receita)");
+    expect(text).toContain("- Bebidas (despesa)");
+    expect(text.split("\n").filter((line) => line === "- Bebidas")).toEqual([]);
+  });
+
+  it("responder com o rótulo listado dá o relatório daquele item", async () => {
+    const { handlers, context, calls } = setup({
+      query: byCategory("Bebidas (Vendas, receita)"),
+      catalog: { categories: homonyms as never },
+      itemTotal: () => 12000,
+    });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    expect(calls.replies[0]?.purpose).toBe("report");
+    expect(calls.itemTotal[0]).toMatchObject({ itemId: "c-rb", type: "revenue" });
+    expect(calls.replies[0]?.text).toContain("Bebidas (Vendas, receita), 01/12 a 10/12, Centro:");
+    expect(calls.records).toEqual([expect.objectContaining({ queryKind: "by_category" })]);
+  });
+
+  it("fornecedores homônimos: o rótulo com o apelido resolve", async () => {
+    const suppliers = [
+      { id: "s-1", name: "Atacadão", aliases: ["Ataca Centro"] },
+      { id: "s-2", name: "Atacadão", aliases: [] },
+    ];
+    const ask = setup({
+      query: {
+        query: "by_supplier",
+        item: "atacadão",
+        period: { kind: "this_month" },
+        unit: { kind: "current" },
+      },
+      catalog: { suppliers: suppliers as never },
+    });
+    await ask.handlers.freeForm(ask.context, { text: SECRET, usage: [] });
+    expect(ask.calls.replies[0]?.text).toContain("- Atacadão (Ataca Centro)");
+    expect(ask.calls.replies[0]?.text).toContain("- Atacadão (1)");
+    const answer = setup({
+      query: {
+        query: "by_supplier",
+        item: "Atacadão (1)",
+        period: { kind: "this_month" },
+        unit: { kind: "current" },
+      },
+      catalog: { suppliers: suppliers as never },
+    });
+    await answer.handlers.freeForm(answer.context, { text: SECRET, usage: [] });
+    expect(answer.calls.itemTotal[0]).toMatchObject({ itemId: "s-2" });
+    expect(answer.calls.replies[0]?.purpose).toBe("report");
+  });
+
+  it("link da categoria citada não leva subcategoria escondida de quem não vê folha", async () => {
+    const { handlers, context, calls } = setup({
+      sender: MANAGER,
+      query: byCategory("Carnes"),
+      catalog: {
+        categories: [
+          category("c-carnes", "Carnes"),
+          category("c-frango", "Frango", { parentId: "c-carnes" }),
+          category("c-gorjeta", "Gorjeta", { parentId: "c-carnes", isSensitive: true }),
+          category("c-extra", "Extra", { parentId: "c-gorjeta" }),
+        ] as never,
+      },
+    });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    const text = calls.replies[0]?.text ?? "";
+    expect(text).toContain("categoryIds=c-carnes&categoryIds=c-frango");
+    expect(text).not.toContain("c-gorjeta");
+    expect(text).not.toContain("c-extra");
+  });
+
+  it("links do ranking e do item levam o tipo", async () => {
+    const withRows = setup({
+      query: byCategory(null),
+      catalog: { categories: [category("c-carnes", "Carnes")] as never },
+      breakdownRows: [{ key: "c-carnes", amountCents: 1000 }],
+    });
+    await withRows.handlers.freeForm(withRows.context, { text: SECRET, usage: [] });
+    expect(withRows.calls.replies[0]?.text).toContain(
+      "https://app.test/lancamentos?from=2026-12-01&to=2026-12-10&type=expense&unitIds=unit-1",
+    );
+    const channel = setup({
+      query: {
+        query: "by_sales_channel",
+        item: "ifood",
+        period: { kind: "this_month" },
+        unit: { kind: "current" },
+      },
+      catalog: { salesChannels: [{ id: "ch-1", name: "iFood", aliases: [] }] as never },
+    });
+    await channel.handlers.freeForm(channel.context, { text: SECRET, usage: [] });
+    expect(channel.calls.replies[0]?.text).toContain(
+      "https://app.test/lancamentos?from=2026-12-01&to=2026-12-10&type=revenue&unitIds=unit-1&salesChannelId=ch-1",
+    );
+  });
+
+  it("gerente sem VER_FOLHA: total do item exclui sensíveis no período e na comparação e avisa", async () => {
+    const { handlers, context, calls } = setup({
+      sender: MANAGER,
+      query: byCategory("Carnes"),
+      catalog: { categories: [category("c-carnes", "Carnes")] as never },
+      itemTotal: () => 5000,
+    });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    expect(calls.itemTotal).toHaveLength(2);
+    expect(calls.itemTotal.map((c) => c.excludeSensitive)).toEqual([true, true]);
+    expect(calls.replies[0]?.text).toContain(RESTRICTED_LINE);
+  });
+
+  it("gerente sem VER_FOLHA: evolução exclui sensíveis e avisa", async () => {
+    const { handlers, context, calls } = setup({
+      sender: MANAGER,
+      query: { query: "evolution", period: { kind: "unspecified" }, unit: { kind: "current" } },
+    });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    expect(calls.monthly.map((c) => c.excludeSensitive)).toEqual([true]);
+    expect(calls.replies[0]?.text).toContain(RESTRICTED_LINE);
+  });
+
+  it("gerente sem VER_FOLHA: preço de insumo exclui sensíveis e avisa", async () => {
+    const { handlers, context, calls } = setup({
+      sender: MANAGER,
+      query: {
+        query: "item_price",
+        item: "arroz",
+        period: { kind: "unspecified" },
+        unit: { kind: "current" },
+      },
+      priceResult: {
+        quantityUnit: "kg",
+        purchases: [],
+        minCents: 0,
+        maxCents: 0,
+        avgCents: 0,
+        matchedCount: 0,
+        otherUnitCount: 0,
+        withoutQuantityCount: 0,
+      },
+    });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    expect(calls.itemPrices.map((c) => c.excludeSensitive)).toEqual([true]);
+    expect(calls.replies[0]?.text).toContain(RESTRICTED_LINE);
   });
 });
 

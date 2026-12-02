@@ -112,15 +112,20 @@ function withUnits(params: URLSearchParams, unitIds: readonly string[]): URLSear
   return params;
 }
 
-/** Link da lista de lançamentos com período, unidades e, se houver, o filtro do item. */
+/**
+ * Link da lista de lançamentos com período, unidades e, se houver, o tipo e o filtro do item: a
+ * lista do painel bate com a resposta.
+ */
 export function entriesLink(
   appUrl: string,
   period: Period,
   unitIds: readonly string[] = [],
-  filter?: { param: string; ids: readonly string[] },
+  filter?: { type?: EntryKindFilter; param?: string; ids?: readonly string[] },
 ): string {
-  const params = withUnits(new URLSearchParams({ from: period.from, to: period.to }), unitIds);
-  if (filter) for (const id of filter.ids) params.append(filter.param, id);
+  const params = new URLSearchParams({ from: period.from, to: period.to });
+  if (filter?.type) params.set("type", filter.type);
+  withUnits(params, unitIds);
+  if (filter?.param) for (const id of filter.ids ?? []) params.append(filter.param, id);
   return `${appUrl}/lancamentos?${params.toString()}`;
 }
 
@@ -129,13 +134,26 @@ function dashboardLink(appUrl: string, period: Period, unitIds: readonly string[
   return `${appUrl}/dashboard?${params.toString()}`;
 }
 
-/** A categoria e as subcategorias dela: o filtro do painel compara o id exato. */
-function categoryWithDescendants(catalog: CatalogSnapshot, rootId: string): string[] {
+/**
+ * A categoria e as subcategorias dela que a pessoa vê: o filtro do painel compara o id exato, e
+ * nenhum id escondido (sensível) vai no link.
+ */
+function categoryWithDescendants(
+  catalog: CatalogSnapshot,
+  rootId: string,
+  visibleIds: ReadonlySet<string>,
+): string[] {
   const ids = [rootId];
   for (let i = 0; i < ids.length; i += 1) {
     const parent = ids[i];
     for (const category of catalog.categories) {
-      if (category.parentId === parent && !ids.includes(category.id)) ids.push(category.id);
+      if (
+        category.parentId === parent &&
+        visibleIds.has(category.id) &&
+        !ids.includes(category.id)
+      ) {
+        ids.push(category.id);
+      }
     }
   }
   return ids;
@@ -156,7 +174,8 @@ export async function dimensionBranch(
     canSeePayroll: scope.canSeePayroll,
     type,
   });
-  const nameOf = new Map(items.map((item) => [item.id, item.name]));
+  // Rótulo único de cada opção: homônimos aparecem distintos no ranking e nas perguntas.
+  const nameOf = new Map(items.map((item) => [item.id, item.label]));
   const noun = NOUNS[dimension];
 
   if (query.item === null) {
@@ -175,7 +194,7 @@ export async function dimensionBranch(
           amountCents: row.amountCents,
         })),
         restricted: excludeSensitive,
-        panelLink: entriesLink(scope.appUrl, period, scope.unitIds),
+        panelLink: entriesLink(scope.appUrl, period, scope.unitIds, { type }),
       }),
     };
   }
@@ -183,17 +202,15 @@ export async function dimensionBranch(
   // Categoria citada sem tipo casa nas de receita e nas de despesa; o tipo vem do `kind` dela.
   const candidates =
     query.query === "by_category" && query.type === null
-      ? [
-          ...items,
-          ...queryCatalogItems(scope.catalog, "category", {
-            canSeePayroll: scope.canSeePayroll,
-            type: "revenue",
-          }),
-        ]
+      ? queryCatalogItems(scope.catalog, "category", {
+          canSeePayroll: scope.canSeePayroll,
+          type: null,
+        })
       : items;
   const match: ItemMatch = matchCatalogItem(candidates, query.item);
   if (match.kind === "ambiguous") {
-    const names = match.options.slice(0, AMBIGUOUS_MAX_OPTIONS).map((item) => item.name);
+    // O rótulo listado é o que a resposta casa como exato (DD-46).
+    const names = match.options.slice(0, AMBIGUOUS_MAX_OPTIONS).map((item) => item.label);
     return { kind: "ask", question: itemQuestionText("ambiguous", noun, names) };
   }
   if (match.kind === "not_found") {
@@ -211,7 +228,13 @@ export async function dimensionBranch(
   if (dimension === "category") {
     const category = scope.catalog.categories.find((c) => c.id === item.id);
     type = category?.kind === "revenue" ? "revenue" : "expense";
-    filterIds = categoryWithDescendants(scope.catalog, item.id);
+    const visibleIds = new Set(
+      queryCatalogItems(scope.catalog, "category", {
+        canSeePayroll: scope.canSeePayroll,
+        type: null,
+      }).map((c) => c.id),
+    );
+    filterIds = categoryWithDescendants(scope.catalog, item.id, visibleIds);
   }
   const [currentCents, previousCents] = await Promise.all([
     scope.queries.itemTotal(scope.tenantId, { ...base, period, type, itemId: item.id }),
@@ -225,7 +248,7 @@ export async function dimensionBranch(
   return {
     kind: "report",
     text: itemTotalText({
-      itemLabel: item.name,
+      itemLabel: item.label,
       period,
       comparison,
       unitLabel: scope.unitLabel,
@@ -233,6 +256,7 @@ export async function dimensionBranch(
       previousCents,
       restricted: excludeSensitive,
       panelLink: entriesLink(scope.appUrl, period, scope.unitIds, {
+        type,
         param: FILTER_PARAMS[dimension],
         ids: filterIds,
       }),
