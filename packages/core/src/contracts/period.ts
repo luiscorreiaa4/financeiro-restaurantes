@@ -25,14 +25,14 @@ export interface Period {
   readonly to: BusinessDate;
 }
 
-interface DateParts {
+export interface DateParts {
   readonly year: number;
   readonly month: number;
   readonly day: number;
 }
 
 // Toda a conta é feita sobre o texto AAAA-MM-DD: sem `Date`, sem fuso (RNF13.R4).
-function parts(date: BusinessDate): DateParts {
+export function parts(date: BusinessDate): DateParts {
   if (!isBusinessDate(date)) throw new RangeError("invalid business date");
   return {
     year: Number(date.slice(0, 4)),
@@ -41,7 +41,7 @@ function parts(date: BusinessDate): DateParts {
   };
 }
 
-function format({ year, month, day }: DateParts): BusinessDate {
+export function format({ year, month, day }: DateParts): BusinessDate {
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
@@ -49,30 +49,34 @@ function isLeapYear(year: number): boolean {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 }
 
-function daysInMonth(year: number, month: number): number {
+export function daysInMonth(year: number, month: number): number {
   if (month === 2) return isLeapYear(year) ? 29 : 28;
   return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
 }
 
 /** Desloca o mês, sem mexer no dia. */
-function shiftMonth(year: number, month: number, months: number): { year: number; month: number } {
+export function shiftMonth(
+  year: number,
+  month: number,
+  months: number,
+): { year: number; month: number } {
   const index = year * 12 + (month - 1) + months;
   return { year: Math.floor(index / 12), month: (index % 12) + 1 };
 }
 
-function previousDay({ year, month, day }: DateParts): DateParts {
+export function previousDay({ year, month, day }: DateParts): DateParts {
   if (day > 1) return { year, month, day: day - 1 };
   const previous = shiftMonth(year, month, -1);
   return { ...previous, day: daysInMonth(previous.year, previous.month) };
 }
 
-function subtractDays(date: DateParts, days: number): DateParts {
+export function subtractDays(date: DateParts, days: number): DateParts {
   let current = date;
   for (let step = 0; step < days; step += 1) current = previousDay(current);
   return current;
 }
 
-function wholeMonth(year: number, month: number): Period {
+export function wholeMonth(year: number, month: number): Period {
   return {
     from: format({ year, month, day: 1 }),
     to: format({ year, month, day: daysInMonth(year, month) }),
@@ -126,7 +130,7 @@ export const COMPARISON_KINDS = ["previous_period", "previous_year", "none"] as 
 export type ComparisonKind = (typeof COMPARISON_KINDS)[number];
 
 // Número de dias desde 0000-03-01 (calendário gregoriano), só para contar dias entre datas.
-function dayNumber({ year, month, day }: DateParts): number {
+export function dayNumber({ year, month, day }: DateParts): number {
   const y = month <= 2 ? year - 1 : year;
   const era = Math.floor(y / 400);
   const yearOfEra = y - era * 400;
