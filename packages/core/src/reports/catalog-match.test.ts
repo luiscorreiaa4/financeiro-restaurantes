@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { CatalogSnapshot } from "../entry/catalog";
 import { matchCatalogItem, queryCatalogItems, queryWords } from "./catalog-match";
 
-const item = (id: string, name: string, aliases: string[] = []) => ({ id, name, aliases });
+const item = (id: string, name: string, aliases: string[] = [], label = name) => ({
+  id,
+  name,
+  aliases,
+  label,
+});
 
 const empty: CatalogSnapshot = {
   categories: [],
@@ -112,5 +117,122 @@ describe("queryCatalogItems", () => {
     expect(
       queryCatalogItems(c, "payment_method", { canSeePayroll: true, type: "revenue" }),
     ).toHaveLength(1);
+  });
+  it("subcategoria cuja mãe não está no retrato some para quem não vê folha", () => {
+    const c: CatalogSnapshot = {
+      ...empty,
+      categories: [
+        { id: "c1", name: "Carnes", kind: "expense", isSensitive: false },
+        { id: "c9", name: "Gorjeta", kind: "expense", isSensitive: false, parentId: "sumiu" },
+      ],
+    };
+    const visible = (canSeePayroll: boolean) =>
+      queryCatalogItems(c, "category", { canSeePayroll, type: "expense" }).map((i) => i.name);
+    expect(visible(false)).toEqual(["Carnes"]);
+    expect(visible(true)).toEqual(["Carnes", "Gorjeta"]);
+  });
+});
+
+describe("rótulos de homônimos", () => {
+  const labels = (c: CatalogSnapshot, dimension: "category" | "supplier", type: null | "expense") =>
+    queryCatalogItems(c, dimension, { canSeePayroll: false, type }).map((i) => [i.id, i.label]);
+
+  it("sem homônimo o rótulo é o nome", () => {
+    const c: CatalogSnapshot = {
+      ...empty,
+      categories: [{ id: "c1", name: "Carnes", kind: "expense", isSensitive: false }],
+    };
+    expect(labels(c, "category", null)).toEqual([["c1", "Carnes"]]);
+  });
+  it("mesmo nome em receita e despesa leva a mãe e o tipo", () => {
+    const c: CatalogSnapshot = {
+      ...empty,
+      categories: [
+        { id: "v", name: "Vendas", kind: "revenue", isSensitive: false },
+        { id: "rb", name: "Bebidas", kind: "revenue", isSensitive: false, parentId: "v" },
+        { id: "eb", name: "Bebidas", kind: "expense", isSensitive: false },
+      ],
+    };
+    expect(labels(c, "category", null)).toEqual([
+      ["v", "Vendas"],
+      ["rb", "Bebidas (Vendas, receita)"],
+      ["eb", "Bebidas (despesa)"],
+    ]);
+    // O rótulo não muda com o filtro de tipo: a resposta à pergunta casa do mesmo jeito.
+    expect(labels(c, "category", "expense")).toEqual([["eb", "Bebidas (despesa)"]]);
+  });
+  it("subcategorias com o mesmo nome levam a mãe", () => {
+    const c: CatalogSnapshot = {
+      ...empty,
+      categories: [
+        { id: "m1", name: "Carnes", kind: "expense", isSensitive: false },
+        { id: "m2", name: "Bebidas", kind: "expense", isSensitive: false },
+        { id: "o1", name: "Outros", kind: "expense", isSensitive: false, parentId: "m1" },
+        { id: "o2", name: "outros", kind: "expense", isSensitive: false, parentId: "m2" },
+      ],
+    };
+    expect(labels(c, "category", "expense").slice(2)).toEqual([
+      ["o1", "Outros (Carnes)"],
+      ["o2", "outros (Bebidas)"],
+    ]);
+  });
+  it("categoria escondida não entra na conta dos homônimos", () => {
+    const c: CatalogSnapshot = {
+      ...empty,
+      categories: [
+        { id: "s", name: "Bônus", kind: "expense", isSensitive: true },
+        { id: "b", name: "Bônus", kind: "expense", isSensitive: false },
+      ],
+    };
+    expect(labels(c, "category", "expense")).toEqual([["b", "Bônus"]]);
+  });
+  it("fornecedores homônimos levam um apelido próprio ou um número", () => {
+    const c: CatalogSnapshot = {
+      ...empty,
+      suppliers: [
+        { id: "a1", name: "Atacadão", aliases: ["Atacadão", "Ataca Centro"] },
+        { id: "a2", name: "Atacadao", aliases: [] },
+        { id: "a3", name: "Atacadão", aliases: [] },
+        { id: "z", name: "Zé Hortifrúti", aliases: ["Zé"] },
+      ],
+    };
+    expect(labels(c, "supplier", null)).toEqual([
+      ["a1", "Atacadão (Ataca Centro)"],
+      ["a2", "Atacadao (1)"],
+      ["a3", "Atacadão (2)"],
+      ["z", "Zé Hortifrúti"],
+    ]);
+  });
+  it("responder com o rótulo listado casa só aquele item; o nome sozinho continua ambíguo", () => {
+    const c: CatalogSnapshot = {
+      ...empty,
+      categories: [
+        { id: "v", name: "Vendas", kind: "revenue", isSensitive: false },
+        { id: "rb", name: "Bebidas", kind: "revenue", isSensitive: false, parentId: "v" },
+        { id: "eb", name: "Bebidas", kind: "expense", isSensitive: false },
+      ],
+    };
+    const items = queryCatalogItems(c, "category", { canSeePayroll: false, type: null });
+    const bare = matchCatalogItem(items, "bebidas");
+    expect(bare.kind).toBe("ambiguous");
+    if (bare.kind === "ambiguous") {
+      expect(bare.options.map((o) => o.label)).toEqual([
+        "Bebidas (Vendas, receita)",
+        "Bebidas (despesa)",
+      ]);
+    }
+    expect(matchCatalogItem(items, " bebidas (vendas, RECEITA) ")).toMatchObject({
+      kind: "ok",
+      item: { id: "rb" },
+    });
+    expect(matchCatalogItem(items, "Bebidas (despesa)")).toMatchObject({
+      kind: "ok",
+      item: { id: "eb" },
+    });
+    // As palavras do rótulo também servem: "bebidas vendas".
+    expect(matchCatalogItem(items, "bebidas vendas")).toMatchObject({
+      kind: "ok",
+      item: { id: "rb" },
+    });
   });
 });
