@@ -760,6 +760,27 @@ describe("consultas da E12b", () => {
     expect(calls.replies[0]?.text).toContain("categoryIds=c-vendas&categoryIds=c-salao");
   });
 
+  it("categoria de receita citada sem tipo soma como receita", async () => {
+    const { handlers, context, calls } = setup({
+      query: {
+        query: "by_category",
+        item: "marmita",
+        type: null,
+        period: { kind: "this_month" },
+        unit: { kind: "current" },
+      },
+      catalog: {
+        categories: [
+          category("c-marmita", "Marmita", { kind: "revenue" }),
+          category("c-carnes", "Carnes"),
+        ] as never,
+      },
+    });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    expect(calls.itemTotal[0]).toMatchObject({ type: "revenue", itemId: "c-marmita" });
+    expect(calls.replies[0]?.purpose).toBe("report");
+  });
+
   it("categoria de investimento citada soma como despesa", async () => {
     const { handlers, context, calls } = setup({
       query: {

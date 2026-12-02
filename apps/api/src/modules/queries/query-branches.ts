@@ -180,7 +180,18 @@ export async function dimensionBranch(
     };
   }
 
-  const match: ItemMatch = matchCatalogItem(items, query.item);
+  // Categoria citada sem tipo casa nas de receita e nas de despesa; o tipo vem do `kind` dela.
+  const candidates =
+    query.query === "by_category" && query.type === null
+      ? [
+          ...items,
+          ...queryCatalogItems(scope.catalog, "category", {
+            canSeePayroll: scope.canSeePayroll,
+            type: "revenue",
+          }),
+        ]
+      : items;
+  const match: ItemMatch = matchCatalogItem(candidates, query.item);
   if (match.kind === "ambiguous") {
     const names = match.options.slice(0, AMBIGUOUS_MAX_OPTIONS).map((item) => item.name);
     return { kind: "ask", question: itemQuestionText("ambiguous", noun, names) };
