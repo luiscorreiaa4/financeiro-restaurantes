@@ -32,8 +32,6 @@ export interface LlmToolDefinition {
   readonly description: string;
   /** Schema Zod da entrada; precisa ser um objeto. */
   readonly schema: z.ZodType;
-  /** Uso estrito: a API garante nome e entrada conforme o schema (a validação completa segue no Zod). */
-  readonly strict?: boolean;
 }
 
 export interface LlmToolRequest {
@@ -174,7 +172,6 @@ export function createAnthropicLlmClient(apiKey: string): LlmClient {
           name: tool.name,
           description: tool.description,
           input_schema: toInputSchema(tool.schema),
-          ...(tool.strict === undefined ? {} : { strict: tool.strict }),
         })),
         tool_choice: { type: "auto" },
         output_config: { effort: "low" },

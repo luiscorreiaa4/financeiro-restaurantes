@@ -3,7 +3,13 @@ import { describe, expect, it } from "vitest";
 import { EVAL_CONTEXT } from "./context";
 import { CASE_CATEGORIES, type EvalCase, loadDataset, parseDataset } from "./dataset";
 import { loadQueryDataset, parseQueryDataset } from "./query-dataset";
-import { compareToBaseline, compareToQueryBaseline, GATED_METRICS, suiteVerdict } from "./report";
+import {
+  compareToBaseline,
+  compareToQueryBaseline,
+  formatQueryMetrics,
+  GATED_METRICS,
+  suiteVerdict,
+} from "./report";
 import {
   aggregate,
   aggregateQuery,
@@ -621,6 +627,12 @@ describe("evals do interpretador de consultas (E12a)", () => {
     ]);
     expect(metrics.itemAccuracy).toBe(0.5);
     expect(aggregateQuery([scoreQueryCase(queryCase, observed(), META)]).itemAccuracy).toBeNull();
+  });
+
+  it("formatQueryMetrics mostra item e tipo, e n/a sem casos", () => {
+    const withItem = aggregateQuery([scoreQueryCase(queryCase, observed(), META)]);
+    expect(formatQueryMetrics(withItem)).toContain("item e tipo: n/a");
+    expect(formatQueryMetrics({ ...withItem, itemAccuracy: 0.5 })).toContain("item e tipo: 50.0%");
   });
 
   it("o dataset cobre as seis consultas novas", () => {

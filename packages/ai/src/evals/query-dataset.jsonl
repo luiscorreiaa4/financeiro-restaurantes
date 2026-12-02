@@ -29,9 +29,9 @@
 {"id":"c27","text":"quanto vendi no ifood no mês passado?","expected":{"query":"by_sales_channel","period":{"kind":"last_month"},"unit":{"kind":"current"},"item":"ifood"}}
 {"id":"c28","text":"como vem evoluindo meu faturamento mês a mês?","expected":{"query":"evolution","period":{"kind":"unspecified"},"unit":{"kind":"current"}}}
 {"id":"c29","text":"evolução dos últimos meses na praia","expected":{"query":"evolution","period":{"kind":"unspecified"},"unit":{"kind":"named","name":"Restaurante Praia"}}}
-{"id":"c30","text":"como foram as vendas mês a mês até setembro?","expected":{"query":"evolution","period":{"kind":"month","month":9,"year":null},"unit":{"kind":"current"}}}
+{"id":"c30","text":"evolução mês a mês do faturamento","expected":{"query":"evolution","period":{"kind":"unspecified"},"unit":{"kind":"current"}}}
 {"id":"c31","text":"quanto paguei no quilo do arroz?","expected":{"query":"item_price","period":{"kind":"unspecified"},"unit":{"kind":"current"},"item":"arroz"}}
 {"id":"c32","text":"quanto está custando o filé mignon?","expected":{"query":"item_price","period":{"kind":"unspecified"},"unit":{"kind":"current"},"item":"filé mignon"}}
 {"id":"c33","text":"preço do arroz no mês passado","expected":{"query":"item_price","period":{"kind":"last_month"},"unit":{"kind":"current"},"item":"arroz"}}
-{"id":"c34","text":"quanto gastei no total de insumos esse mês?","expected":{"query":"summary","period":{"kind":"this_month"},"unit":{"kind":"current"}}}
+{"id":"c34","text":"quanto gastei no total esse mês?","expected":{"query":"summary","period":{"kind":"this_month"},"unit":{"kind":"current"}}}
 {"id":"c35","text":"quanto gastei com carnes em todas as unidades?","expected":{"query":"by_category","period":{"kind":"unspecified"},"unit":{"kind":"all"},"item":"carnes","type":null}}

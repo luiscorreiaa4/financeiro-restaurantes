@@ -336,7 +336,7 @@ export interface QueryMetrics {
   readonly queryAccuracy: number | null;
   readonly periodAccuracy: number | null;
   readonly unitAccuracy: number | null;
-  /** Informativa: item e tipo certos, só nos casos que os trazem; nula sem casos (E12b). */
+  /** Item e tipo certos, só nos casos que os trazem; nula sem casos. Protegida e conta no `exact` (E12b). */
   readonly itemAccuracy: number | null;
   readonly avgCostUsdMicros: number;
   readonly latencyP50Ms: number;

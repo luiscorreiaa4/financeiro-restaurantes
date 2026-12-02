@@ -43,7 +43,10 @@ describe("createClaudeQueryInterpreter", () => {
       "preco_insumo",
       "perguntar",
     ]);
-    expect(request?.tools.every((tool) => tool.strict === true)).toBe(true);
+    // Sem strict: o tool use estrito aceita no máximo 16 parâmetros com tipo união (anyOf) somando
+    // todos os schemas da requisição ("Schema complexity limits", structured outputs em
+    // platform.claude.com). Estas ferramentas passam disso e a API devolveria 400.
+    expect(request?.tools.some((tool) => "strict" in tool)).toBe(false);
   });
 
   it("por_categoria com item vira by_category", async () => {
