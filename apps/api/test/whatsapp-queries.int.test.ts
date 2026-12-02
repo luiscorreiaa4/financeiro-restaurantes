@@ -4,6 +4,7 @@ import {
   createFakeQueryInterpreter,
 } from "@app/ai";
 import {
+  changeOf,
   DEFAULT_USAGE_LIMITS,
   type ExtractedEntry,
   type ExtractionResult,
@@ -881,9 +882,14 @@ describe("consultas novas pelo WhatsApp (E12b, RF20)", () => {
     const augSql = await sqlCategoryTotal(bebidas, MATRIZ, aug, `${year}-08-31`);
     expect([septSql, augSql]).toEqual([45000, 30000]);
     expect(amounts(lines[1] ?? "")).toEqual([septSql, augSql]);
-    // (45000 - 30000) / 30000 = +50,0%
+    // A variação sai dos totais do SQL independente: (setembro - agosto) / agosto.
     // Em setembro o período vai até hoje e agosto compara o mesmo trecho.
-    expect(lines[1]).toMatch(/\(\+50,0% sobre 01\/08 a \d{2}\/08: /);
+    const { changePermille } = changeOf(septSql, augSql, "money");
+    if (changePermille === null) throw new Error("variação sem base");
+    const abs = Math.abs(changePermille);
+    const variation = `${changePermille < 0 ? "-" : "+"}${Math.floor(abs / 10)},${abs % 10}%`;
+    expect(lines[1]).toContain(`(${variation} sobre 01/08 a `);
+    expect(lines[1]).toMatch(/ sobre 01\/08 a \d{2}\/08: /);
     expect(lineCount(reply?.text)).toBeLessThanOrEqual(12);
     expect(await quotaRows()).toEqual(["by_category"]);
   });
@@ -984,6 +990,90 @@ describe("consultas novas pelo WhatsApp (E12b, RF20)", () => {
     expect(w.interpreter.calls[1]?.text).not.toContain("Complete os lançamentos");
     expect(await questionStatus(asked.id)).toEqual(["answered"]);
     expect(await quotaRows()).toEqual(["by_category"]);
+  });
+
+  it("homônimos: a pergunta lista rótulos distintos e a resposta com o rótulo dá o relatório", async () => {
+    // Subcategoria de receita "Bebidas" (em Vendas) ao lado da categoria de despesa "Bebidas".
+    const revenueBebidas = uuidv7();
+    await db.admin.query(
+      `insert into categories (id, tenant_id, parent_id, name, kind, nature, dre_group, requires_quantity)
+       select $1, $2, id, 'Bebidas', kind, nature, dre_group, false from categories where id = $3`,
+      [revenueBebidas, DEMO, vendas],
+    );
+    try {
+      const today = todayDate();
+      await insertEntry({ on: today, cents: 4200, type: "revenue", category: revenueBebidas });
+      await insertEntry({ on: today, cents: 9100, category: bebidas });
+      const label = "Bebidas (Vendas, receita)";
+      const w = world({
+        extractions: [{ result: queryIntent }],
+        queries: [
+          { result: { kind: "query", query: byCategory("bebidas") } },
+          { result: { kind: "query", query: byCategory(label) } },
+        ],
+      });
+      const asked = await w.say(OWNER, "quanto deu bebidas este mês?");
+      const question = await lastReply();
+      expect(question?.purpose).toBe("question");
+      const options = (question?.text ?? "").split("\n").filter((l) => l.startsWith("- "));
+      expect(options).toContain(`- ${label}`);
+      expect(options).toContain("- Bebidas (despesa)");
+      expect(options).not.toContain("- Bebidas");
+      expect(new Set(options).size).toBe(options.length);
+
+      await w.say(OWNER, label);
+      const reply = await lastReply();
+      expect(reply?.purpose).toBe("report");
+      const lines = (reply?.text ?? "").split("\n");
+      expect(lines[0]).toMatch(/^Bebidas \(Vendas, receita\), /);
+      expect(amounts(lines[1] ?? "")[0]).toBe(4200);
+      expect(reply?.text).toContain("type=revenue");
+      expect(await questionStatus(asked.id)).toEqual(["answered"]);
+      expect(await quotaRows()).toEqual(["by_category"]);
+    } finally {
+      await db.admin.query("delete from entries");
+      await db.admin.query("delete from categories where id = $1", [revenueBebidas]);
+    }
+  });
+
+  it("gerente sem VER_FOLHA: preço de item que só está na folha não mostra fornecedor nem valor", async () => {
+    await insertEntry({
+      on: addDays(todayDate(), -3),
+      cents: 7770,
+      description: "Uniforme bordado",
+      quantity: 3,
+      quantityUnit: "un",
+      supplier: distribuidora,
+      category: salarios,
+    });
+    const priceQuery: WhatsappQuery = {
+      query: "item_price",
+      period: { kind: "unspecified" },
+      unit: current,
+      item: "uniforme bordado",
+    };
+    const w = world({
+      extractions: [{ result: queryIntent }, { result: queryIntent }],
+      queries: [
+        { result: { kind: "query", query: priceQuery } },
+        { result: { kind: "query", query: priceQuery } },
+      ],
+    });
+    await w.say(MANAGER, "quanto paguei no uniforme bordado?");
+    const reply = await lastReply();
+    const text = reply?.text ?? "";
+    expect(reply?.purpose).toBe("report");
+    expect(text).toContain("Não encontrei compras");
+    expect(text).toContain(RESTRICTED_LINE);
+    expect(text).not.toContain("Distribuidora Sol");
+    expect(text).not.toContain("77,70");
+    expect(text).not.toContain("25,90");
+
+    // O dono vê a mesma compra: o caso de cima prova o recorte, não a falta do dado.
+    await w.say(OWNER, "quanto paguei no uniforme bordado?");
+    const owner = (await lastReply())?.text ?? "";
+    expect(owner).toContain("Distribuidora Sol");
+    expect(owner).toContain("R$ 25,90/un");
   });
 
   it("consulta por categoria com pergunta de lançamento aberta não fecha a do lançamento", async () => {
