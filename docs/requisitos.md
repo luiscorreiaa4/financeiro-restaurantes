@@ -2,8 +2,8 @@
 
 > **Papel deste documento:** diz **o quê** o produto faz e quais são as regras de negócio. É a **fonte única** das regras. O porquê das escolhas fica em [`decisoes.md`](decisoes.md); o como (técnica) em [`arquitetura.md`](arquitetura.md); a ordem de execução nos planos de desenvolvimento.
 
-- **Versão:** 1.23 (02/12/2026). Consultas pelo WhatsApp (E12): RF20 inteiro no MVP (Prioridade e Obs4), período do RESUMO com comparação pelo mesmo trecho anterior (nova Obs6), Obs5 diz o que conta na cota, DD-45.
-- **Versão anterior:** 1.22 (26/11/2026). PWA e responsividade (F7): Obs1 em RNF09 (alvo de toque de 44 px em tela de toque) e Obs1 em RNF10 (o que o service worker guarda), DD-44.
+- **Versão:** 1.24 (02/12/2026). Consultas pelo WhatsApp (E12b): RF20.Obs7 (as quatro consultas "por" com e sem item, EVOLUCAO e casamento de nomes) e Obs8 (PRECO_INSUMO pela descrição, preço médio ponderado), DD-46.
+- **Versão anterior:** 1.23 (02/12/2026). Consultas pelo WhatsApp (E12): RF20 inteiro no MVP (Prioridade e Obs4), período do RESUMO com comparação pelo mesmo trecho anterior (nova Obs6), Obs5 diz o que conta na cota, DD-45.
 - **Data:** 05/11/2026
 - **Situação:** rascunho para revisão dos sócios
 - **Mudanças da v1.1:** data de pagamento (RF12); contador com login no MVP e vendo folha (RF06, RF36, matriz 2.3); imposto estimado opcional por regime (RF01, RF27, RF28, novo RF39); receita sempre com canal padrão (RF09, RF12, RF27); investimento acima de R$ 1.500 (RF12); OFX e planilha no MVP (RF35); XML de NF-e enviado manualmente (RF31); DRE na tela no MVP (RF28); resumos fixos pelo WhatsApp no MVP (RF20); ticket médio, ponto de equilíbrio e imposto no dashboard (RF27); pendências P02, P05, P09 e P10 fechadas
@@ -105,6 +105,7 @@ Seções gerais: [1 Introdução](#1-introdução) · [2 Visão geral](#2-visão
 |---|---|---|---|
 | 1.0 | 29/10/2026 | Criação do documento a partir do planejamento, da arquitetura, do escopo do MVP e dos planos de desenvolvimento do repositório. | Luís |
 | 1.22 | 26/11/2026 | PWA e responsividade (F7): Obs1 em RNF09 (alvo de toque de 44 px em tela de toque) e Obs1 em RNF10 (o que o service worker guarda), DD-44. | Luís |
+| 1.24 | 02/12/2026 | Consultas pelo WhatsApp (E12b): RF20.Obs7 e Obs8, DD-46. | Luís |
 
 # 1. Introdução
 
@@ -1466,6 +1467,8 @@ Requisito responsável por permitir que o colaborador peça relatórios pelo Wha
 - **Obs4:** Os resumos predefinidos ("resumo de hoje", "resumo da semana", "resumo do mês", com "geral" opcional) são comandos reconhecidos sem IA (DD-12, fecha P10). A interpretação livre também está no MVP (DD-45).
 - **Obs5:** Cada consulta conta na cota mensal de consultas do plano (RF21): atalho ou pergunta livre, sempre que respondida, inclusive com "nenhum lançamento no período". Recusa por permissão e pergunta de volta não contam (DD-45).
 - **Obs6:** O RESUMO compara um período em andamento com o mesmo trecho do período anterior (01 a 15/12 contra 01 a 15/11; semana até hoje contra o mesmo trecho da semana passada; hoje contra ontem) e um período fechado com o anterior do mesmo tipo. A semana vai de segunda a domingo. No WhatsApp vale o R5 (totais sem categoria sensível para quem não vê folha), diferente do dashboard (DD-41) (DD-45).
+- **Obs7:** POR_CATEGORIA, POR_FORNECEDOR, POR_FORMA_PAGAMENTO e POR_CANAL: sem item citado, trazem as 8 maiores, "Outras" e o total, com a participação de cada linha; com item citado, o total do item comparado com o período anterior pela regra da Obs6. O nome citado é casado com o cadastro (nome ou apelido; depois todas as palavras inteiras); ambíguo ou não encontrado gera pergunta (Obs3), e categoria sensível, para quem não vê folha, responde como não encontrada. A categoria-mãe soma as subcategorias; fornecedor mesclado conta no destino. Forma de pagamento considera receitas, salvo quando a pessoa pergunta pelo que pagou; canal, só receitas; fornecedor, só despesas. EVOLUCAO sem período mostra os últimos 6 meses até hoje, até 10 meses por resposta (DD-46).
+- **Obs8:** PRECO_INSUMO acha o item pela descrição dos lançamentos de despesa (todas as palavras citadas, inteiras, em qualquer ordem) e considera só os que têm quantidade; a resposta diz quantos ficaram de fora sem quantidade. Preço unitário = valor ÷ quantidade, calculado pelo banco; o preço médio é ponderado (valor total ÷ quantidade total) sobre as compras da janela na unidade de medida mais usada. Sem período, vale os últimos 90 dias; mostra até 8 compras (DD-46).
 
 **Alteração:**
 
