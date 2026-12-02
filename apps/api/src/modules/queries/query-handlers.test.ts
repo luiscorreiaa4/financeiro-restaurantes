@@ -130,6 +130,12 @@ function setup(
       calls.myEntries.push({ scope, query });
       return { rows: [], totals: { count: 0, revenueCents: 0, expenseCents: 0 } };
     },
+    breakdown: async () => [],
+    itemTotal: async () => 0,
+    monthly: async () => [],
+    itemPrices: async () => {
+      throw new Error("não usado");
+    },
     countSince: async () => options.count ?? 0,
     record: async (input) => {
       calls.records.push(input);

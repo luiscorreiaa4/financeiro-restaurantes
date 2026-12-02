@@ -41,6 +41,20 @@ export function createWhatsappQueryStore(db: Database): WhatsappQueryStore {
       });
     },
 
+    // Task 6 escreve o SQL das quatro leituras abaixo.
+    async breakdown() {
+      throw new Error("Task 6");
+    },
+    async itemTotal() {
+      throw new Error("Task 6");
+    },
+    async monthly() {
+      throw new Error("Task 6");
+    },
+    async itemPrices() {
+      throw new Error("Task 6");
+    },
+
     async countSince(tenantId, since) {
       const [row] = await withTenant(db, tenantId, (tx) =>
         tx

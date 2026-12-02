@@ -101,6 +101,22 @@ describe("createWhatsappQueryStore", () => {
     expect(r.rows[0]?.n).toBe(1);
   });
 
+  it("record aceita os tipos novos", async () => {
+    const store = createWhatsappQueryStore(appDb);
+    await store.record({
+      id: uuidv7(),
+      tenantId: tenantB,
+      userId: userB,
+      inboundMessageId: inboundB,
+      queryKind: "item_price",
+    });
+    const r = await db.admin.query<{ k: string }>(
+      "select query_kind k from whatsapp_queries where inbound_message_id = $1",
+      [inboundB],
+    );
+    expect(r.rows[0]?.k).toBe("item_price");
+  });
+
   it("countSince conta só a empresa e só a partir de since", async () => {
     const store = createWhatsappQueryStore(appDb);
     await store.record({

@@ -18,7 +18,24 @@ import type {
 } from "../entry";
 import type { DomainError, Result } from "../errors";
 import type { EntryScope } from "../permissions/entry-scope";
-import type { MyEntryLine, PeriodSums, WhatsappQuery, WhatsappQueryKind } from "../reports";
+import type {
+  EntryKindFilter,
+  ItemPriceResult,
+  MyEntryLine,
+  PeriodSums,
+  QueryBreakdownRow,
+  QueryDimension,
+  QueryMonthRow,
+  WhatsappQuery,
+  WhatsappQueryKind,
+} from "../reports";
+
+/** Recorte comum das consultas da E12b: unidades, período e se a folha fica de fora. */
+export interface QueryScopeInput {
+  unitIds: readonly string[];
+  period: Period;
+  excludeSensitive: boolean;
+}
 
 /** Só tipos: as implementações vivem nos adaptadores (apps/api, packages/*). */
 
@@ -524,6 +541,25 @@ export interface WhatsappQueryStore {
     rows: readonly MyEntryLine[];
     totals: { count: number; revenueCents: number; expenseCents: number };
   }>;
+  /** Valor por chave da dimensão, do maior para o menor e depois por chave. */
+  breakdown(
+    tenantId: string,
+    input: QueryScopeInput & { dimension: QueryDimension; type: EntryKindFilter },
+  ): Promise<readonly QueryBreakdownRow[]>;
+  /** Total, em centavos, de um item (categoria, fornecedor etc.) no recorte. */
+  itemTotal(
+    tenantId: string,
+    input: QueryScopeInput & {
+      dimension: QueryDimension;
+      type: EntryKindFilter;
+      itemId: string;
+    },
+  ): Promise<number>;
+  monthly(tenantId: string, input: QueryScopeInput): Promise<readonly QueryMonthRow[]>;
+  itemPrices(
+    tenantId: string,
+    input: QueryScopeInput & { words: readonly string[]; limit: number },
+  ): Promise<ItemPriceResult>;
   countSince(tenantId: string, since: Date): Promise<number>;
   record(input: {
     id: string;
