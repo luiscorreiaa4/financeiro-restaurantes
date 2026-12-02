@@ -51,7 +51,7 @@ export interface LlmToolResponse {
 
 export interface LlmClient {
   complete(request: LlmRequest): Promise<LlmResponse>;
-  /** O modelo escolhe uma das ferramentas (`tool_choice: any`); a entrada volta sem validar. */
+  /** O modelo escolhe uma das ferramentas (`tool_choice: auto`); a entrada volta sem validar. */
   chooseTool(request: LlmToolRequest): Promise<LlmToolResponse>;
 }
 
@@ -100,7 +100,7 @@ function toUsage(usage: Anthropic.Usage): TokenUsage {
   };
 }
 
-function toInputSchema(schema: z.ZodType): Anthropic.Tool.InputSchema {
+export function toInputSchema(schema: z.ZodType): Anthropic.Tool.InputSchema {
   const { $schema: _ignored, ...json } = z.toJSONSchema(schema) as Record<string, unknown>;
   return json as Anthropic.Tool.InputSchema;
 }
@@ -138,7 +138,7 @@ export function createAnthropicLlmClient(apiKey: string): LlmClient {
           description: tool.description,
           input_schema: toInputSchema(tool.schema),
         })),
-        tool_choice: { type: "any" },
+        tool_choice: { type: "auto" },
         output_config: { effort: "low" },
       });
       const block = response.content.find((item) => item.type === "tool_use");

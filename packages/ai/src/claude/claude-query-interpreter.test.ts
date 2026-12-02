@@ -1,8 +1,9 @@
 import type { AiUsageRecord } from "@app/core";
 import { describe, expect, it } from "vitest";
-import { buildQuerySystem, buildQueryUserText } from "../query/query-prompt";
+import { buildQuerySystem, buildQueryUserText, QUERY_TOOLS } from "../query/query-prompt";
 import { createFakeLlmClient, type ScriptedToolResponse } from "../testing";
 import { createClaudeQueryInterpreter } from "./claude-query-interpreter";
+import { toInputSchema } from "./llm-client";
 
 const MODEL = "claude-haiku-5-5";
 const INPUT = {
@@ -113,5 +114,28 @@ describe("prompt do interpretador", () => {
     expect(user).toContain("Centro");
     expect(user).toContain("Praia");
     expect(user).toContain('"""\nresumo\n"""');
+  });
+});
+
+describe("esquemas das ferramentas", () => {
+  it("cada input_schema é um objeto com os campos obrigatórios esperados", () => {
+    const required: Record<string, string[]> = {
+      resumo: ["period", "unit"],
+      meus_lancamentos: ["period", "unit"],
+      perguntar: ["question"],
+    };
+    for (const tool of QUERY_TOOLS) {
+      const schema = toInputSchema(tool.schema) as { type: string; required?: string[] };
+      expect(schema.type).toBe("object");
+      expect([...(schema.required ?? [])].sort()).toEqual([...(required[tool.name] ?? [])].sort());
+    }
+  });
+
+  it("resposta sem ferramenta (só texto) é ExtractionInvalid", async () => {
+    const { interpreter } = setup([{ stopReason: "end_turn", toolName: null }]);
+    expect(await interpreter.interpret(INPUT)).toMatchObject({
+      ok: false,
+      error: { code: "ExtractionInvalid" },
+    });
   });
 });
