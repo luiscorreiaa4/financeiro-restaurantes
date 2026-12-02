@@ -591,6 +591,53 @@ describe("evals do interpretador de consultas (E12a)", () => {
     expect(result.unitOk).toBe(true);
   });
 
+  it("scoreQueryCase pontua item e type", () => {
+    const expected: WhatsappQuery = {
+      query: "by_category",
+      period: { kind: "month", month: 9, year: null },
+      unit: { kind: "current" },
+      item: "bebidas",
+      type: null,
+    };
+    const item = parseQueryDataset(line(expected))[0] as never;
+    const got = (patch: Partial<typeof expected>) => ({
+      kind: "query" as const,
+      query: { ...expected, ...patch },
+    });
+    expect(scoreQueryCase(item, got({}), META)).toMatchObject({ itemOk: true, exact: true });
+    expect(scoreQueryCase(item, got({ item: "Bebidas " }), META).itemOk).toBe(true);
+    expect(scoreQueryCase(item, got({ item: "carnes" }), META)).toMatchObject({
+      itemOk: false,
+      exact: false,
+    });
+    expect(scoreQueryCase(item, got({ type: "expense" }), META).itemOk).toBe(false);
+    expect(scoreQueryCase(item, null, META).itemOk).toBe(false);
+    // Caso sem item nem type (resumo): a métrica não se aplica.
+    expect(scoreQueryCase(queryCase, observed(), META).itemOk).toBeNull();
+    const metrics = aggregateQuery([
+      scoreQueryCase(item, got({}), META),
+      scoreQueryCase(item, got({ item: "carnes" }), META),
+      scoreQueryCase(queryCase, observed(), META),
+    ]);
+    expect(metrics.itemAccuracy).toBe(0.5);
+    expect(aggregateQuery([scoreQueryCase(queryCase, observed(), META)]).itemAccuracy).toBeNull();
+  });
+
+  it("o dataset cobre as seis consultas novas", () => {
+    const kinds = new Set(dataset.map((entry) => entry.expected.query));
+    for (const kind of [
+      "by_category",
+      "by_supplier",
+      "by_payment_method",
+      "by_sales_channel",
+      "evolution",
+      "item_price",
+    ]) {
+      expect(kinds.has(kind as never)).toBe(true);
+    }
+    expect(dataset.length).toBeGreaterThanOrEqual(32);
+  });
+
   it("pergunta de volta ou falha não acertam", () => {
     expect(scoreQueryCase(queryCase, { kind: "ask", question: "?" }, META)).toMatchObject({
       failed: false,

@@ -270,11 +270,19 @@ export interface QueryCaseScore {
   readonly queryOk: boolean;
   readonly periodOk: boolean;
   readonly unitOk: boolean;
-  /** Consulta, período e unidade todos certos. */
+  /** `item` (normalizado) e `type` certos; nulo quando o caso esperado não tem nenhum dos dois (E12b). */
+  readonly itemOk: boolean | null;
+  /** Consulta, período, unidade e (quando o caso os traz) item e tipo todos certos. */
   readonly exact: boolean;
   readonly costUsdMicros: number;
   readonly latencyMs: number;
 }
+
+/** `item` e `type` de uma consulta, quando o tipo os tem. */
+const itemAndType = (query: WhatsappQuery) => ({
+  item: "item" in query ? query.item : undefined,
+  type: "type" in query ? query.type : undefined,
+});
 
 /** Período sem campos extras (ex.: `year: undefined`) e unidade nomeada sem acento nem caixa. */
 const canonicalPeriod = (period: WhatsappQuery["period"]) => JSON.parse(JSON.stringify(period));
@@ -294,13 +302,28 @@ export function scoreQueryCase(
   const unitOk =
     got !== null &&
     isDeepStrictEqual(canonicalUnit(got.unit), canonicalUnit(queryCase.expected.unit));
+  const wanted = itemAndType(queryCase.expected);
+  const itemOk =
+    wanted.item === undefined && wanted.type === undefined
+      ? null
+      : got !== null &&
+        (() => {
+          const seen = itemAndType(got);
+          const sameItem =
+            wanted.item === null || wanted.item === undefined
+              ? (seen.item ?? null) === null
+              : typeof seen.item === "string" &&
+                normalizeName(seen.item) === normalizeName(wanted.item);
+          return sameItem && (seen.type ?? null) === (wanted.type ?? null);
+        })();
   return {
     id: queryCase.id,
     failed: observed === null,
     queryOk,
     periodOk,
     unitOk,
-    exact: queryOk && periodOk && unitOk,
+    itemOk,
+    exact: queryOk && periodOk && unitOk && itemOk !== false,
     costUsdMicros: meta.costUsdMicros,
     latencyMs: meta.latencyMs,
   };
@@ -313,6 +336,8 @@ export interface QueryMetrics {
   readonly queryAccuracy: number | null;
   readonly periodAccuracy: number | null;
   readonly unitAccuracy: number | null;
+  /** Informativa: item e tipo certos, só nos casos que os trazem; nula sem casos (E12b). */
+  readonly itemAccuracy: number | null;
   readonly avgCostUsdMicros: number;
   readonly latencyP50Ms: number;
   readonly latencyP95Ms: number;
@@ -328,6 +353,7 @@ export function aggregateQuery(scores: readonly QueryCaseScore[]): QueryMetrics 
     queryAccuracy: rate(scores.map((score) => score.queryOk)),
     periodAccuracy: rate(scores.map((score) => score.periodOk)),
     unitAccuracy: rate(scores.map((score) => score.unitOk)),
+    itemAccuracy: rate(scores.map((score) => score.itemOk)),
     avgCostUsdMicros:
       scores.length === 0
         ? 0

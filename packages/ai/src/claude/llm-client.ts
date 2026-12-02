@@ -32,6 +32,8 @@ export interface LlmToolDefinition {
   readonly description: string;
   /** Schema Zod da entrada; precisa ser um objeto. */
   readonly schema: z.ZodType;
+  /** Uso estrito: a API garante nome e entrada conforme o schema (a validação completa segue no Zod). */
+  readonly strict?: boolean;
 }
 
 export interface LlmToolRequest {
@@ -100,9 +102,44 @@ function toUsage(usage: Anthropic.Usage): TokenUsage {
   };
 }
 
+/** Limites que o schema estrito da API não aceita; o Zod do chamador continua validando-os. */
+const UNSUPPORTED_KEYWORDS = new Set([
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+  "minLength",
+  "maxLength",
+  "minItems",
+  "maxItems",
+  "format",
+  "pattern",
+]);
+
+/** Tira as palavras-chave sem suporte e garante `additionalProperties: false` em todo objeto. */
+function toStrictJson(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(toStrictJson);
+  if (typeof node !== "object" || node === null) return node;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (UNSUPPORTED_KEYWORDS.has(key)) continue;
+    if (key === "properties" && typeof value === "object" && value !== null) {
+      // Os nomes dos campos não são palavras-chave: só os schemas de cada campo são limpos.
+      out[key] = Object.fromEntries(
+        Object.entries(value).map(([name, field]) => [name, toStrictJson(field)]),
+      );
+      continue;
+    }
+    out[key] = toStrictJson(value);
+  }
+  if (out.type === "object") out.additionalProperties = false;
+  return out;
+}
+
 export function toInputSchema(schema: z.ZodType): Anthropic.Tool.InputSchema {
   const { $schema: _ignored, ...json } = z.toJSONSchema(schema) as Record<string, unknown>;
-  return json as Anthropic.Tool.InputSchema;
+  return toStrictJson(json) as Anthropic.Tool.InputSchema;
 }
 
 /**
@@ -137,6 +174,7 @@ export function createAnthropicLlmClient(apiKey: string): LlmClient {
           name: tool.name,
           description: tool.description,
           input_schema: toInputSchema(tool.schema),
+          ...(tool.strict === undefined ? {} : { strict: tool.strict }),
         })),
         tool_choice: { type: "auto" },
         output_config: { effort: "low" },

@@ -62,6 +62,7 @@ export const GATED_QUERY_METRICS = [
   "queryAccuracy",
   "periodAccuracy",
   "unitAccuracy",
+  "itemAccuracy",
 ] as const satisfies readonly (keyof QueryMetrics)[];
 
 export interface QueryRegression {

@@ -18,3 +18,20 @@
 {"id":"c16","text":"lista o que lancei semana passada em todas as unidades","expected":{"query":"my_entries","period":{"kind":"last_week"},"unit":{"kind":"all"}}}
 {"id":"c17","text":"qual foi o resultado do mês passado no restaurante centro?","expected":{"query":"summary","period":{"kind":"last_month"},"unit":{"kind":"named","name":"Restaurante Centro"}}}
 {"id":"c18","text":"quanto gastei hoje no Praia?","expected":{"query":"summary","period":{"kind":"today"},"unit":{"kind":"named","name":"Restaurante Praia"}}}
+{"id":"c19","text":"quanto gastei com bebidas em setembro?","expected":{"query":"by_category","period":{"kind":"month","month":9,"year":null},"unit":{"kind":"current"},"item":"bebidas","type":null}}
+{"id":"c20","text":"gastos por categoria esse mês","expected":{"query":"by_category","period":{"kind":"this_month"},"unit":{"kind":"current"},"item":null,"type":null}}
+{"id":"c21","text":"qual fornecedor mais me custou no mês passado?","expected":{"query":"by_supplier","period":{"kind":"last_month"},"unit":{"kind":"current"},"item":null}}
+{"id":"c22","text":"quanto comprei do Frigorífico Silva esse mês?","expected":{"query":"by_supplier","period":{"kind":"this_month"},"unit":{"kind":"current"},"item":"Frigorífico Silva"}}
+{"id":"c23","text":"quanto recebi no pix esse mês?","expected":{"query":"by_payment_method","period":{"kind":"this_month"},"unit":{"kind":"current"},"item":"pix","type":"revenue"}}
+{"id":"c24","text":"quanto paguei no pix semana passada?","expected":{"query":"by_payment_method","period":{"kind":"last_week"},"unit":{"kind":"current"},"item":"pix","type":"expense"}}
+{"id":"c25","text":"vendas por forma de pagamento no mês passado","expected":{"query":"by_payment_method","period":{"kind":"last_month"},"unit":{"kind":"current"},"item":null,"type":"revenue"}}
+{"id":"c26","text":"vendas por canal esse mês","expected":{"query":"by_sales_channel","period":{"kind":"this_month"},"unit":{"kind":"current"},"item":null}}
+{"id":"c27","text":"quanto vendi no ifood no mês passado?","expected":{"query":"by_sales_channel","period":{"kind":"last_month"},"unit":{"kind":"current"},"item":"ifood"}}
+{"id":"c28","text":"como vem evoluindo meu faturamento mês a mês?","expected":{"query":"evolution","period":{"kind":"unspecified"},"unit":{"kind":"current"}}}
+{"id":"c29","text":"evolução dos últimos meses na praia","expected":{"query":"evolution","period":{"kind":"unspecified"},"unit":{"kind":"named","name":"Restaurante Praia"}}}
+{"id":"c30","text":"como foram as vendas mês a mês até setembro?","expected":{"query":"evolution","period":{"kind":"month","month":9,"year":null},"unit":{"kind":"current"}}}
+{"id":"c31","text":"quanto paguei no quilo do arroz?","expected":{"query":"item_price","period":{"kind":"unspecified"},"unit":{"kind":"current"},"item":"arroz"}}
+{"id":"c32","text":"quanto está custando o filé mignon?","expected":{"query":"item_price","period":{"kind":"unspecified"},"unit":{"kind":"current"},"item":"filé mignon"}}
+{"id":"c33","text":"preço do arroz no mês passado","expected":{"query":"item_price","period":{"kind":"last_month"},"unit":{"kind":"current"},"item":"arroz"}}
+{"id":"c34","text":"quanto gastei no total de insumos esse mês?","expected":{"query":"summary","period":{"kind":"this_month"},"unit":{"kind":"current"}}}
+{"id":"c35","text":"quanto gastei com carnes em todas as unidades?","expected":{"query":"by_category","period":{"kind":"unspecified"},"unit":{"kind":"all"},"item":"carnes","type":null}}

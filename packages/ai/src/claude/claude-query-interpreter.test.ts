@@ -35,8 +35,74 @@ describe("createClaudeQueryInterpreter", () => {
     expect(request?.tools.map((tool) => tool.name)).toEqual([
       "resumo",
       "meus_lancamentos",
+      "por_categoria",
+      "por_fornecedor",
+      "por_forma_pagamento",
+      "por_canal",
+      "evolucao",
+      "preco_insumo",
       "perguntar",
     ]);
+    expect(request?.tools.every((tool) => tool.strict === true)).toBe(true);
+  });
+
+  it("por_categoria com item vira by_category", async () => {
+    const { interpreter } = setup([
+      {
+        toolName: "por_categoria",
+        input: {
+          period: { kind: "month", month: 9, year: null },
+          unit: { kind: "current" },
+          item: "bebidas",
+          type: null,
+        },
+      },
+    ]);
+    expect(await interpreter.interpret(INPUT)).toEqual({
+      ok: true,
+      value: {
+        kind: "query",
+        query: {
+          query: "by_category",
+          period: { kind: "month", month: 9, year: null },
+          unit: { kind: "current" },
+          item: "bebidas",
+          type: null,
+        },
+      },
+    });
+  });
+
+  it("cada ferramenta nova vira o tipo da consulta", async () => {
+    const base = { period: { kind: "last_month" }, unit: { kind: "all" } };
+    const cases = [
+      ["por_fornecedor", { ...base, item: null }, "by_supplier"],
+      ["por_forma_pagamento", { ...base, item: "pix", type: "revenue" }, "by_payment_method"],
+      ["por_canal", { ...base, item: null }, "by_sales_channel"],
+      ["evolucao", base, "evolution"],
+      ["preco_insumo", { ...base, item: "arroz" }, "item_price"],
+    ] as const;
+    for (const [toolName, input, query] of cases) {
+      const { interpreter } = setup([{ toolName, input }]);
+      expect(await interpreter.interpret(INPUT)).toMatchObject({
+        ok: true,
+        value: { kind: "query", query: { query } },
+      });
+    }
+  });
+
+  it("preco_insumo sem item é ExtractionInvalid", async () => {
+    const base = { period: { kind: "last_month" }, unit: { kind: "all" } };
+    const { interpreter } = setup([
+      { toolName: "preco_insumo", input: { ...base, item: null } },
+      { toolName: "preco_insumo", input: base },
+    ]);
+    for (let i = 0; i < 2; i++) {
+      expect(await interpreter.interpret(INPUT)).toMatchObject({
+        ok: false,
+        error: { code: "ExtractionInvalid" },
+      });
+    }
   });
 
   it("ferramenta meus_lancamentos vira my_entries", async () => {
@@ -122,6 +188,12 @@ describe("esquemas das ferramentas", () => {
     const required: Record<string, string[]> = {
       resumo: ["period", "unit"],
       meus_lancamentos: ["period", "unit"],
+      por_categoria: ["period", "unit", "item", "type"],
+      por_fornecedor: ["period", "unit", "item"],
+      por_forma_pagamento: ["period", "unit", "item", "type"],
+      por_canal: ["period", "unit", "item"],
+      evolucao: ["period", "unit"],
+      preco_insumo: ["period", "unit", "item"],
       perguntar: ["question"],
     };
     expect(QUERY_TOOLS.map((tool) => tool.name).sort()).toEqual(Object.keys(required).sort());
@@ -133,6 +205,25 @@ describe("esquemas das ferramentas", () => {
       expect(schema.type).toBe("object");
       expect([...(schema.required ?? [])].sort()).toEqual([...expected].sort());
     }
+  });
+
+  it("o schema enviado tem additionalProperties false em todo objeto e nenhum limite", () => {
+    const walk = (node: unknown, path: string) => {
+      if (Array.isArray(node)) {
+        for (const [index, item] of node.entries()) walk(item, `${path}[${index}]`);
+        return;
+      }
+      if (typeof node !== "object" || node === null) return;
+      const record = node as Record<string, unknown>;
+      if (record.type === "object") {
+        expect(record.additionalProperties, `${path} sem additionalProperties`).toBe(false);
+      }
+      for (const key of ["minimum", "maximum", "minLength", "maxLength"]) {
+        expect(record, `${path} tem ${key}`).not.toHaveProperty(key);
+      }
+      for (const [key, value] of Object.entries(record)) walk(value, `${path}.${key}`);
+    };
+    for (const tool of QUERY_TOOLS) walk(toInputSchema(tool.schema), tool.name);
   });
 
   it("resposta sem ferramenta (só texto) é ExtractionInvalid", async () => {

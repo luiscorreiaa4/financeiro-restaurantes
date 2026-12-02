@@ -18,7 +18,19 @@ export interface ClaudeQueryInterpreterDeps {
 }
 
 const PERGUNTAR_SCHEMA = z.object({ question: z.string().trim().min(1).max(300) });
-const QUERY_BY_TOOL = { resumo: "summary", meus_lancamentos: "my_entries" } as const;
+const QUERY_BY_TOOL = {
+  resumo: "summary",
+  meus_lancamentos: "my_entries",
+  por_categoria: "by_category",
+  por_fornecedor: "by_supplier",
+  por_forma_pagamento: "by_payment_method",
+  por_canal: "by_sales_channel",
+  evolucao: "evolution",
+  preco_insumo: "item_price",
+} as const;
+type QueryTool = keyof typeof QUERY_BY_TOOL;
+const isQueryTool = (tool: string | null): tool is QueryTool =>
+  tool !== null && Object.hasOwn(QUERY_BY_TOOL, tool);
 
 /**
  * Interpretador de consultas do WhatsApp (E12a). Uma chamada, sem nova tentativa nem escalada:
@@ -55,10 +67,10 @@ export function createClaudeQueryInterpreter(deps: ClaudeQueryInterpreterDeps): 
         if (!parsed.success) return fail("ExtractionInvalid", { detail: "schema:perguntar" });
         return ok({ kind: "ask" as const, question: parsed.data.question });
       }
-      if (tool === "resumo" || tool === "meus_lancamentos") {
+      if (isQueryTool(tool)) {
         const parsed = WhatsappQuerySchema.safeParse({
-          query: QUERY_BY_TOOL[tool],
           ...(typeof response.input === "object" && response.input !== null ? response.input : {}),
+          query: QUERY_BY_TOOL[tool],
         });
         if (!parsed.success) {
           const paths = [...new Set(parsed.error.issues.map((i) => i.path.join(".") || "raiz"))];
