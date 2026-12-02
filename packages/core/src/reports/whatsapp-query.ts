@@ -44,7 +44,12 @@ export type WhatsappQuery =
   | ({ query: "evolution" } & Base)
   | ({ query: "item_price"; item: string } & Base);
 
-const ItemSchema = z.string().trim().min(1).max(80);
+/** Item citado numa linha só: espaços e quebras de linha viram um espaço (não abre linha na resposta). */
+const ItemSchema = z
+  .string()
+  .overwrite((text) => text.replace(/\s+/g, " ").trim())
+  .min(1)
+  .max(80);
 const baseShape = { period: QueryPeriodRefSchema, unit: QueryUnitRefSchema };
 
 /** Schema de cada tipo, sem `query`: usado como entrada das ferramentas do interpretador. */

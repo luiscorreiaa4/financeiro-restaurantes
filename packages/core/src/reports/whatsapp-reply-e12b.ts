@@ -211,7 +211,7 @@ export function itemQuestionText(
     return `Não encontrei ${noun} com esse nome. Diga o nome como está no cadastro.`;
   }
   return [
-    `Não encontrei ${noun} com esse nome. Algumas das suas:`,
+    `Não encontrei ${noun} com esse nome. Algumas opções:`,
     ...names.slice(0, NOT_FOUND_OPTIONS).map((n) => `- ${n}`),
   ].join("\n");
 }

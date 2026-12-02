@@ -181,7 +181,7 @@ describe("itemQuestionText", () => {
       "Qual categoria você quer ver?\n- Carnes\n- Carnes e aves",
     );
     expect(itemQuestionText("not_found", "fornecedor", ["Açougue"])).toBe(
-      "Não encontrei fornecedor com esse nome. Algumas das suas:\n- Açougue",
+      "Não encontrei fornecedor com esse nome. Algumas opções:\n- Açougue",
     );
     expect(itemQuestionText("not_found", "fornecedor", [])).toBe(
       "Não encontrei fornecedor com esse nome. Diga o nome como está no cadastro.",

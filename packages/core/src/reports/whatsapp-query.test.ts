@@ -227,6 +227,25 @@ describe("tipos novos da E12b", () => {
     expect(parsed.success).toBe(true);
   });
 
+  it("item citado junta espaços e quebras de linha num espaço só", () => {
+    const parsed = WhatsappQuerySchema.parse({
+      query: "item_price",
+      period,
+      unit: unitRef,
+      item: "  filé\n\nmignon \t 5kg ",
+    });
+    expect(parsed).toMatchObject({ item: "filé mignon 5kg" });
+    const byCategory = QUERY_INPUT_SCHEMAS.by_category.parse({
+      period,
+      unit: unitRef,
+      item: "bebidas\r\nquentes",
+      type: null,
+    });
+    expect(byCategory.item).toBe("bebidas quentes");
+    const blank = { query: "item_price", period, unit: unitRef, item: "\n \n" };
+    expect(WhatsappQuerySchema.safeParse(blank).success).toBe(false);
+  });
+
   it("recusa item_price sem item", () => {
     expect(
       WhatsappQuerySchema.safeParse({ query: "item_price", period, unit: unitRef, item: null })
