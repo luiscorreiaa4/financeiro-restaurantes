@@ -12,6 +12,8 @@ export interface CatalogCategory {
   readonly status?: CatalogStatus;
   /** Categoria sensível (folha, RF06.R3). Ausente conta como sensível: na dúvida, falha fechado. */
   readonly isSensitive?: boolean;
+  /** Categoria pai (subcategoria do dono). Raiz: nulo ou ausente. */
+  readonly parentId?: string | null;
 }
 export interface CatalogSupplier {
   readonly id: string;
