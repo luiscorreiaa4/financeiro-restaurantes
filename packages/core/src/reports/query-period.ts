@@ -3,6 +3,8 @@ import {
   addMonthsToBusinessDate,
   dayNumber,
   format,
+  monthsOf,
+  monthsWindow,
   type Period,
   parts,
   previousDay,
@@ -188,4 +190,60 @@ export function resolveQueryPeriod(ref: QueryPeriodRef, today: BusinessDate): Re
       };
     }
   }
+}
+
+/** Meses da evolução sem período citado (DD-46). `[PROVISÓRIO – P08]` */
+export const EVOLUTION_DEFAULT_MONTHS = 6;
+/** Máximo de meses da evolução; acima disso ficam os mais recentes (DD-46). `[PROVISÓRIO – P08]` */
+export const EVOLUTION_MAX_MONTHS = 10;
+/** Dias da consulta de preço de insumo sem período citado (DD-46). `[PROVISÓRIO – P08]` */
+export const PRICE_DEFAULT_DAYS = 90;
+
+export type EvolutionWindow = {
+  period: Period;
+  months: readonly string[];
+  truncated: boolean;
+};
+
+/** Janela mensal da evolução: meses "AAAA-MM" em ordem crescente (DD-46). */
+export function resolveEvolutionWindow(
+  ref: QueryPeriodRef,
+  today: BusinessDate,
+): EvolutionWindow | { kind: "future" } | { kind: "too_long" } {
+  if (ref.kind === "unspecified") {
+    return {
+      period: monthsWindow(today, EVOLUTION_DEFAULT_MONTHS),
+      months: monthsOf(today, EVOLUTION_DEFAULT_MONTHS),
+      truncated: false,
+    };
+  }
+  const resolved = resolveQueryPeriod(ref, today);
+  if ("kind" in resolved) return resolved;
+  const { period } = resolved;
+  const first = parts(period.from);
+  const last = parts(period.to);
+  const count = (last.year - first.year) * 12 + (last.month - first.month) + 1;
+  if (count <= EVOLUTION_MAX_MONTHS) {
+    return { period, months: monthsOf(period.to, count), truncated: false };
+  }
+  return {
+    period: { from: monthsWindow(period.to, EVOLUTION_MAX_MONTHS).from, to: period.to },
+    months: monthsOf(period.to, EVOLUTION_MAX_MONTHS),
+    truncated: true,
+  };
+}
+
+/** Janela do preço de insumo: sem período, os últimos `PRICE_DEFAULT_DAYS` dias (DD-46). */
+export function resolvePriceWindow(
+  ref: QueryPeriodRef,
+  today: BusinessDate,
+): { period: Period } | { kind: "future" } | { kind: "too_long" } {
+  if (ref.kind === "unspecified") {
+    return {
+      period: { from: format(subtractDays(parts(today), PRICE_DEFAULT_DAYS - 1)), to: today },
+    };
+  }
+  const resolved = resolveQueryPeriod(ref, today);
+  if ("kind" in resolved) return resolved;
+  return { period: resolved.period };
 }

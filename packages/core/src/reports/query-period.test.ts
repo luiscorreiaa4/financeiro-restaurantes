@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { type QueryPeriodRef, QueryPeriodRefSchema, resolveQueryPeriod } from "./query-period";
+import {
+  type QueryPeriodRef,
+  QueryPeriodRefSchema,
+  resolveEvolutionWindow,
+  resolvePriceWindow,
+  resolveQueryPeriod,
+} from "./query-period";
 
 const TODAY = "2026-12-15"; // terça
 
@@ -133,5 +139,62 @@ describe("QueryPeriodRefSchema", () => {
       QueryPeriodRefSchema.safeParse({ kind: "range", from: "0001-01-01", to: "0001-01-02" })
         .success,
     ).toBe(false);
+  });
+});
+
+describe("resolveEvolutionWindow", () => {
+  it("sem período: 6 meses até hoje", () => {
+    expect(resolveEvolutionWindow({ kind: "unspecified" }, TODAY)).toEqual({
+      period: p("2026-07-01", "2026-12-15"),
+      months: ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"],
+      truncated: false,
+    });
+  });
+  it("um mês citado", () => {
+    expect(resolveEvolutionWindow({ kind: "month", month: 9, year: null }, TODAY)).toEqual({
+      period: p("2026-09-01", "2026-09-30"),
+      months: ["2026-09"],
+      truncated: false,
+    });
+  });
+  it("intervalo longo fica com os 10 meses mais recentes", () => {
+    const result = resolveEvolutionWindow(
+      { kind: "range", from: "2025-01-01", to: "2026-12-15" },
+      TODAY,
+    );
+    expect(result).toMatchObject({ period: p("2026-03-01", "2026-12-15"), truncated: true });
+    expect("months" in result && result.months).toHaveLength(10);
+  });
+  it("virada de ano", () => {
+    expect(resolveEvolutionWindow({ kind: "unspecified" }, "2027-01-10")).toMatchObject({
+      period: p("2026-08-01", "2027-01-10"),
+      months: ["2026-08", "2026-09", "2026-10", "2026-11", "2026-12", "2027-01"],
+    });
+  });
+  it("propaga futuro e intervalo longo demais", () => {
+    expect(resolveEvolutionWindow({ kind: "month", month: 1, year: 2027 }, TODAY)).toEqual({
+      kind: "future",
+    });
+    expect(
+      resolveEvolutionWindow({ kind: "range", from: "2020-01-01", to: "2026-12-15" }, TODAY),
+    ).toEqual({ kind: "too_long" });
+  });
+});
+
+describe("resolvePriceWindow", () => {
+  it("sem período: 90 dias até hoje", () => {
+    expect(resolvePriceWindow({ kind: "unspecified" }, TODAY)).toEqual({
+      period: p("2026-09-17", "2026-12-15"),
+    });
+  });
+  it("mês passado", () => {
+    expect(resolvePriceWindow({ kind: "last_month" }, TODAY)).toEqual({
+      period: p("2026-11-01", "2026-11-30"),
+    });
+  });
+  it("futuro", () => {
+    expect(resolvePriceWindow({ kind: "month", month: 1, year: 2027 }, TODAY)).toEqual({
+      kind: "future",
+    });
   });
 });
