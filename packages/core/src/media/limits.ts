@@ -44,3 +44,6 @@ export function evaluateRateLimit(
 export function cbrAudioSeconds(byteLength: number, bitsPerSecond: number): number {
   return (byteLength * 8) / bitsPerSecond;
 }
+
+/** Consultas pelo WhatsApp por empresa e mês (RF21.R3). `[PROVISÓRIO – P03]` */
+export const WHATSAPP_QUERIES_PER_MONTH = 300;
