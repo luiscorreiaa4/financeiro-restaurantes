@@ -47,11 +47,11 @@ Atualizado em 05/11/2026 (reunião de descoberta: decisões DD-01 a DD-16 em [`d
 - [x] **RF17** Correção por resposta (reply): E7
 - [x] **RF18** Desfazer lançamento: E7
 - [~] **RF19** Comandos, ajuda, suporte e fora do escopo: `ajuda`, tipo não suportado e recusa de remetente existem (E5); `cancelar` e `suporte` (E7); `trocar unidade` e `trocar empresa` vieram na E11 (DE-25); faltam `parar` e `voltar` (E10) **[PROVISÓRIO – P08]**
-- [~] **RF21** Limites de uso: mídia, mensagens por hora e por dia existem (E9); faltam cota mensal de consultas e alerta de custo (E10) **[PROVISÓRIO – P03]**
+- [~] **RF21** Limites de uso: mídia, mensagens por hora e por dia existem (E9); a cota mensal de consultas existe desde a E12a (300 por mês, aviso de 80% no painel pendente, F9 ou F10); falta o alerta de custo (E10) **[PROVISÓRIO – P03]**
 - [~] **RNF07** Evals da IA: 39 casos e baseline (E8); faltam casos reais e rodar no CI
 - [x] Chat de desenvolvimento no terminal (`pnpm dev:chat`): texto, `/como`, `/reply`, `/custo`, `/audio`, `/foto` e `/sair`
 
-- [ ] **RF20** Consultas pelo WhatsApp, por hierarquia: atalhos fixos sem IA e pergunta livre; RESUMO e MEUS_LANCAMENTOS na E12a, as demais consultas na E12b (DD-12, DD-45)
+- [~] **RF20** Consultas pelo WhatsApp, por hierarquia: atalhos fixos sem IA e pergunta livre. **E12a feita (02/12/2026):** atalhos, RESUMO e MEUS_LANCAMENTOS; **E12b:** as outras seis consultas (DD-12, DD-45)
 - [ ] **RF31 (envio manual de XML)** XML da NF-e pelo painel e pelo WhatsApp, sem captura por e-mail (E14, F13, DD-10) **[PROVISÓRIO – P18]**
 - [ ] **RF35** Importação de planilhas, extratos OFX e relatórios de vendas, tolerância zero de centavo, antecipada da v1.1 (E14, F13)
 

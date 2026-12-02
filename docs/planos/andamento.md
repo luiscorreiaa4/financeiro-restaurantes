@@ -14,8 +14,8 @@ Legenda: 🔴 trava algo · 🟡 vale a proposta provisória · `[ ]` a fazer ·
 |---|---|
 | Fundação (fase 0) | Pronta. CI no GitHub rodou verde em 09/11/2026 (inclusive `e2e` e `integration`) |
 | Canal WhatsApp E1 a E9 | **Feitas.** Ressalvas: E3 sem mensagem real do celular (Meta); E9 com áudio e foto testados só com simulação |
-| Canal WhatsApp E10 a E14 | **E11 feita em 09/11/2026** (dados e domínio de 06/11/2026; `trocar unidade`, `trocar empresa` e empresa citada no texto, DE-25; contador só por e-mail e pendências do review, DE-26; evals resolvidos); a E10 está travada pela Meta. E12 (resumos fixos) e E14 (importações e XML) entraram no MVP |
-| Painel web F0 a F13 | **F0 (06/11/2026), F1a, F1b e F1c (09/11/2026), F2 (10/11/2026), F3a (14/11/2026), F3b e F3c (16/11/2026), F4 (17/11/2026), F5 (23/11/2026) feitas**; F6 a F13 a fazer, **F6 é a próxima**. F12 (imposto estimado e DRE) e F13 (contador, importações e XML) entraram no MVP |
+| Canal WhatsApp E10 a E14 | **E11 feita em 09/11/2026** (dados e domínio de 06/11/2026; `trocar unidade`, `trocar empresa` e empresa citada no texto, DE-25; contador só por e-mail e pendências do review, DE-26; evals resolvidos); a E10 está travada pela Meta. **E12a feita em 02/12/2026** (atalhos "resumo de hoje/da semana/do mês" sem IA, pergunta livre com RESUMO e MEUS_LANCAMENTOS, cota de 300 consultas por mês, migration 0026 `whatsapp_queries`, DD-45, requisitos 1.23); a **E12b** (as outras seis consultas) é a próxima do canal. E12 (resumos fixos) e E14 (importações e XML) entraram no MVP |
+| Painel web F0 a F13 | **F0 (06/11/2026), F1a, F1b e F1c (09/11/2026), F2 (10/11/2026), F3a (14/11/2026), F3b e F3c (16/11/2026), F4 (17/11/2026), F5 (23/11/2026), F6 (25/11/2026) e F7 (26/11/2026) feitas**; F8 a F13 a fazer, **F8 é a próxima**. F12 (imposto estimado e DRE) e F13 (contador, importações e XML) entraram no MVP |
 | Negócio, jurídico e validação | Quase tudo em aberto ([`matheus.md`](matheus.md)) |
 
 ## 2. O que já existe, de fato
@@ -66,6 +66,14 @@ Se o bloqueio da Meta durar, os planos B (provedor intermediário, como o Twilio
 - [ ] Pergunta de volta vencida só vira `expired` quando outra abre; falta um job que feche as vencidas (RF15.R4).
 - [ ] Correção por resposta não cria fornecedor novo (só aceita os já cadastrados). Confirmar se basta.
 - [ ] Evals no CI (precisa do segredo da Anthropic) e casos reais no lugar dos inventados.
+
+### Da E12a (consultas pelo WhatsApp, 02/12/2026)
+
+- [ ] E12a-1: rodar os evals com os casos novos de consulta e gravar `query-baseline.json` (`pnpm --filter @app/ai eval -- --update-baseline`; gasta crédito). Dono: Luís.
+- [ ] E12a-2: aplicar a migration 0026 (`whatsapp_queries`) no banco dev (`pnpm db:migrate`). Dono: Luís.
+- [ ] E12a-3: roteiro à mão das consultas no `pnpm dev:chat` (seção "Consultas pelo WhatsApp (E12a)" do `guia-testes-manuais.md`). Dono: Luís.
+- [ ] E12a-4: aviso de 80% da cota de consultas no painel (RF21.R3); fica para a F9 ou F10, que terão a tela.
+- [ ] E12a-5: menores adiados da revisão da etapa: testes do caminho pergunta→consulta, do reprocessamento do atalho e da consulta por imagem; robustez do runner de evals com orçamento cortado; ferramentas do interpretador sem `strict`; literal "todas as unidades" acoplado entre o core e o texto da resposta.
 
 ### Que já estão na E10 e na E11
 
