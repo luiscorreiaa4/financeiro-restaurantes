@@ -4,6 +4,7 @@ import {
   type BusinessDate,
   type CatalogSnapshot,
   type Clock,
+  type EntryScope,
   type EntryStore,
   entryScopeFor,
   MAX_QUERY_RANGE_MONTHS,
@@ -13,6 +14,8 @@ import {
   type PendingQuestionRecord,
   type QueryInterpreter,
   quotaExceededText,
+  resolveEvolutionWindow,
+  resolvePriceWindow,
   resolveQueryPeriod,
   resolveQueryUnits,
   senderToActor,
@@ -27,6 +30,14 @@ import { entryListQuerySchema, type Period } from "@app/core/contracts";
 import type { JobLogger } from "../../infra/logger";
 import { EXTRACTION_FAILED_TEXT, OPEN_QUESTION_HINT } from "../entries/messages";
 import type { RouteContext } from "../inbound/route-inbound";
+import {
+  type BranchResult,
+  type BranchScope,
+  dimensionBranch,
+  entriesLink,
+  evolutionBranch,
+  itemPriceBranch,
+} from "./query-branches";
 
 /** A pergunta de volta vale por 24 horas (RF15.R3), como a dos lançamentos. */
 const QUESTION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -120,8 +131,59 @@ export function monthStartInstant(today: BusinessDate, timeZone = QUOTA_TIME_ZON
   return new Date(guess - zoneOffsetMs(first, timeZone));
 }
 
-function panelLink(appUrl: string, period: Period): string {
-  return `${appUrl}/lancamentos?from=${period.from}&to=${period.to}`;
+async function summaryBranch(
+  scope: BranchScope,
+  resolved: { period: Period; comparison: Period },
+): Promise<BranchResult> {
+  const { period, comparison } = resolved;
+  const excludeSensitive = !scope.canSeePayroll;
+  const [current, previous] = await Promise.all([
+    scope.queries.periodSums(scope.tenantId, { unitIds: scope.unitIds, period, excludeSensitive }),
+    scope.queries.periodSums(scope.tenantId, {
+      unitIds: scope.unitIds,
+      period: comparison,
+      excludeSensitive,
+    }),
+  ]);
+  return {
+    kind: "report",
+    text: summaryText({
+      period,
+      comparison,
+      unitLabel: scope.unitLabel,
+      current,
+      previous,
+      restricted: excludeSensitive,
+    }),
+  };
+}
+
+async function myEntriesBranch(
+  scope: BranchScope,
+  entryScope: EntryScope,
+  userId: string,
+  period: Period,
+): Promise<BranchResult> {
+  const listQuery = entryListQuerySchema.parse({
+    from: period.from,
+    to: period.to,
+    sort: "occurred_on",
+    dir: "desc",
+    limit: MY_ENTRIES_MAX_LINES,
+    // Quem só vê o que lançou é filtrado pelo recorte; quem vê tudo pede os próprios aqui.
+    ...(entryScope.ownerUserId === null ? { createdBy: userId } : {}),
+  });
+  const mine = await scope.queries.myEntries(scope.tenantId, entryScope, listQuery);
+  return {
+    kind: "report",
+    text: myEntriesText({
+      period,
+      unitLabel: scope.unitLabel,
+      lines: mine.rows,
+      totals: mine.totals,
+      panelLink: entriesLink(scope.appUrl, period, scope.unitIds),
+    }),
+  };
 }
 
 export function createQueryHandlers(deps: QueryHandlerDeps): QueryHandlers {
@@ -202,7 +264,7 @@ export function createQueryHandlers(deps: QueryHandlerDeps): QueryHandlers {
     );
     if (used >= WHATSAPP_QUERIES_PER_MONTH) {
       const month = resolveQueryPeriod({ kind: "this_month" }, today);
-      const link = "kind" in month ? deps.appUrl : panelLink(deps.appUrl, month.period);
+      const link = "kind" in month ? deps.appUrl : entriesLink(deps.appUrl, month.period);
       logger.info({ inboundMessageId: messageId }, "cota de consultas esgotada");
       await notice(quotaExceededText(link));
       return;
@@ -262,63 +324,87 @@ export function createQueryHandlers(deps: QueryHandlerDeps): QueryHandlers {
       return;
     }
 
-    const resolved = resolveQueryPeriod(query.period, today);
-    if ("kind" in resolved) {
-      await ask(resolved.kind === "too_long" ? TOO_LONG_PERIOD_QUESTION : FUTURE_PERIOD_QUESTION);
+    const scope: BranchScope = {
+      tenantId,
+      unitIds: units.unitIds,
+      unitLabel: units.label,
+      canSeePayroll: access.canSeePayroll,
+      catalog,
+      appUrl: deps.appUrl,
+      queries,
+    };
+    const askPeriod = (kind: "future" | "too_long") =>
+      ask(kind === "too_long" ? TOO_LONG_PERIOD_QUESTION : FUTURE_PERIOD_QUESTION);
+
+    const commonPeriod = async () => {
+      const resolved = resolveQueryPeriod(query.period, today);
+      if (!("kind" in resolved)) return resolved;
+      await askPeriod(resolved.kind);
+      return null;
+    };
+
+    // Um ramo por tipo, sem padrão: um tipo novo não cai em "meus lançamentos".
+    let result: BranchResult;
+    switch (query.query) {
+      case "summary": {
+        const resolved = await commonPeriod();
+        if (!resolved) return;
+        result = await summaryBranch(scope, resolved);
+        break;
+      }
+      case "my_entries": {
+        const resolved = await commonPeriod();
+        if (!resolved) return;
+        const scoped = entryScopeFor({
+          actor,
+          userId,
+          activeUnitId: context.defaultUnitId ?? "all",
+          requestedUnitIds: units.unitIds,
+        });
+        if (!scoped.ok) {
+          await notice(NO_REPORT_ACCESS_TEXT);
+          return;
+        }
+        result = await myEntriesBranch(scope, scoped.value, userId, resolved.period);
+        break;
+      }
+      case "by_category":
+      case "by_supplier":
+      case "by_payment_method":
+      case "by_sales_channel": {
+        const resolved = await commonPeriod();
+        if (!resolved) return;
+        result = await dimensionBranch(scope, query, resolved);
+        break;
+      }
+      case "evolution": {
+        const window = resolveEvolutionWindow(query.period, today);
+        if ("kind" in window) {
+          await askPeriod(window.kind);
+          return;
+        }
+        result = await evolutionBranch(scope, window, today);
+        break;
+      }
+      case "item_price": {
+        const window = resolvePriceWindow(query.period, today);
+        if ("kind" in window) {
+          await askPeriod(window.kind);
+          return;
+        }
+        result = await itemPriceBranch(scope, query.item, window.period);
+        break;
+      }
+      default: {
+        const unknown: never = query;
+        throw new Error(`tipo de consulta sem ramo: ${(unknown as WhatsappQuery).query}`);
+      }
+    }
+    if (result.kind === "ask") {
+      // Pergunta de volta não conta na cota: sem record.
+      await ask(result.question);
       return;
     }
-    const { period, comparison } = resolved;
-    const link = panelLink(deps.appUrl, period);
-
-    let text: string;
-    if (query.query === "summary") {
-      const excludeSensitive = !access.canSeePayroll;
-      const [current, previous] = await Promise.all([
-        queries.periodSums(tenantId, { unitIds: units.unitIds, period, excludeSensitive }),
-        queries.periodSums(tenantId, {
-          unitIds: units.unitIds,
-          period: comparison,
-          excludeSensitive,
-        }),
-      ]);
-      text = summaryText({
-        period,
-        comparison,
-        unitLabel: units.label,
-        current,
-        previous,
-        restricted: excludeSensitive,
-      });
-    } else {
-      const scope = entryScopeFor({
-        actor,
-        userId,
-        activeUnitId: context.defaultUnitId ?? "all",
-        requestedUnitIds: units.unitIds,
-      });
-      if (!scope.ok) {
-        await notice(NO_REPORT_ACCESS_TEXT);
-        return;
-      }
-      const listQuery = entryListQuerySchema.parse({
-        from: period.from,
-        to: period.to,
-        sort: "occurred_on",
-        dir: "desc",
-        limit: MY_ENTRIES_MAX_LINES,
-        // Quem só vê o que lançou é filtrado pelo recorte; quem vê tudo pede os próprios aqui.
-        ...(scope.value.ownerUserId === null ? { createdBy: userId } : {}),
-      });
-      const mine = await queries.myEntries(tenantId, scope.value, listQuery);
-      text = myEntriesText({
-        period,
-        unitLabel: units.label,
-        lines: mine.rows,
-        totals: mine.totals,
-        panelLink: link,
-      });
-    }
-
     await settle();
     await queries.record({
       id: deps.newId(),
@@ -327,7 +413,7 @@ export function createQueryHandlers(deps: QueryHandlerDeps): QueryHandlers {
       inboundMessageId: messageId,
       queryKind: query.query,
     });
-    await context.reply(text, "report");
+    await context.reply(result.text, "report");
   }
 
   return {
