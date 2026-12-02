@@ -724,7 +724,32 @@ describe("createWhatsappQueryStore: leituras da E12b", () => {
     expect(await total(c.systemRoot, false)).toBe(6000);
     expect(await total(c.folha, false)).toBe(35000);
     expect(await total(c.folha, true)).toBe(0);
-    expect(await total(c.equipamentos, false)).toBe(0);
+    // Investimento citado soma o que tem (RF20.Obs7); só o ranking deixa o investimento fora.
+    expect(await total(c.equipamentos, false)).toBe(40000);
+    expect(await total(c.equipamentos, true)).toBe(40000);
+
+    // Reconciliação: SQL independente pela conexão admin, com tenant_id explícito.
+    const independent = async (itemId: string) => {
+      const r = await db.admin.query<{ v: string }>(
+        `select coalesce(sum(e.amount_cents), 0)::text v
+           from entries e join categories cat on cat.id = e.category_id
+          where e.tenant_id = $1 and e.unit_id = $2 and e.deleted_at is null
+            and e.occurred_on between $3 and $4 and e.type = 'expense'
+            and (cat.id = $5 or cat.parent_id = $5)`,
+        [c.tenant, c.unit, NOVEMBER.from, NOVEMBER.to, itemId],
+      );
+      return Number(r.rows[0]?.v);
+    };
+    for (const id of [c.insumos, c.carnes, c.systemRoot, c.folha, c.equipamentos]) {
+      expect(await total(id, false)).toBe(await independent(id));
+    }
+    // O ranking por categoria continua sem o investimento.
+    const ranking = await store.breakdown(c.tenant, {
+      ...scopeC(false),
+      dimension: "category",
+      type: "expense",
+    });
+    expect(ranking.some((r) => r.key === c.equipamentos)).toBe(false);
   });
 
   it("monthly com excludeSensitive tira a folha e sem a opção mantém", async () => {

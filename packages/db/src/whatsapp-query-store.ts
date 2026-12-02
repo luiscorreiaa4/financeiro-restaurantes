@@ -40,6 +40,18 @@ function typeCondition(dimension: QueryDimension, type: EntryKindFilter): string
   }
 }
 
+/**
+ * Tipo no total de um item citado (RF20.Obs7). Em categoria, o item já escolhe a categoria:
+ * uma de investimento citada soma o que tem, sem a exclusão do ranking. As outras dimensões
+ * seguem `typeCondition`.
+ */
+function itemTypeCondition(dimension: QueryDimension, type: EntryKindFilter): string {
+  if (dimension === "category") {
+    return type === "expense" ? "e.type = 'expense'" : "e.type = 'revenue'";
+  }
+  return typeCondition(dimension, type);
+}
+
 function itemCondition(dimension: QueryDimension, itemId: string): SQL {
   switch (dimension) {
     case "category":
@@ -166,7 +178,7 @@ export function createWhatsappQueryStore(db: Database): WhatsappQueryStore {
           select coalesce(sum(e.amount_cents), 0)::bigint::text as amount
           from entries e
           left join categories c on c.id = e.category_id
-          where ${sql.raw(typeCondition(input.dimension, input.type))}
+          where ${sql.raw(itemTypeCondition(input.dimension, input.type))}
             and ${scopeCondition(input)}
             and ${itemCondition(input.dimension, input.itemId)}
         `);
