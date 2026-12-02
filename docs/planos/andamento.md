@@ -73,7 +73,8 @@ Se o bloqueio da Meta durar, os planos B (provedor intermediário, como o Twilio
 - [ ] E12a-2: aplicar a migration 0026 (`whatsapp_queries`) no banco dev (`pnpm db:migrate`). Dono: Luís.
 - [ ] E12a-3: roteiro à mão das consultas no `pnpm dev:chat` (seção "Consultas pelo WhatsApp (E12a)" do `guia-testes-manuais.md`). Dono: Luís.
 - [ ] E12a-4: aviso de 80% da cota de consultas no painel (RF21.R3); fica para a F9 ou F10, que terão a tela.
-- [ ] E12a-5: menores adiados da revisão da etapa: testes do caminho pergunta→consulta, do reprocessamento do atalho e da consulta por imagem; robustez do runner de evals com orçamento cortado; ferramentas do interpretador sem `strict`; literal "todas as unidades" acoplado entre o core e o texto da resposta.
+- [ ] E12a-5: menores adiados da revisão da etapa: testes do reprocessamento do atalho e da consulta por imagem; ferramentas do interpretador sem `strict`. (O caminho pergunta→consulta, o runner de evals com orçamento cortado e o literal "todas as unidades" foram resolvidos na revisão final.)
+- [ ] E12a-6: limitação conhecida: a consulta entra na cota antes do envio da resposta; se todas as tentativas de envio falharem, ela conta mesmo assim. Aceito no MVP.
 
 ### Que já estão na E10 e na E11
 
