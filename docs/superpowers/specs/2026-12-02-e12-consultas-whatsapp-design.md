@@ -64,7 +64,7 @@ Registro: decisão nova **DD-45** em `docs/decisoes.md` (substitui a parte da DD
 3. Com `query`, o handler chama o **interpretador de consulta** (`packages/ai`, novo `ClaudeQueryInterpreter`): Haiku, **tool use** (uma ferramenta por consulta; na E12a, `resumo` e `meus_lancamentos`), sem ferramenta de "responder livremente". Ele devolve a consulta escolhida e os parâmetros em forma simbólica, ou "preciso perguntar" com o texto da pergunta. A saída é validada por Zod; inválida ou recusada vira a resposta de "não entendi" já existente.
 4. O **core** resolve os parâmetros (período, unidades, permissão; ver abaixo). O **banco** calcula. O **core** formata a resposta. O handler grava a resposta e registra a consulta na cota.
 
-`ai_usage` registra as duas chamadas (regra inegociável 8), com o tipo de chamada distinguindo extração e consulta.
+`ai_usage` registra as duas chamadas (regra inegociável 8), ligadas à mesma mensagem de origem; a tabela não ganha coluna de tipo de chamada (o RNF08 pede custo por empresa, não por tipo).
 
 ### Parâmetros que a IA devolve (nunca datas calculadas por ela)
 
@@ -145,7 +145,7 @@ A mensagem de `ajuda` passa a listar os três atalhos e um exemplo de pergunta l
 - Nomes exatos dos tipos, das ferramentas do tool use e dos arquivos novos.
 - O prompt do interpretador (curto, com a lista de unidades de acesso e a data de hoje para entender "ontem"; a data serve só para a IA classificar o período, nunca para calcular).
 - Se o `entryReader` ganha uma função nova ou um parâmetro para MEUS_LANCAMENTOS.
-- O formato do link do painel enquanto não há domínio (variável de ambiente já existente do web, se houver; senão uma nova, validada no `packages/config/env`).
+- O link do painel usa `APP_URL` (já validada em `packages/config/src/env.ts`) mais `/lancamentos` com o período nos parâmetros que a lista já entende.
 
 ## Chamadas minhas (para o Luís conferir)
 
