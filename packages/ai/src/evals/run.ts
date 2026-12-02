@@ -11,6 +11,9 @@
  *
  * A trava de orçamento (--max-usd) é única e vale para as duas suítes somadas.
  * Sai com código 1 se alguma métrica protegida cair além da tolerância do baseline (RNF07.R4).
+ * Rodada parada pela trava de orçamento, ou sem nenhum caso medido, também sai com código 1 e
+ * nunca grava nem compara o baseline daquela suíte (`suiteVerdict`). Com --only, a suíte sem
+ * nenhum caso escolhido é pulada e o último resultado dela fica como está.
  * Se query-baseline.json ainda não existe, a suíte de consultas só imprime; grave-o com
  * --update-baseline depois da primeira rodada real completa.
  */
@@ -28,6 +31,7 @@ import {
   compareToQueryBaseline,
   formatMetrics,
   formatQueryMetrics,
+  suiteVerdict,
 } from "./report";
 import {
   aggregate,
@@ -81,8 +85,38 @@ const llm = createAnthropicLlmClient(apiKey);
 let spentMicros = 0;
 let failed = false;
 
+/**
+ * Decide o que fazer com o resultado de uma suíte (ver `suiteVerdict`). Devolve `true` quando a
+ * rodada está completa e pode ser gravada como baseline ou comparada com ele.
+ */
+function settleSuite(
+  name: string,
+  input: { datasetSize: number; selectedSize: number; measured: number },
+): boolean {
+  const verdict = suiteVerdict({ ...input, filtered: only !== undefined });
+  switch (verdict.kind) {
+    case "complete":
+      return true;
+    case "skip":
+      return false;
+    case "empty":
+      console.error(`${name}: nenhum caso medido. A rodada falhou e o baseline não foi tocado.`);
+      failed = true;
+      return false;
+    case "truncated":
+      console.error(
+        `${name}: rodada incompleta (${verdict.measured} de ${verdict.expected} casos). O baseline não foi gravado nem comparado.`,
+      );
+      failed = true;
+      return false;
+  }
+}
+
 async function runExtractionSuite() {
-  const dataset = loadDataset().filter((evalCase) => !only || only.includes(evalCase.id));
+  const full = loadDataset();
+  const dataset = full.filter((evalCase) => !only || only.includes(evalCase.id));
+  // `--only` sem caso desta suíte: não roda nem sobrescreve o último resultado dela.
+  if (only && dataset.length === 0) return;
   const extractor = createClaudeEntryExtractor({ llm, models });
 
   const scores: CaseScore[] = [];
@@ -142,6 +176,12 @@ async function runExtractionSuite() {
   );
   console.log(`\n${formatMetrics(metrics)}`);
   writeFileSync(LAST_RUN_PATH, `${JSON.stringify({ metrics, scores }, null, 2)}\n`);
+  const complete = settleSuite("Extração", {
+    datasetSize: full.length,
+    selectedSize: dataset.length,
+    measured: scores.length,
+  });
+  if (!complete) return;
 
   if (has("update-baseline")) {
     writeFileSync(BASELINE_PATH, `${JSON.stringify(metrics, null, 2)}\n`);
@@ -159,7 +199,10 @@ async function runExtractionSuite() {
 }
 
 async function runQuerySuite() {
-  const dataset = loadQueryDataset().filter((queryCase) => !only || only.includes(queryCase.id));
+  const full = loadQueryDataset();
+  const dataset = full.filter((queryCase) => !only || only.includes(queryCase.id));
+  // `--only` sem caso desta suíte: não roda nem sobrescreve o último resultado dela.
+  if (only && dataset.length === 0) return;
   const interpreter = createClaudeQueryInterpreter({ llm, model: models.default });
   const scores: QueryCaseScore[] = [];
   for (const queryCase of dataset) {
@@ -204,6 +247,12 @@ async function runQuerySuite() {
   const metrics: QueryMetrics = aggregateQuery(scores);
   console.log(`\n${formatQueryMetrics(metrics)}`);
   writeFileSync(QUERY_LAST_RUN_PATH, `${JSON.stringify({ metrics, scores }, null, 2)}\n`);
+  const complete = settleSuite("Consultas", {
+    datasetSize: full.length,
+    selectedSize: dataset.length,
+    measured: scores.length,
+  });
+  if (!complete) return;
 
   if (has("update-baseline")) {
     writeFileSync(QUERY_BASELINE_PATH, `${JSON.stringify(metrics, null, 2)}\n`);

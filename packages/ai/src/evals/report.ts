@@ -94,3 +94,32 @@ export function formatQueryMetrics(metrics: QueryMetrics): string {
     `custo médio por mensagem: ${usd(metrics.avgCostUsdMicros)} | latência p50 ${metrics.latencyP50Ms} ms, p95 ${metrics.latencyP95Ms} ms`,
   ].join("\n");
 }
+
+/**
+ * Situação de uma suíte depois da rodada. Só `complete` pode virar baseline ou ser comparada com
+ * ele: rodada parada pela trava de orçamento (ou com menos casos que o dataset sem `--only`) é
+ * `truncated`, e nenhum caso medido sem filtro é `empty`; as duas fazem o comando falhar.
+ * `skip`: o `--only` não pegou nenhum caso desta suíte, e o último resultado dela fica como está.
+ */
+export type SuiteVerdict =
+  | { readonly kind: "complete" }
+  | { readonly kind: "skip" }
+  | { readonly kind: "empty" }
+  | { readonly kind: "truncated"; readonly measured: number; readonly expected: number };
+
+export function suiteVerdict(input: {
+  /** Casos no dataset da suíte. */
+  readonly datasetSize: number;
+  /** Casos escolhidos para a rodada (todos, ou os do `--only`). */
+  readonly selectedSize: number;
+  /** Casos que chegaram a ser medidos. */
+  readonly measured: number;
+  /** Rodada com `--only`. */
+  readonly filtered: boolean;
+}): SuiteVerdict {
+  if (input.filtered && input.selectedSize === 0) return { kind: "skip" };
+  if (input.measured === 0) return { kind: "empty" };
+  const expected = input.filtered ? input.selectedSize : input.datasetSize;
+  if (input.measured < expected) return { kind: "truncated", measured: input.measured, expected };
+  return { kind: "complete" };
+}

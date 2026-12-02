@@ -124,10 +124,14 @@ describe("esquemas das ferramentas", () => {
       meus_lancamentos: ["period", "unit"],
       perguntar: ["question"],
     };
+    expect(QUERY_TOOLS.map((tool) => tool.name).sort()).toEqual(Object.keys(required).sort());
     for (const tool of QUERY_TOOLS) {
+      const expected = required[tool.name];
+      // Ferramenta nova sem campos esperados aqui falha, em vez de passar com lista vazia.
+      if (expected === undefined) throw new Error(`ferramenta sem campos esperados: ${tool.name}`);
       const schema = toInputSchema(tool.schema) as { type: string; required?: string[] };
       expect(schema.type).toBe("object");
-      expect([...(schema.required ?? [])].sort()).toEqual([...(required[tool.name] ?? [])].sort());
+      expect([...(schema.required ?? [])].sort()).toEqual([...expected].sort());
     }
   });
 

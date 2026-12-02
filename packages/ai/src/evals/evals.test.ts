@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { EVAL_CONTEXT } from "./context";
 import { CASE_CATEGORIES, type EvalCase, loadDataset, parseDataset } from "./dataset";
 import { loadQueryDataset, parseQueryDataset } from "./query-dataset";
-import { compareToBaseline, compareToQueryBaseline, GATED_METRICS } from "./report";
+import { compareToBaseline, compareToQueryBaseline, GATED_METRICS, suiteVerdict } from "./report";
 import {
   aggregate,
   aggregateQuery,
@@ -605,5 +605,54 @@ describe("evals do interpretador de consultas (E12a)", () => {
     const perfect = aggregateQuery([good]);
     expect(compareToQueryBaseline(metrics, perfect).ok).toBe(false);
     expect(compareToQueryBaseline(perfect, perfect).ok).toBe(true);
+  });
+});
+
+describe("rodada incompleta não vira baseline", () => {
+  it("rodada completa sem --only", () => {
+    expect(
+      suiteVerdict({ datasetSize: 10, selectedSize: 10, measured: 10, filtered: false }),
+    ).toEqual({ kind: "complete" });
+  });
+  it("trava de orçamento no meio é rodada truncada", () => {
+    expect(
+      suiteVerdict({ datasetSize: 10, selectedSize: 10, measured: 4, filtered: false }),
+    ).toEqual({ kind: "truncated", measured: 4, expected: 10 });
+  });
+  it("menos casos que o dataset sem --only é rodada truncada", () => {
+    expect(
+      suiteVerdict({ datasetSize: 10, selectedSize: 8, measured: 8, filtered: false }),
+    ).toEqual({ kind: "truncated", measured: 8, expected: 10 });
+  });
+  it("nenhum caso medido sem filtro é falha, nunca dentro da tolerância", () => {
+    expect(
+      suiteVerdict({ datasetSize: 10, selectedSize: 10, measured: 0, filtered: false }),
+    ).toEqual({ kind: "empty" });
+    expect(suiteVerdict({ datasetSize: 0, selectedSize: 0, measured: 0, filtered: false })).toEqual(
+      {
+        kind: "empty",
+      },
+    );
+  });
+  it("--only que não pega nenhum caso da suíte pula a suíte", () => {
+    expect(suiteVerdict({ datasetSize: 10, selectedSize: 0, measured: 0, filtered: true })).toEqual(
+      {
+        kind: "skip",
+      },
+    );
+  });
+  it("--only com orçamento estourado também é truncada", () => {
+    expect(suiteVerdict({ datasetSize: 10, selectedSize: 3, measured: 1, filtered: true })).toEqual(
+      {
+        kind: "truncated",
+        measured: 1,
+        expected: 3,
+      },
+    );
+    expect(suiteVerdict({ datasetSize: 10, selectedSize: 3, measured: 3, filtered: true })).toEqual(
+      {
+        kind: "complete",
+      },
+    );
   });
 });
