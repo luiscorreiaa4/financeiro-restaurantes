@@ -11,16 +11,19 @@ test.beforeAll(async () => {
 // tela é o mês corrente do relógio de verdade.
 const T1 = "0190a000-0000-7000-8000-000000000001";
 const PERIOD = "from=2026-11-01&to=2026-11-17";
+// O gerente da API falsa não tem todas as unidades: com `.all` o contexto é inválido e a casca
+// redireciona para `?aviso=acesso-removido`, perdendo o período da URL.
+const U1 = "0190a000-0000-7000-8000-0000000000a1";
 
 // Sessão e contexto juntos: sem o `fr_ctx`, a primeira visita grava o contexto e recarrega.
-async function signIn(page: Page, persona: string) {
+async function signIn(page: Page, persona: string, unit = "all") {
   await page.context().addCookies([
     {
       name: "better-auth.session_token",
       value: `sessao-falsa-${persona}`,
       url: "http://localhost:3100",
     },
-    { name: "fr_ctx", value: `${T1}.all`, url: "http://localhost:3100" },
+    { name: "fr_ctx", value: `${T1}.${unit}`, url: "http://localhost:3100" },
   ]);
 }
 
@@ -44,7 +47,7 @@ test("o dono vê os indicadores do servidor com os valores exatos", async ({ pag
 test("o gerente sem VER_FOLHA não vê o cartão de folha e vê Pessoal (restrito)", async ({
   page,
 }) => {
-  await signIn(page, "manager");
+  await signIn(page, "manager", U1);
   await page.goto(`/dashboard?${PERIOD}&compare=previous_period`);
   await expect(card(page, "Receita bruta")).toContainText("R$ 10.000,00");
   await expect(page.getByRole("group", { name: /Folha/ })).toHaveCount(0);
