@@ -81,6 +81,8 @@ export function whatsappQueryAccess(
   query: WhatsappQuery["query"],
   unitIds: readonly string[],
 ): QueryAccess {
+  // Lista vazia nunca vira "sem filtro": falha fechado.
+  if (unitIds.length === 0) return { kind: "denied" };
   if (
     query === "summary" &&
     !unitIds.every((unitId) => can(actor, "report:whatsapp", { unitId }))

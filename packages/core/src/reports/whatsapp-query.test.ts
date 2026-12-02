@@ -51,6 +51,17 @@ describe("resolveQueryUnits", () => {
     ).toEqual({ kind: "not_found" });
   });
 
+  it("current apontando para unidade inativa de acesso continua consultável", () => {
+    expect(
+      resolveQueryUnits({
+        ref: { kind: "current" },
+        catalog: cat,
+        currentUnitId: "u4",
+        accessibleIds: ["u1", "u4"],
+      }),
+    ).toEqual({ kind: "ok", unitIds: ["u4"], label: "Velha" });
+  });
+
   it("all junta as de acesso, com rótulo geral ou o nome da única", () => {
     expect(
       resolveQueryUnits({
@@ -157,6 +168,11 @@ describe("whatsappQueryAccess", () => {
       canSeePayroll: false,
     });
     expect(whatsappQueryAccess(staff, "summary", ["u1", "u2"])).toEqual({ kind: "denied" });
+  });
+
+  it("lista de unidades vazia é negada", () => {
+    expect(whatsappQueryAccess(actor("owner"), "summary", [])).toEqual({ kind: "denied" });
+    expect(whatsappQueryAccess(actor("owner"), "my_entries", [])).toEqual({ kind: "denied" });
   });
 
   it("my_entries vale para os três papéis", () => {
