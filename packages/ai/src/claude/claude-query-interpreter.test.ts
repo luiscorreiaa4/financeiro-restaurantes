@@ -1,5 +1,6 @@
 import type { AiUsageRecord } from "@app/core";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { buildQuerySystem, buildQueryUserText, QUERY_TOOLS } from "../query/query-prompt";
 import { createFakeLlmClient, type ScriptedToolResponse } from "../testing";
 import { createClaudeQueryInterpreter } from "./claude-query-interpreter";
@@ -210,7 +211,7 @@ describe("esquemas das ferramentas", () => {
     }
   });
 
-  it("o schema enviado tem additionalProperties false em todo objeto e nenhum limite", () => {
+  it("o schema enviado é o do Zod, com as dicas, e additionalProperties false em todo objeto", () => {
     const walk = (node: unknown, path: string) => {
       if (Array.isArray(node)) {
         for (const [index, item] of node.entries()) walk(item, `${path}[${index}]`);
@@ -221,12 +222,39 @@ describe("esquemas das ferramentas", () => {
       if (record.type === "object") {
         expect(record.additionalProperties, `${path} sem additionalProperties`).toBe(false);
       }
-      for (const key of ["minimum", "maximum", "minLength", "maxLength"]) {
-        expect(record, `${path} tem ${key}`).not.toHaveProperty(key);
-      }
       for (const [key, value] of Object.entries(record)) walk(value, `${path}.${key}`);
     };
-    for (const tool of QUERY_TOOLS) walk(toInputSchema(tool.schema), tool.name);
+    /** O schema sem `additionalProperties`: o resto tem de ser igual ao que o Zod gera. */
+    const open = (node: unknown): unknown => {
+      if (Array.isArray(node)) return node.map(open);
+      if (typeof node !== "object" || node === null) return node;
+      return Object.fromEntries(
+        Object.entries(node)
+          .filter(([key]) => key !== "additionalProperties")
+          .map(([key, value]) => [key, key === "properties" ? openFields(value) : open(value)]),
+      );
+    };
+    const openFields = (fields: unknown) =>
+      Object.fromEntries(
+        Object.entries(fields as Record<string, unknown>).map(([name, f]) => [name, open(f)]),
+      );
+    for (const tool of QUERY_TOOLS) {
+      const sent = toInputSchema(tool.schema);
+      walk(sent, tool.name);
+      const { $schema: _ignored, ...zodJson } = z.toJSONSchema(tool.schema) as Record<
+        string,
+        unknown
+      >;
+      expect(open(sent), tool.name).toEqual(open(zodJson));
+    }
+    // As dicas do Zod (tamanho, mínimo, máximo) chegam ao modelo.
+    const byCategory = QUERY_TOOLS.find((tool) => tool.name === "por_categoria");
+    const item = (
+      toInputSchema(byCategory?.schema ?? z.object({})) as {
+        properties: { item: { anyOf?: Record<string, unknown>[] } };
+      }
+    ).properties.item;
+    expect(item.anyOf?.[0]).toMatchObject({ type: "string", minLength: 1, maxLength: 80 });
   });
 
   it("resposta sem ferramenta (só texto) é ExtractionInvalid", async () => {
