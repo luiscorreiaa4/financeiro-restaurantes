@@ -540,7 +540,9 @@ describe("evals do interpretador de consultas (E12a)", () => {
     );
   });
 
-  const observed = (patch: Partial<WhatsappQuery> = {}) => ({
+  const observed = (
+    patch: Partial<Extract<WhatsappQuery, { query: "summary" | "my_entries" }>> = {},
+  ) => ({
     kind: "query" as const,
     query: { ...expectedQuery, ...patch },
   });

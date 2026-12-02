@@ -18,7 +18,7 @@ import type {
 } from "../entry";
 import type { DomainError, Result } from "../errors";
 import type { EntryScope } from "../permissions/entry-scope";
-import type { MyEntryLine, PeriodSums, WhatsappQuery } from "../reports";
+import type { MyEntryLine, PeriodSums, WhatsappQuery, WhatsappQueryKind } from "../reports";
 
 /** Só tipos: as implementações vivem nos adaptadores (apps/api, packages/*). */
 
@@ -530,6 +530,6 @@ export interface WhatsappQueryStore {
     tenantId: string;
     userId: string;
     inboundMessageId: string;
-    queryKind: "summary" | "my_entries";
+    queryKind: WhatsappQueryKind;
   }): Promise<void>;
 }
