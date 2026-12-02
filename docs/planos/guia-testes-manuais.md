@@ -156,13 +156,13 @@ Antes: `pnpm db:migrate` (migrations 0026, tabela `whatsapp_queries`, e 0027, ti
 | Atendente | `o que eu lancei hoje?` | Lista só os lançamentos dele, de hoje |
 | Dono | `quanto gastei na semana passada?` em uma empresa com duas unidades acessíveis, sem unidade atual definida | Pergunta de volta com a lista numerada de unidades; responda com o nome |
 | Dono | `quanto gastei com bebidas em setembro comparado com agosto?` | Despesa de bebidas nos dois meses lado a lado, com a diferença calculada pelo banco |
-| Dono | `com o que mais gastei este mês?` | Ranking das categorias de despesa do mês |
+| Dono | `com o que mais gastei este mês?` | Ranking das categorias de despesa do mês: as 8 maiores, Outras e o total, com a participação |
 | Dono | `qual fornecedor mais me custou este mês?` | Fornecedores por total gasto no mês |
 | Dono | `quanto recebi no pix este mês?` | Total recebido na forma de pagamento Pix |
 | Dono | `quanto vendi no ifood?` | Receita do canal iFood no período |
 | Dono | `evolução mês a mês` | Receita, despesa e resultado dos últimos meses |
 | Dono | `quanto paguei no quilo do arroz?` | Preço por unidade do insumo (arroz), com a última compra e a variação |
 | Gerente (sem VER_FOLHA) | `despesas por categoria` | Ranking sem a folha e com o aviso de que a folha não está incluída |
-| Dono | uma categoria cujo nome casa com duas (ex.: um termo que existe em duas categorias) | Pergunta de volta listando as opções; responda com o NOME da categoria |
+| Dono | uma categoria cujo nome casa com duas (ex.: um termo que existe em duas categorias) | Pergunta de volta listando as opções; responda com o NOME da categoria. Com homônimos (ex.: "Bebidas" de receita e de despesa), cada opção vem com a mãe ou o tipo entre parênteses; responda com o rótulo listado |
 
 Conferir no banco: `select query_kind, created_at from whatsapp_queries order by created_at desc limit 10` (cada linha é uma consulta respondida; a cota é de 300 por mês, e recusa e pergunta de volta não contam).

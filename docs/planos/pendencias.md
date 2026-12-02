@@ -42,7 +42,7 @@
 | E12a-4 | Aviso de 80% da cota de consultas no painel (RF21.R3) | F9 ou F10 | [andamento §5](andamento.md#da-e12a-consultas-pelo-whatsapp-02122026) |
 | E12a-6 | Cota da consulta gravada antes do envio (limitação conhecida) | — | [andamento §5](andamento.md#da-e12a-consultas-pelo-whatsapp-02122026) |
 | E12b-1 | Aplicar a migration 0027 no banco dev (Luís) | E12b | [andamento §5](andamento.md#da-e12b-seis-consultas-pelo-whatsapp-02122026) |
-| E12b-2 | Rodar os evals de consulta e extração com `--update-baseline`, junto com a E12a-1 (Luís) | E12b | [andamento §5](andamento.md#da-e12b-seis-consultas-pelo-whatsapp-02122026) |
+| E12b-2 | Rodar os evals de consulta e extração, primeiro sem `--update-baseline` (comparar os casos da E12a), depois gravar o baseline, junto com a E12a-1 (Luís) | E12b | [andamento §5](andamento.md#da-e12b-seis-consultas-pelo-whatsapp-02122026) |
 | E12b-3 | Roteiro à mão das seis consultas no `pnpm dev:chat` (Luís) | E12b | [andamento §5](andamento.md#da-e12b-seis-consultas-pelo-whatsapp-02122026) |
 | E12b-4 | Investimento fora do ranking por categoria: confirmar se basta | E12b | [andamento §5](andamento.md#da-e12b-seis-consultas-pelo-whatsapp-02122026) |
 | E12b-5 | Busca de categoria ignora `support_words`: decidir | E12b | [andamento §5](andamento.md#da-e12b-seis-consultas-pelo-whatsapp-02122026) |
