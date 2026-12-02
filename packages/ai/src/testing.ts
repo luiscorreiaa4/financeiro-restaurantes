@@ -7,9 +7,17 @@ import {
   err,
   fail,
   ok,
+  type QueryInterpreter,
   type Transcriber,
+  type WhatsappQuery,
 } from "@app/core";
-import type { LlmClient, LlmRequest, LlmResponse } from "./claude/llm-client";
+import type {
+  LlmClient,
+  LlmRequest,
+  LlmResponse,
+  LlmToolRequest,
+  LlmToolResponse,
+} from "./claude/llm-client";
 
 /** Só para testes e para o chat de desenvolvimento sem crédito de IA. */
 
@@ -57,14 +65,33 @@ export interface ScriptedLlmResponse extends Partial<LlmResponse> {
   readonly json?: unknown;
 }
 
-/** `LlmClient` roteirizado: registra os pedidos para o teste conferir modelo e prefixo. */
-export function createFakeLlmClient(script: readonly ScriptedLlmResponse[]): LlmClient & {
+export interface ScriptedToolResponse extends Partial<LlmToolResponse> {}
+
+const DEFAULT_TOKEN_USAGE = {
+  inputTokens: 1000,
+  outputTokens: 200,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+};
+
+/**
+ * `LlmClient` roteirizado: registra os pedidos para o teste conferir modelo e prefixo.
+ * `script` responde `complete`; `toolScript` responde `chooseTool` (ferramenta escolhida e entrada).
+ */
+export function createFakeLlmClient(
+  script: readonly ScriptedLlmResponse[],
+  toolScript: readonly ScriptedToolResponse[] = [],
+): LlmClient & {
   readonly requests: LlmRequest[];
+  readonly toolRequests: LlmToolRequest[];
 } {
   const queue = [...script];
+  const toolQueue = [...toolScript];
   const requests: LlmRequest[] = [];
+  const toolRequests: LlmToolRequest[] = [];
   return {
     requests,
+    toolRequests,
     async complete(request) {
       requests.push(request);
       const next = queue.shift();
@@ -72,13 +99,47 @@ export function createFakeLlmClient(script: readonly ScriptedLlmResponse[]): Llm
       return {
         stopReason: next.stopReason ?? "end_turn",
         text: next.text ?? (next.json === undefined ? null : JSON.stringify(next.json)),
-        usage: next.usage ?? {
-          inputTokens: 1000,
-          outputTokens: 200,
-          cacheReadTokens: 0,
-          cacheWriteTokens: 0,
-        },
+        usage: next.usage ?? DEFAULT_TOKEN_USAGE,
       };
+    },
+    async chooseTool(request) {
+      toolRequests.push(request);
+      const next = toolQueue.shift();
+      if (next === undefined) throw new Error("FakeLlmClient sem ferramenta roteirizada");
+      return {
+        stopReason: next.stopReason ?? (next.toolName === null ? "end_turn" : "tool_use"),
+        toolName: next.toolName === undefined ? null : next.toolName,
+        input: next.input ?? null,
+        usage: next.usage ?? DEFAULT_TOKEN_USAGE,
+      };
+    },
+  };
+}
+
+export type ScriptedQuery =
+  | { readonly result: { kind: "query"; query: WhatsappQuery } }
+  | { readonly result: { kind: "ask"; question: string } }
+  | { readonly error: "ExtractionInvalid" | "LlmRefused" };
+
+/** Interpretador de consultas roteirizado, na ordem das chamadas. */
+export function createFakeQueryInterpreter(script: readonly ScriptedQuery[]): QueryInterpreter & {
+  readonly calls: Array<Parameters<QueryInterpreter["interpret"]>[0]>;
+} {
+  const queue = [...script];
+  const calls: Array<Parameters<QueryInterpreter["interpret"]>[0]> = [];
+  return {
+    calls,
+    async interpret(input) {
+      calls.push(input);
+      const next = queue.shift();
+      if (next === undefined) throw new Error("FakeQueryInterpreter sem resposta roteirizada");
+      input.onUsage?.(ZERO_USAGE);
+      if ("error" in next) {
+        return next.error === "LlmRefused"
+          ? err({ code: "LlmRefused" })
+          : fail("ExtractionInvalid", { detail: "roteirizado" });
+      }
+      return ok(next.result);
     },
   };
 }

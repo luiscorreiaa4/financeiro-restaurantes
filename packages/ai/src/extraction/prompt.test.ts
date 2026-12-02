@@ -75,3 +75,12 @@ describe("prompt de extração", () => {
     expect(rules).not.toMatch(/responda qualquer/i);
   });
 });
+
+describe("prompt de extração: consulta (E12a)", () => {
+  it("classifica pedido de números como query e define also_asked_query", () => {
+    expect(SYSTEM_RULES).toContain('"query"');
+    expect(SYSTEM_RULES).toContain("also_asked_query");
+    expect(SYSTEM_RULES).not.toContain("pedido de resumo");
+    expect(SYSTEM_RULES).toContain("Você não conversa, não responde perguntas");
+  });
+});
