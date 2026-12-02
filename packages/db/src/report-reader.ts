@@ -121,13 +121,19 @@ export const reportReader = {
 
   /**
    * Série mensal (competência) no recorte: receita bruta e despesa total (taxas + deduções +
-   * operacionais; investimento fora). Só meses com dados, em ordem. A folha entra no total (DD-41).
+   * operacionais; investimento fora). Só meses com dados, em ordem. A folha entra no total (DD-41);
+   * a consulta pelo WhatsApp passa `excludeSensitive` e tira a folha de tudo (falha fechado).
    */
   async monthlySums(
     tx: Transaction,
     scope: ReportScope,
     window: Period,
+    options: PeriodSumsOptions = {},
   ): Promise<readonly MonthlyRow[]> {
+    const sensitive =
+      options.excludeSensitive === true
+        ? sql`and not ${sql.raw(sensitiveExpression("e", "c"))}`
+        : sql``;
     const result = await tx.execute<{ month: string; gross: string; expense: string }>(sql`
       select
         to_char(e.occurred_on, 'YYYY-MM') as month,
@@ -141,6 +147,7 @@ export const reportReader = {
       where e.deleted_at is null
         and e.occurred_on between ${window.from}::date and ${window.to}::date
         and ${unitFilter(scope)}
+        ${sensitive}
       group by 1
       order by 1
     `);
