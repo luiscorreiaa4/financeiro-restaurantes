@@ -158,10 +158,10 @@ export const outboundMessages = pgTable(
     index("outbound_messages_tenant_created_idx").on(t.tenantId, t.createdAt),
     index("outbound_messages_to_created_idx").on(t.toWaId, t.createdAt),
     oneOf("outbound_messages_purpose_check", "purpose", OUTBOUND_PURPOSES),
-    // Envio idempotente (RF16.Obs1): uma confirmação e uma pergunta por mensagem de origem.
+    // Envio idempotente (RF16.Obs1): uma confirmação, uma pergunta e um relatório por mensagem de origem.
     uniqueIndex("outbound_messages_once_per_inbound_idx")
       .on(t.inboundMessageId, t.purpose)
-      .where(sql`${t.purpose} in ('confirmation', 'question')`),
+      .where(sql`${t.purpose} in ('confirmation', 'question', 'report')`),
     tenantIsolation("outbound_messages"),
     ingestCanRead("outbound_messages"),
     pgPolicy("outbound_messages_ingest_insert", {
@@ -199,6 +199,38 @@ export const whatsappOptIns = pgTable(
     }),
     oneOf("whatsapp_opt_ins_source_check", "source", OPT_IN_SOURCES),
     ...appendOnly("whatsapp_opt_ins"),
+  ],
+);
+
+/** Tipos de consulta pelo WhatsApp que gastam a cota diária da empresa (E12a). */
+export const WHATSAPP_QUERY_KINDS = ["summary", "my_entries"] as const;
+
+/**
+ * Consultas atendidas pelo WhatsApp, uma por mensagem de origem: é daqui que sai a cota diária
+ * por empresa. Só acrescenta; o `unique` em `inbound_message_id` torna o registro idempotente.
+ */
+export const whatsappQueries = pgTable(
+  "whatsapp_queries",
+  {
+    id: primaryId(),
+    tenantId: tenantId(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    inboundMessageId: uuid("inbound_message_id").notNull(),
+    queryKind: text("query_kind").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("whatsapp_queries_inbound_message_unique").on(t.inboundMessageId),
+    foreignKey({
+      name: "whatsapp_queries_inbound_message_fk",
+      columns: [t.tenantId, t.inboundMessageId],
+      foreignColumns: [inboundMessages.tenantId, inboundMessages.id],
+    }),
+    index("whatsapp_queries_tenant_created_idx").on(t.tenantId, t.createdAt),
+    oneOf("whatsapp_queries_kind_check", "query_kind", WHATSAPP_QUERY_KINDS),
+    ...appendOnly("whatsapp_queries"),
   ],
 );
 

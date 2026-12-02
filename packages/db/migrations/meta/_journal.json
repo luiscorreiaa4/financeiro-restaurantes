@@ -183,6 +183,13 @@
       "when": 1795628700735,
       "tag": "0025_supplier_status_merge",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796190494672,
+      "tag": "0026_whatsapp_queries",
+      "breakpoints": true
     }
   ]
 }

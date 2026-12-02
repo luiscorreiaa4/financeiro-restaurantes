@@ -46,6 +46,7 @@ export const TABLES = [
   "users",
   "verifications",
   "whatsapp_opt_ins",
+  "whatsapp_queries",
   "whatsapp_status_events",
 ] as const;
 
@@ -181,6 +182,11 @@ export async function createTenant(admin: pg.Pool, name = "Restaurante"): Promis
   await run(
     `insert into whatsapp_opt_ins (id, tenant_id, user_id, source, inbound_message_id)
      values ($1, $2, $3, 'first_message', $4)`,
+    [uuidv7(), f.tenantId, f.userId, f.inboundMessageId],
+  );
+  await run(
+    `insert into whatsapp_queries (id, tenant_id, user_id, inbound_message_id, query_kind)
+     values ($1, $2, $3, $4, 'summary')`,
     [uuidv7(), f.tenantId, f.userId, f.inboundMessageId],
   );
   await run(
@@ -352,6 +358,11 @@ export function insertsFor(f: TenantFixture): Record<string, { sql: string; para
       sql: `insert into fiscal_documents (id, tenant_id, access_key, inbound_message_id, source, created_by)
             values ($1, $2, '35261012345678000190650010000001231000001235', $3, 'ai_reading', $4)`,
       params: [id(), f.tenantId, f.inboundMessageId, f.userId],
+    },
+    whatsapp_queries: {
+      sql: `insert into whatsapp_queries (id, tenant_id, user_id, inbound_message_id, query_kind)
+            values ($1, $2, $3, $4, 'summary')`,
+      params: [id(), f.tenantId, f.userId, f.inboundMessageId],
     },
     whatsapp_opt_ins: {
       sql: `insert into whatsapp_opt_ins (id, tenant_id, user_id, source, inbound_message_id)
