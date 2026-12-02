@@ -1,2 +1,3 @@
 export * from "./indicators";
 export * from "./query-period";
+export * from "./whatsapp-query";

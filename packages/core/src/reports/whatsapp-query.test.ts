@@ -1,0 +1,181 @@
+import { describe, expect, it } from "vitest";
+import type { CatalogSnapshot, CatalogUnit } from "../entry/catalog";
+import type { Actor } from "../permissions/permissions";
+import { resolveQueryUnits, WhatsappQuerySchema, whatsappQueryAccess } from "./whatsapp-query";
+
+const unit = (id: string, name: string, aliases: string[] = [], status = "active"): CatalogUnit =>
+  ({ id, name, aliases, status, defaultSalesChannelId: null }) as CatalogUnit;
+
+const catalog = (units: CatalogUnit[]): CatalogSnapshot => ({
+  categories: [],
+  suppliers: [],
+  paymentMethods: [],
+  salesChannels: [],
+  units,
+});
+
+const centro = unit("u1", "Centro", ["matriz"]);
+const praia = unit("u2", "Praia");
+const praca = unit("u3", "Praça", ["praia"]);
+const velha = unit("u4", "Velha", [], "inactive");
+const cat = catalog([centro, praia, praca, velha]);
+
+describe("resolveQueryUnits", () => {
+  it("current usa a unidade atual de acesso", () => {
+    expect(
+      resolveQueryUnits({
+        ref: { kind: "current" },
+        catalog: cat,
+        currentUnitId: "u2",
+        accessibleIds: ["u1", "u2"],
+      }),
+    ).toEqual({ kind: "ok", unitIds: ["u2"], label: "Praia" });
+  });
+
+  it("current sem unidade atual cai na primeira ativa de acesso", () => {
+    expect(
+      resolveQueryUnits({
+        ref: { kind: "current" },
+        catalog: cat,
+        currentUnitId: "u3",
+        accessibleIds: ["u1", "u2"],
+      }),
+    ).toEqual({ kind: "ok", unitIds: ["u1"], label: "Centro" });
+    expect(
+      resolveQueryUnits({
+        ref: { kind: "current" },
+        catalog: cat,
+        currentUnitId: null,
+        accessibleIds: [],
+      }),
+    ).toEqual({ kind: "not_found" });
+  });
+
+  it("all junta as de acesso, com rótulo geral ou o nome da única", () => {
+    expect(
+      resolveQueryUnits({
+        ref: { kind: "all" },
+        catalog: cat,
+        currentUnitId: null,
+        accessibleIds: ["u1", "u2", "u4"],
+      }),
+    ).toEqual({ kind: "ok", unitIds: ["u1", "u2", "u4"], label: "todas as unidades" });
+    expect(
+      resolveQueryUnits({
+        ref: { kind: "all" },
+        catalog: cat,
+        currentUnitId: null,
+        accessibleIds: ["u1"],
+      }),
+    ).toEqual({ kind: "ok", unitIds: ["u1"], label: "Centro" });
+  });
+
+  it("named casa nome ou apelido sem acento nem caixa", () => {
+    const base = { catalog: cat, currentUnitId: null, accessibleIds: ["u1", "u3"] };
+    expect(resolveQueryUnits({ ...base, ref: { kind: "named", name: " MATRIZ " } })).toEqual({
+      kind: "ok",
+      unitIds: ["u1"],
+      label: "Centro",
+    });
+    expect(resolveQueryUnits({ ...base, ref: { kind: "named", name: "praca" } })).toEqual({
+      kind: "ok",
+      unitIds: ["u3"],
+      label: "Praça",
+    });
+  });
+
+  it("unidade fora do acesso é igual a nome inexistente", () => {
+    const base = { catalog: cat, currentUnitId: null, accessibleIds: ["u1"] };
+    expect(resolveQueryUnits({ ...base, ref: { kind: "named", name: "Praia" } })).toEqual({
+      kind: "not_found",
+    });
+    expect(resolveQueryUnits({ ...base, ref: { kind: "named", name: "Nada" } })).toEqual({
+      kind: "not_found",
+    });
+  });
+
+  it("nome que casa duas unidades de acesso é ambíguo", () => {
+    expect(
+      resolveQueryUnits({
+        ref: { kind: "named", name: "praia" },
+        catalog: cat,
+        currentUnitId: null,
+        accessibleIds: ["u2", "u3"],
+      }),
+    ).toEqual({ kind: "ambiguous", options: ["Praia", "Praça"] });
+  });
+
+  it("unidade inativa de acesso continua consultável", () => {
+    expect(
+      resolveQueryUnits({
+        ref: { kind: "named", name: "velha" },
+        catalog: cat,
+        currentUnitId: null,
+        accessibleIds: ["u4"],
+      }),
+    ).toEqual({ kind: "ok", unitIds: ["u4"], label: "Velha" });
+  });
+});
+
+describe("whatsappQueryAccess", () => {
+  const actor = (
+    role: Actor["role"],
+    permissions: Actor["permissions"] = [],
+    units: Actor["units"] = "all",
+  ): Actor => ({
+    role,
+    permissions,
+    units,
+    panelAccess: false,
+  });
+
+  it("dono vê o resumo e a folha", () => {
+    expect(whatsappQueryAccess(actor("owner"), "summary", ["u1"])).toEqual({
+      kind: "allowed",
+      canSeePayroll: true,
+    });
+  });
+
+  it("gerente depende de VER_FOLHA", () => {
+    expect(whatsappQueryAccess(actor("manager"), "summary", ["u1"])).toEqual({
+      kind: "allowed",
+      canSeePayroll: false,
+    });
+    expect(whatsappQueryAccess(actor("manager", ["VER_FOLHA"]), "summary", ["u1"])).toEqual({
+      kind: "allowed",
+      canSeePayroll: true,
+    });
+  });
+
+  it("lançador precisa da permissão e da unidade", () => {
+    expect(whatsappQueryAccess(actor("staff", [], ["u1"]), "summary", ["u1"])).toEqual({
+      kind: "denied",
+    });
+    const staff = actor("staff", ["CONSULTAR_RELATORIOS_WHATSAPP"], ["u1"]);
+    expect(whatsappQueryAccess(staff, "summary", ["u1"])).toEqual({
+      kind: "allowed",
+      canSeePayroll: false,
+    });
+    expect(whatsappQueryAccess(staff, "summary", ["u1", "u2"])).toEqual({ kind: "denied" });
+  });
+
+  it("my_entries vale para os três papéis", () => {
+    for (const a of [actor("owner"), actor("manager"), actor("staff", [], ["u1"])]) {
+      expect(whatsappQueryAccess(a, "my_entries", ["u1"]).kind).toBe("allowed");
+    }
+  });
+});
+
+describe("WhatsappQuerySchema", () => {
+  const ok = { query: "summary", period: { kind: "today" }, unit: { kind: "current" } };
+  it("aceita consulta válida", () => {
+    expect(WhatsappQuerySchema.safeParse(ok).success).toBe(true);
+  });
+  it("recusa query desconhecida e mês 13", () => {
+    expect(WhatsappQuerySchema.safeParse({ ...ok, query: "x" }).success).toBe(false);
+    expect(
+      WhatsappQuerySchema.safeParse({ ...ok, period: { kind: "month", month: 13, year: null } })
+        .success,
+    ).toBe(false);
+  });
+});
