@@ -202,11 +202,11 @@ export const whatsappOptIns = pgTable(
   ],
 );
 
-/** Tipos de consulta pelo WhatsApp que gastam a cota diária da empresa (E12a). */
+/** Tipos de consulta pelo WhatsApp que gastam a cota mensal da empresa (E12a). */
 export const WHATSAPP_QUERY_KINDS = ["summary", "my_entries"] as const;
 
 /**
- * Consultas atendidas pelo WhatsApp, uma por mensagem de origem: é daqui que sai a cota diária
+ * Consultas atendidas pelo WhatsApp, uma por mensagem de origem: é daqui que sai a cota mensal
  * por empresa. Só acrescenta; o `unique` em `inbound_message_id` torna o registro idempotente.
  */
 export const whatsappQueries = pgTable(

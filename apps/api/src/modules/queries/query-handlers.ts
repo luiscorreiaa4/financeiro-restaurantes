@@ -6,6 +6,7 @@ import {
   type Clock,
   type EntryStore,
   entryScopeFor,
+  MAX_QUERY_RANGE_MONTHS,
   MY_ENTRIES_MAX_LINES,
   myEntriesText,
   NO_REPORT_ACCESS_TEXT,
@@ -33,6 +34,30 @@ const QUOTA_TIME_ZONE = "America/Sao_Paulo";
 
 /** `[PROVISÓRIO – P08]` */
 const FUTURE_PERIOD_QUESTION = "Esse período ainda não aconteceu. De qual período você quer ver?";
+/** `[PROVISÓRIO – P08]` */
+const TOO_LONG_PERIOD_QUESTION = `Peça um período de até ${MAX_QUERY_RANGE_MONTHS} meses.`;
+/**
+ * Consulta que precisa de pergunta de volta enquanto um lançamento espera resposta: só uma
+ * pergunta fica aberta por pessoa (RF15.R8), e a do lançamento continua valendo.
+ * `[PROVISÓRIO – P08]`
+ */
+export const PENDING_ENTRY_STILL_OPEN_HINT =
+  "Mande a pergunta de novo com essa informação. A pergunta sobre o lançamento continua aberta.";
+
+/** Rascunho da pergunta de volta de uma consulta (RF20.Obs3): guarda o texto original. */
+export interface QueryPendingDraft {
+  readonly kind: "query";
+  readonly originalText: string;
+}
+
+export function isQueryDraft(draft: unknown): draft is QueryPendingDraft {
+  return (
+    typeof draft === "object" &&
+    draft !== null &&
+    (draft as { kind?: unknown }).kind === "query" &&
+    typeof (draft as { originalText?: unknown }).originalText === "string"
+  );
+}
 
 export interface QueryHandlerDeps {
   readonly store: EntryStore;
@@ -51,6 +76,10 @@ export interface QueryHandlers {
     context: RouteContext,
     input: { period: "today" | "this_week" | "this_month"; all: boolean },
   ): Promise<void>;
+  /**
+   * Pergunta livre. `text` vai ao interpretador: é o texto da pessoa, nunca o prompt da extração.
+   * `pending` é a pergunta aberta; só a de consulta é fechada aqui.
+   */
   freeForm(
     context: RouteContext,
     input: { text: string; usage: AiUsageRecord[]; pending?: PendingQuestionRecord },
@@ -114,6 +143,11 @@ export function createQueryHandlers(deps: QueryHandlerDeps): QueryHandlers {
 
     if (await store.hasOutbound(tenantId, messageId, "report")) return;
 
+    // Só a pergunta de uma consulta é respondida aqui. A de um lançamento continua aberta: a
+    // consulta é respondida sem descartar o lançamento que espera um dado.
+    const answered = input.pending && isQueryDraft(input.pending.draft) ? input.pending : undefined;
+    const entryQuestionOpen = input.pending !== undefined && answered === undefined;
+
     const settle = async (open?: { question: string }) => {
       const base = {
         tenantId,
@@ -122,8 +156,8 @@ export function createQueryHandlers(deps: QueryHandlerDeps): QueryHandlers {
         entries: [],
         newSuppliers: [],
         usage,
-        ...(input.pending
-          ? { closePendingQuestion: { id: input.pending.id, status: "answered" as const } }
+        ...(answered
+          ? { closePendingQuestion: { id: answered.id, status: "answered" as const } }
           : {}),
       };
       if (open) {
@@ -131,18 +165,24 @@ export function createQueryHandlers(deps: QueryHandlerDeps): QueryHandlers {
           ...base,
           openPendingQuestion: {
             id: deps.newId(),
-            draft: { originalText: input.text },
+            draft: { kind: "query", originalText: input.text } satisfies QueryPendingDraft,
             question: open.question,
             expiresAt: new Date(clock.now().getTime() + QUESTION_TTL_MS),
           },
         });
-      } else if (input.pending) {
+      } else if (answered) {
         await store.register(base);
       } else if (usage.length > 0) {
         await store.recordAiUsage({ tenantId, inboundMessageId: messageId, usage });
       }
     };
     const ask = async (question: string) => {
+      if (entryQuestionOpen) {
+        // Uma pergunta aberta por pessoa (RF15.R8): a do lançamento fica e esta vai como aviso.
+        await settle();
+        await context.reply(`${question}\n\n${PENDING_ENTRY_STILL_OPEN_HINT}`, "notice");
+        return;
+      }
       const text = `${question}\n\n${OPEN_QUESTION_HINT}`;
       await settle({ question: text });
       await context.reply(text, "question");
@@ -192,14 +232,20 @@ export function createQueryHandlers(deps: QueryHandlerDeps): QueryHandlers {
       query = interpreted.value.query;
     }
 
+    const accessibleIds = accessibleUnitIds(context.sender);
     const units = resolveQueryUnits({
       ref: query.unit,
       catalog,
       currentUnitId: context.defaultUnitId,
-      accessibleIds: accessibleUnitIds(context.sender),
+      accessibleIds,
     });
     if (units.kind === "not_found") {
-      await notice(UNIT_NOT_FOUND_TEXT);
+      // Só as unidades de acesso aparecem: uma de fora nunca é revelada.
+      const names = catalog.units
+        .filter((unit) => accessibleIds.includes(unit.id))
+        .map((unit) => `- ${unit.name}`);
+      if (names.length === 0) await notice(UNIT_NOT_FOUND_TEXT);
+      else await ask(`${UNIT_NOT_FOUND_TEXT}\n${names.join("\n")}`);
       return;
     }
     if (units.kind === "ambiguous") {
@@ -218,7 +264,7 @@ export function createQueryHandlers(deps: QueryHandlerDeps): QueryHandlers {
 
     const resolved = resolveQueryPeriod(query.period, today);
     if ("kind" in resolved) {
-      await ask(FUTURE_PERIOD_QUESTION);
+      await ask(resolved.kind === "too_long" ? TOO_LONG_PERIOD_QUESTION : FUTURE_PERIOD_QUESTION);
       return;
     }
     const { period, comparison } = resolved;

@@ -242,6 +242,14 @@ const replies = async () =>
     )
   ).rows;
 const lastReply = async () => (await replies()).at(-1);
+/** Estados das perguntas abertas por uma mensagem. */
+const questionStatus = async (inboundMessageId: string) =>
+  (
+    await db.admin.query<{ status: string }>(
+      "select status from pending_questions where inbound_message_id = $1",
+      [inboundMessageId],
+    )
+  ).rows.map((r) => r.status);
 
 /** Lançamentos do cenário: duas unidades do Demo, a folha (sensível) e uma outra empresa. */
 async function seedLedger() {
@@ -470,6 +478,120 @@ describe("consultas pelo WhatsApp (RF20)", () => {
     expect(reply?.purpose).toBe("confirmation");
     expect(reply?.text.endsWith(MIXED_MESSAGE_HINT)).toBe(true);
     expect(w.interpreter.calls).toHaveLength(0);
+  });
+
+  it("mensagem mista que só vira pergunta também termina com a dica", async () => {
+    const w = world({
+      extractions: [
+        {
+          result: register(
+            [extracted({ description: "Carne", total_cents: null, missing_fields: ["amount"] })],
+            true,
+          ),
+        },
+      ],
+    });
+    await w.say(OWNER, "paguei a carne e quanto vendi hoje?");
+    expect((await db.admin.query("select 1 from entries")).rows).toHaveLength(0);
+    const reply = await lastReply();
+    expect(reply?.purpose).toBe("question");
+    expect(reply?.text.endsWith(MIXED_MESSAGE_HINT)).toBe(true);
+    expect(w.interpreter.calls).toHaveLength(0);
+  });
+
+  it("consulta com pergunta de lançamento aberta responde e não descarta o lançamento", async () => {
+    await seedLedger();
+    const w = world({
+      extractions: [
+        {
+          result: register([
+            extracted({ description: "Carne", total_cents: null, missing_fields: ["amount"] }),
+          ]),
+        },
+        { result: queryIntent },
+        { result: register([extracted({ description: "Carne", total_cents: 35000 })]) },
+      ],
+      queries: [{ result: { kind: "query", query: summary("today") } }],
+    });
+    const asked = await w.say(OWNER, "paguei a carne");
+    expect((await lastReply())?.purpose).toBe("question");
+
+    await w.say(OWNER, "quanto vendi hoje?");
+    expect((await lastReply())?.purpose).toBe("report");
+    expect(w.interpreter.calls).toHaveLength(1);
+    expect(w.interpreter.calls[0]?.text).toBe("quanto vendi hoje?");
+    expect(await questionStatus(asked.id)).toEqual(["open"]);
+
+    await w.say(OWNER, "350");
+    const carne = await db.admin.query<{ amount_cents: string }>(
+      "select amount_cents from entries where description = 'Carne'",
+    );
+    expect(carne.rows.map((r) => Number(r.amount_cents))).toEqual([35000]);
+    expect(await questionStatus(asked.id)).toEqual(["answered"]);
+    expect((await lastReply())?.purpose).toBe("confirmation");
+  });
+
+  it("unidade ambígua pergunta de volta e a resposta completa a consulta (RF20.Obs3)", async () => {
+    await seedLedger();
+    await db.admin.query("update units set aliases = '{Centro}' where tenant_id = $1", [DEMO]);
+    const original = "quanto vendi no centro este mês?";
+    const named = (name: string): WhatsappQuery => ({
+      query: "summary",
+      period: { kind: "this_month" },
+      unit: { kind: "named", name },
+    });
+    const w = world({
+      extractions: [{ result: queryIntent }],
+      queries: [
+        { result: { kind: "query", query: named("Centro") } },
+        { result: { kind: "query", query: named("Praia") } },
+      ],
+    });
+    try {
+      const asked = await w.say(OWNER, original);
+      const question = await lastReply();
+      expect(question?.purpose).toBe("question");
+      expect(question?.text).toContain("- Matriz");
+      expect(question?.text).toContain("- Praia");
+
+      await w.say(OWNER, "Praia");
+      const reply = await lastReply();
+      expect(reply?.purpose).toBe("report");
+      expect(cents(reply?.text ?? "", "Receita")).toBe(30000);
+      expect(w.extractor.calls).toHaveLength(1);
+      expect(w.interpreter.calls).toHaveLength(2);
+      expect(w.interpreter.calls[1]?.text).toContain(original);
+      expect(w.interpreter.calls[1]?.text).toContain("Praia");
+      expect(w.interpreter.calls[1]?.text).not.toContain("Complete os lançamentos");
+      expect(await questionStatus(asked.id)).toEqual(["answered"]);
+    } finally {
+      await db.admin.query("update units set aliases = '{}' where tenant_id = $1", [DEMO]);
+    }
+  });
+
+  it("unidade desconhecida pergunta de volta só com as unidades de acesso", async () => {
+    await seedLedger();
+    const w = world({
+      extractions: [{ result: queryIntent }],
+      queries: [
+        {
+          result: {
+            kind: "query",
+            query: {
+              query: "summary",
+              period: { kind: "today" },
+              unit: { kind: "named", name: "Lua" },
+            },
+          },
+        },
+      ],
+    });
+    const asked = await w.say(STAFF, "o que eu lancei hoje na lua?");
+    const reply = await lastReply();
+    expect(reply?.purpose).toBe("question");
+    expect(reply?.text).toContain("- Matriz");
+    expect(reply?.text).not.toContain("Praia");
+    expect(await questionStatus(asked.id)).toEqual(["open"]);
   });
 
   it("reprocessar a consulta não repete resposta nem cota", async () => {

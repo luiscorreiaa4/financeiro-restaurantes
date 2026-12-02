@@ -43,7 +43,7 @@ import {
   UNSUPPORTED_TYPE_TEXT,
 } from "../inbound/messages";
 import type { RouteContext, RouteHandlers } from "../inbound/route-inbound";
-import type { QueryHandlers } from "../queries/query-handlers";
+import { isQueryDraft, type QueryHandlers } from "../queries/query-handlers";
 import {
   ALREADY_UNDONE_TEXT,
   AUDIO_TOO_LONG_TEXT,
@@ -190,6 +190,8 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
       /** Trecho entendido do áudio, mostrado na confirmação (RF13.Obs2). */
       heard?: string;
       pending?: PendingQuestionRecord;
+      /** Texto que a pessoa mandou, quando `text` é o prompt combinado da resposta a uma pergunta. */
+      ownText?: string;
     },
   ): Promise<void> {
     const { tenantId, userId } = context.sender;
@@ -230,9 +232,10 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
 
     // Consulta (E12a): a interpretação, a cota e a resposta são do tratador de consultas, que
     // grava também o uso de IA da extração. Pergunta nunca vem de imagem.
+    // O interpretador recebe o texto da pessoa, nunca o prompt combinado da resposta à pergunta.
     if (interpretation.kind === "query" && input.text !== undefined) {
       return deps.queries.freeForm(context, {
-        text: input.text,
+        text: input.ownText ?? input.text,
         usage,
         ...(input.pending ? { pending: input.pending } : {}),
       });
@@ -337,10 +340,15 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
       : [];
     const pendingStatus = droppedDescriptions.length > 0 ? "cancelled" : "answered";
 
+    // Pergunta junto do lançamento: só o lançamento é tratado (E12a, RF20).
+    const mixed = interpretation.kind === "register" && interpretation.alsoAskedQuery;
     const hasPending = interpretation.pending.length > 0;
-    const question = hasPending
+    const asked = hasPending
       ? questionText(interpretation.pending, interpretation.modelQuestion)
       : null;
+    // Sem confirmação, a dica da mensagem mista vai no fim da pergunta.
+    const question =
+      asked !== null && mixed && changes.length === 0 ? `${asked}\n\n${MIXED_MESSAGE_HINT}` : asked;
 
     await store.register({
       tenantId,
@@ -388,8 +396,6 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
         place: place(context, catalog, unitId),
         ...(input.heard ? { heard: input.heard } : {}),
       });
-      // Pergunta junto do lançamento: só o lançamento é tratado (E12a, RF20).
-      const mixed = interpretation.kind === "register" && interpretation.alsoAskedQuery;
       const waId = await context.reply(
         mixed
           ? `${text}
@@ -590,6 +596,17 @@ ${MIXED_MESSAGE_HINT}`
       });
       const answer = context.message.text ?? "";
       if (!pending) return handleText(context, { text: answer });
+      // Resposta à pergunta de uma consulta (RF20.Obs3): o interpretador recebe o texto original
+      // mais a resposta, sem passar pela extração.
+      if (isQueryDraft(pending.draft)) {
+        // Retry depois de abrir a pergunta: ela é desta mensagem, não uma resposta.
+        if (pending.inboundMessageId === context.message.id) return resend(context, []);
+        return deps.queries.freeForm(context, {
+          text: `${pending.draft.originalText}\nResposta à pergunta: ${answer}`,
+          usage: [],
+          pending,
+        });
+      }
       const draft = pending.draft as PendingDraft;
       const lines = [
         draft.entries && draft.entries.length > 0
@@ -599,7 +616,7 @@ ${MIXED_MESSAGE_HINT}`
         `Resposta do usuário: ${answer}`,
         "Complete os lançamentos pendentes com a resposta. Se a resposta não tiver relação com a pergunta e for um lançamento novo, devolva apenas o novo.",
       ];
-      return handleText(context, { text: lines.join("\n"), pending });
+      return handleText(context, { text: lines.join("\n"), pending, ownText: answer });
     },
 
     async cancel(context) {

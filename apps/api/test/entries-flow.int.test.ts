@@ -443,7 +443,7 @@ describe("lançamento por mensagem de texto (E7)", () => {
     });
     await w.say(OWNER, "qual a capital da França?");
     expect(await entryRows()).toEqual([]);
-    expect((await lastReply())?.text).toContain("Eu só ajudo a registrar");
+    expect((await lastReply())?.text).toContain("o que eu lancei hoje?");
     expect((await db.admin.query("select 1 from ai_usage")).rows).toHaveLength(1);
   });
 
@@ -1082,7 +1082,7 @@ describe("lançamento por foto de nota (RF14)", () => {
     });
     await w.sayMedia(OWNER, "image", "dev.media.i7");
     expect(await entryRows()).toEqual([]);
-    expect((await lastReply())?.text).toContain("Eu só ajudo a registrar");
+    expect((await lastReply())?.text).toContain("o que eu lancei hoje?");
   });
 });
 

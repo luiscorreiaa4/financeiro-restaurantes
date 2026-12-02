@@ -16,7 +16,11 @@ import {
 } from "@app/core";
 import { describe, expect, it } from "vitest";
 import type { RouteContext } from "../inbound/route-inbound";
-import { createQueryHandlers, monthStartInstant } from "./query-handlers";
+import {
+  createQueryHandlers,
+  monthStartInstant,
+  PENDING_ENTRY_STILL_OPEN_HINT,
+} from "./query-handlers";
 
 const TENANT = "0190a1b2-0000-7000-8000-00000000000a";
 const UNIT = "unit-1";
@@ -67,6 +71,7 @@ function setup(
     hasReport?: boolean;
     interpreted?: ReturnType<QueryInterpreter["interpret"]>;
     query?: WhatsappQuery;
+    extraUnit?: { id: string; name: string };
   } = {},
 ) {
   const calls = {
@@ -93,6 +98,17 @@ function setup(
         defaultSalesChannelId: null,
         timezone: "America/Manaus",
       },
+      ...(options.extraUnit
+        ? [
+            {
+              ...options.extraUnit,
+              aliases: [],
+              status: "active",
+              defaultSalesChannelId: null,
+              timezone: "America/Sao_Paulo",
+            },
+          ]
+        : []),
     ],
   } as unknown as CatalogSnapshot;
   const store = {
@@ -213,7 +229,7 @@ describe("consultas do WhatsApp", () => {
       openPendingQuestion: { draft: unknown };
       usage: unknown[];
     };
-    expect(registered.openPendingQuestion.draft).toEqual({ originalText: SECRET });
+    expect(registered.openPendingQuestion.draft).toEqual({ kind: "query", originalText: SECRET });
     expect(registered.usage).toHaveLength(1);
   });
 
@@ -241,28 +257,87 @@ describe("consultas do WhatsApp", () => {
     expect(calls.todayArgs).toContain("America/Manaus");
   });
 
-  it("resposta a pergunta fecha a pendente como answered", async () => {
-    const { handlers, context, calls } = setup();
-    const pending = {
+  const pendingOf = (draft: unknown) =>
+    ({
       id: "p1",
       kind: "clarify",
       inboundMessageId: "in-0",
-      draft: {},
+      draft,
       question: "q",
       expiresAt: new Date(),
-    } as const;
+    }) as const;
+
+  it("resposta a pergunta de consulta fecha a pendente como answered", async () => {
+    const { handlers, context, calls } = setup();
+    const pending = pendingOf({ kind: "query", originalText: "quanto vendi?" });
     await handlers.freeForm(context, { text: SECRET, usage: [], pending });
     expect(calls.registers[0]).toMatchObject({
       closePendingQuestion: { id: "p1", status: "answered" },
     });
+    expect(calls.replies[0]?.purpose).toBe("report");
   });
 
-  it("unidade desconhecida responde o texto de unidade não encontrada", async () => {
+  it("consulta com pergunta de lançamento aberta responde e deixa a pergunta aberta", async () => {
+    const { handlers, context, calls } = setup();
+    const pending = pendingOf({ entries: [{ description: "carne" }], originalText: "carne" });
+    await handlers.freeForm(context, { text: SECRET, usage: [], pending });
+    expect(calls.registers).toHaveLength(0);
+    expect(calls.usage).toHaveLength(1);
+    expect(calls.replies.map((r) => r.purpose)).toEqual(["report"]);
+    expect(calls.records).toHaveLength(1);
+  });
+
+  it("consulta que precisa perguntar com pergunta de lançamento aberta não abre outra", async () => {
+    const { handlers, context, calls } = setup({
+      interpreted: Promise.resolve(ok({ kind: "ask" as const, question: "De qual período?" })),
+    });
+    const pending = pendingOf({ entries: [{ description: "carne" }], originalText: "carne" });
+    await handlers.freeForm(context, { text: SECRET, usage: [], pending });
+    expect(calls.registers).toHaveLength(0);
+    expect(calls.usage).toHaveLength(1);
+    expect(calls.replies).toHaveLength(1);
+    expect(calls.replies[0]?.purpose).toBe("notice");
+    expect(calls.replies[0]?.text).toContain("De qual período?");
+    expect(calls.replies[0]?.text).toContain(PENDING_ENTRY_STILL_OPEN_HINT);
+  });
+
+  it("unidade desconhecida pergunta de volta com as unidades de acesso", async () => {
     const { handlers, context, calls } = setup({
       query: { query: "summary", period: { kind: "today" }, unit: { kind: "named", name: "Lua" } },
     });
     await handlers.freeForm(context, { text: SECRET, usage: [] });
-    expect(calls.replies).toEqual([{ text: UNIT_NOT_FOUND_TEXT, purpose: "notice" }]);
+    expect(calls.replies).toHaveLength(1);
+    expect(calls.replies[0]?.purpose).toBe("question");
+    expect(calls.replies[0]?.text).toContain(UNIT_NOT_FOUND_TEXT);
+    expect(calls.replies[0]?.text).toContain("- Centro");
+    const registered = calls.registers[0] as { openPendingQuestion: { draft: unknown } };
+    expect(registered.openPendingQuestion.draft).toEqual({ kind: "query", originalText: SECRET });
+    expect(calls.records).toHaveLength(0);
+  });
+
+  it("unidade desconhecida não lista unidade fora do acesso", async () => {
+    const { handlers, context, calls } = setup({
+      sender: { role: "manager", allUnits: false, unitIds: [UNIT] },
+      query: { query: "summary", period: { kind: "today" }, unit: { kind: "named", name: "Lua" } },
+      extraUnit: { id: "unit-2", name: "Escondida" },
+    });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    expect(calls.replies[0]?.text).toContain("- Centro");
+    expect(calls.replies[0]?.text).not.toContain("Escondida");
+  });
+
+  it("intervalo de mais de 24 meses pergunta de volta", async () => {
+    const { handlers, context, calls } = setup({
+      query: {
+        query: "summary",
+        period: { kind: "range", from: "2023-01-01", to: "2026-12-01" },
+        unit: { kind: "current" },
+      },
+    });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    expect(calls.replies[0]?.purpose).toBe("question");
+    expect(calls.replies[0]?.text).toContain("Peça um período de até 24 meses.");
+    expect(calls.records).toHaveLength(0);
   });
 
   it("meus lançamentos de dono filtram por createdBy", async () => {

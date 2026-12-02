@@ -18,9 +18,12 @@ export function unknownSenderText(supportContact: string | undefined): string {
 export const UNSUPPORTED_TYPE_TEXT =
   "Por enquanto eu entendo texto, áudio e foto de nota. Pode me mandar assim?";
 
-/** Assunto fora do escopo; a E6 usa quando a IA devolve a intenção `out_of_scope`. */
+/**
+ * Assunto fora do escopo; a E6 usa quando a IA devolve a intenção `out_of_scope`. Desde a E12a
+ * cita também as consultas (o exemplo serve a todos os papéis). `[PROVISÓRIO – P08]`
+ */
 export const OUT_OF_SCOPE_TEXT =
-  "Eu só ajudo a registrar receitas e despesas do restaurante. Exemplo: 'paguei 350 de carne no açougue'.";
+  "Eu ajudo a registrar receitas e despesas do restaurante e a consultar os lançamentos. Exemplos: 'paguei 350 de carne no açougue' ou 'o que eu lancei hoje?'.";
 
 export function helpText(
   supportContact: string | undefined,
