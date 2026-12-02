@@ -51,7 +51,7 @@ Atualizado em 05/11/2026 (reunião de descoberta: decisões DD-01 a DD-16 em [`d
 - [~] **RNF07** Evals da IA: 39 casos e baseline (E8); faltam casos reais e rodar no CI
 - [x] Chat de desenvolvimento no terminal (`pnpm dev:chat`): texto, `/como`, `/reply`, `/custo`, `/audio`, `/foto` e `/sair`
 
-- [ ] **RF20 (resumos fixos)** "resumo de hoje, da semana e do mês", pela hierarquia, sem interpretação livre (E12, DD-12)
+- [ ] **RF20** Consultas pelo WhatsApp, por hierarquia: atalhos fixos sem IA e pergunta livre; RESUMO e MEUS_LANCAMENTOS na E12a, as demais consultas na E12b (DD-12, DD-45)
 - [ ] **RF31 (envio manual de XML)** XML da NF-e pelo painel e pelo WhatsApp, sem captura por e-mail (E14, F13, DD-10) **[PROVISÓRIO – P18]**
 - [ ] **RF35** Importação de planilhas, extratos OFX e relatórios de vendas, tolerância zero de centavo, antecipada da v1.1 (E14, F13)
 
@@ -83,7 +83,6 @@ Atualizado em 05/11/2026 (reunião de descoberta: decisões DD-01 a DD-16 em [`d
 
 ## v1.1
 
-- [ ] **RF20** Consultas livres pelo WhatsApp, por hierarquia (os resumos fixos já estão no MVP): E12
 - [ ] **RF28** Fechamento mensal em PDF (a DRE na tela já está no MVP)
 - [ ] **RF30** Perguntas em linguagem natural sobre os dados (painel)
 - [ ] **RF33** Lançamentos recorrentes: E13
