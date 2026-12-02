@@ -45,11 +45,13 @@ export type ExtractedEntry = z.infer<typeof ExtractedEntrySchema>;
 
 export const ExtractionResultSchema = z
   .object({
-    intent: z.enum(["register", "out_of_scope", "unclear"]),
+    intent: z.enum(["register", "out_of_scope", "unclear", "query"]),
     entries: z.array(ExtractedEntrySchema),
     question: z.string().nullable(),
     /** Unidade (restaurante) citada na mensagem, como foi dita; nula se não citou (DE-25). */
     unit_hint: z.string().nullable(),
+    /** Além de registrar, a mensagem pede uma consulta; só vale com `register` (E12a). */
+    also_asked_query: z.boolean(),
   })
   .superRefine((result, ctx) => {
     const issue = (message: string) => ctx.addIssue({ code: "custom", message });
@@ -61,6 +63,12 @@ export const ExtractionResultSchema = z
     }
     if (result.intent !== "register" && result.entries.length > 0) {
       issue("só a intenção register pode trazer lançamentos");
+    }
+    if (result.intent === "query" && hasQuestion) {
+      issue("consulta não faz pergunta");
+    }
+    if (result.also_asked_query && result.intent !== "register") {
+      issue("also_asked_query só vale com a intenção register");
     }
     if (result.intent === "unclear" && !hasQuestion) {
       issue("intenção unclear exige uma pergunta");

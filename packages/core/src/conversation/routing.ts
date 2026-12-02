@@ -1,8 +1,13 @@
-import { type Command, parseCommand } from "./commands";
+import {
+  type Command,
+  parseCommand,
+  parseSummaryShortcut,
+  type SummaryShortcutPeriod,
+} from "./commands";
 import type { SenderResolution } from "./sender";
 
 /** Para que serve uma mensagem que enviamos. Só `confirmation` aceita correção por reply. */
-export const OUTBOUND_PURPOSES = ["confirmation", "question", "help", "notice"] as const;
+export const OUTBOUND_PURPOSES = ["confirmation", "question", "help", "notice", "report"] as const;
 export type OutboundPurpose = (typeof OUTBOUND_PURPOSES)[number];
 
 /** Mensagem nossa que o usuário citou ao responder (`context.message_id` do webhook). */
@@ -22,6 +27,12 @@ export type Route =
       readonly kind: "command";
       readonly command: Command;
       readonly replyTarget: ReplyTarget | null;
+    }
+  /** Atalho de resumo ("resumo de hoje"): consulta sem IA (E12a). */
+  | {
+      readonly kind: "summary_shortcut";
+      readonly period: SummaryShortcutPeriod;
+      readonly all: boolean;
     }
   /** Resposta a uma confirmação nossa: corrige aquele lançamento. */
   | { readonly kind: "correction"; readonly target: ReplyTarget }
@@ -56,6 +67,8 @@ export function decideRoute(input: RouteInput): Route {
   if (text !== null) {
     const command = parseCommand(text);
     if (command !== null) return { kind: "command", command, replyTarget };
+    const shortcut = parseSummaryShortcut(text);
+    if (shortcut !== null) return { kind: "summary_shortcut", ...shortcut };
   }
   if (replyTarget?.purpose === "confirmation") return { kind: "correction", target: replyTarget };
   if (hasPendingQuestion) return { kind: "pending_answer" };

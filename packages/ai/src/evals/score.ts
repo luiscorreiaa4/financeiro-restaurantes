@@ -20,6 +20,8 @@ export interface Observed {
 export function observe(result: ExtractionResult, today: string = EVAL_TODAY): Observed {
   const interpretation = interpretExtraction(result, today);
   switch (interpretation.kind) {
+    // Task 9 da E12a pontua `query` de verdade; por ora conta como fora do escopo.
+    case "query":
     case "out_of_scope":
       return { intent: "out_of_scope", ready: [], asks: false, unitHint: result.unit_hint };
     case "unclear":

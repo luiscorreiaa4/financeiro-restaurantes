@@ -98,6 +98,7 @@ const register = (unitHint: string | null = null): ExtractionResult => ({
   entries: [extracted()],
   question: null,
   unit_hint: unitHint,
+  also_asked_query: false,
 });
 
 function world(extractions: Parameters<typeof createFakeEntryExtractor>[0] = []) {

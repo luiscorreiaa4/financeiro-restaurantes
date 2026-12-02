@@ -1,3 +1,5 @@
+import type { EntryListQuery } from "../contracts";
+import type { Period } from "../contracts/period";
 import type {
   ChoiceDraft,
   ChoiceTarget,
@@ -15,6 +17,8 @@ import type {
   RecentEntry,
 } from "../entry";
 import type { DomainError, Result } from "../errors";
+import type { EntryScope } from "../permissions/entry-scope";
+import type { MyEntryLine, PeriodSums, WhatsappQuery } from "../reports";
 
 /** Só tipos: as implementações vivem nos adaptadores (apps/api, packages/*). */
 
@@ -489,4 +493,43 @@ export interface ExportFileStore {
   get(key: string): Promise<Uint8Array | null>;
   /** Chave ausente não é erro. */
   delete(key: string): Promise<void>;
+}
+
+/** Interpreta a pergunta do usuário em uma consulta estruturada, ou pede esclarecimento (E12a). */
+export interface QueryInterpreter {
+  interpret(input: {
+    text: string;
+    units: readonly string[];
+    today: BusinessDate;
+    onUsage?: (u: AiUsageRecord) => void;
+  }): Promise<
+    Result<
+      { kind: "query"; query: WhatsappQuery } | { kind: "ask"; question: string },
+      ErrorOf<"ExtractionInvalid" | "LlmRefused">
+    >
+  >;
+}
+
+/** Leituras e registro das consultas do WhatsApp (E12a). */
+export interface WhatsappQueryStore {
+  periodSums(
+    tenantId: string,
+    input: { unitIds: readonly string[]; period: Period; excludeSensitive: boolean },
+  ): Promise<PeriodSums>;
+  myEntries(
+    tenantId: string,
+    scope: EntryScope,
+    query: EntryListQuery,
+  ): Promise<{
+    rows: readonly MyEntryLine[];
+    totals: { count: number; revenueCents: number; expenseCents: number };
+  }>;
+  countSince(tenantId: string, since: Date): Promise<number>;
+  record(input: {
+    id: string;
+    tenantId: string;
+    userId: string;
+    inboundMessageId: string;
+    queryKind: "summary" | "my_entries";
+  }): Promise<void>;
 }

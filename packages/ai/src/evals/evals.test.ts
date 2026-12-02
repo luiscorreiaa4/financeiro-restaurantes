@@ -28,6 +28,7 @@ const register = (entries: ExtractedEntry[], question: string | null = null): Ex
   entries,
   question,
   unit_hint: null,
+  also_asked_query: false,
 });
 
 const evalCase = (overrides: Partial<EvalCase> = {}): EvalCase => ({
@@ -274,7 +275,13 @@ describe("métricas agregadas", () => {
     );
     const refused = scoreCase(
       cases[1] as EvalCase,
-      observe({ intent: "out_of_scope", entries: [], question: null, unit_hint: null }),
+      observe({
+        intent: "out_of_scope",
+        entries: [],
+        question: null,
+        unit_hint: null,
+        also_asked_query: false,
+      }),
       META,
     );
     // Devia perguntar e não perguntou: erro de revocação.

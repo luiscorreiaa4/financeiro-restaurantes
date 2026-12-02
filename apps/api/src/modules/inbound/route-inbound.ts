@@ -264,6 +264,9 @@ export function createRouteInbound(deps: RouteInboundDeps): RouteInbound {
             return deps.handlers.switchTenant(context);
         }
         return;
+      case "summary_shortcut":
+        // E12a Task 8: o atalho de resumo ainda não tem tratador; por ora não faz nada.
+        return;
       case "correction":
         await context.ack();
         return deps.handlers.correction(context, route.target);

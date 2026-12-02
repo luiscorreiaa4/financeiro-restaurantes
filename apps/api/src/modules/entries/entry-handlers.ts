@@ -222,7 +222,8 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
 
     const interpretation = interpretExtraction(extracted.value.result, today);
 
-    if (interpretation.kind === "out_of_scope") {
+    // E12a Task 8: a consulta ainda não é tratada aqui; mantém a resposta de fora do escopo.
+    if (interpretation.kind === "out_of_scope" || interpretation.kind === "query") {
       await recordUsage();
       await context.reply(OUT_OF_SCOPE_TEXT, "notice");
       return;

@@ -29,6 +29,7 @@ const register = (entries: ExtractedEntry[], question: string | null = null): Ex
   entries,
   question,
   unit_hint: null,
+  also_asked_query: false,
 });
 
 describe("interpretação da extração (RF12)", () => {
@@ -114,13 +115,25 @@ describe("interpretação da extração (RF12)", () => {
   it("repassa fora de escopo e a pergunta de intenção pouco clara", () => {
     expect(
       interpretExtraction(
-        { intent: "out_of_scope", entries: [], question: null, unit_hint: null },
+        {
+          intent: "out_of_scope",
+          entries: [],
+          question: null,
+          unit_hint: null,
+          also_asked_query: false,
+        },
         TODAY,
       ),
     ).toEqual({ kind: "out_of_scope" });
     expect(
       interpretExtraction(
-        { intent: "unclear", entries: [], question: " Pode explicar? ", unit_hint: null },
+        {
+          intent: "unclear",
+          entries: [],
+          question: " Pode explicar? ",
+          unit_hint: null,
+          also_asked_query: false,
+        },
         TODAY,
       ),
     ).toEqual({ kind: "unclear", question: "Pode explicar?" });
@@ -158,5 +171,25 @@ describe("diferença de dias entre datas de negócio", () => {
     expect(daysBefore("2026-10-01", "2026-10-30")).toBe(29);
     expect(daysBefore("2025-12-31", "2026-01-01")).toBe(1);
     expect(daysBefore("2026-11-01", "2026-10-30")).toBe(-2);
+  });
+});
+
+describe("consulta (E12a)", () => {
+  it("intenção query vira { kind: query }", () => {
+    const outcome = interpretExtraction(
+      { intent: "query", entries: [], question: null, unit_hint: null, also_asked_query: false },
+      TODAY,
+    );
+    expect(outcome).toEqual({ kind: "query" });
+  });
+
+  it("register carrega alsoAskedQuery", () => {
+    const outcome = interpretExtraction(
+      { ...register([extracted()]), also_asked_query: true },
+      TODAY,
+    );
+    expect(outcome.kind === "register" && outcome.alsoAskedQuery).toBe(true);
+    const plain = interpretExtraction(register([extracted()]), TODAY);
+    expect(plain.kind === "register" && plain.alsoAskedQuery).toBe(false);
   });
 });
