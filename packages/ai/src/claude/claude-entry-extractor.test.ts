@@ -35,12 +35,14 @@ const valid: ExtractionResult = {
   ],
   question: null,
   unit_hint: null,
+  also_asked_query: false,
 };
 const unclear: ExtractionResult = {
   intent: "unclear",
   entries: [],
   question: "O que foi?",
   unit_hint: null,
+  also_asked_query: false,
 };
 
 const run = (llm: ReturnType<typeof createFakeLlmClient>, text = "camarão 5kg 450 no pix") =>

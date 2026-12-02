@@ -144,6 +144,10 @@ function setup(options: Options = {}) {
       calls.handlers.push("switch_tenant");
       calls.contexts.push(context);
     },
+    summaryShortcut: async (context, input) => {
+      calls.handlers.push(`summary:${input.period}:${input.all}`);
+      calls.contexts.push(context);
+    },
   };
 
   const route = createRouteInbound({
@@ -354,6 +358,54 @@ describe("roteamento da mensagem recebida", () => {
       await route(inbound({ text: "Trocar Unidade" }));
       expect(calls.handlers).toEqual(["switch_unit"]);
       expect(calls.sent).toEqual([]);
+    });
+  });
+
+  describe("atalho de resumo (E12a)", () => {
+    it("'resumo mês geral' vai ao tratador do atalho, sem extração", async () => {
+      const { route, calls } = setup({ memberships: [membership()] });
+      await route(inbound({ text: "resumo mês geral" }));
+      expect(calls.handlers).toEqual(["summary:this_month:true"]);
+      expect(calls.sent).toEqual([]);
+    });
+
+    it("o padrão da E5 não responde nada", async () => {
+      const handlers = defaultHandlers(createLogger("silent"));
+      await expect(
+        handlers.summaryShortcut({ message: { id: "m1" } } as never, {
+          period: "today",
+          all: false,
+        }),
+      ).resolves.toBeUndefined();
+    });
+  });
+
+  describe("ajuda por permissão (E12a)", () => {
+    it("dono e gerente veem os atalhos e o exemplo de consulta", async () => {
+      for (const role of ["owner", "manager"] as const) {
+        const { route, calls } = setup({ memberships: [membership({ role })] });
+        await route(inbound({ text: "ajuda" }));
+        expect(calls.sent[0]?.text).toContain("resumo hoje");
+        expect(calls.sent[0]?.text).toContain("quanto vendi ontem?");
+      }
+    });
+
+    it("lançador sem a permissão vê só 'o que eu lancei hoje?'", async () => {
+      const { route, calls } = setup({ memberships: [membership({ role: "staff" })] });
+      await route(inbound({ text: "ajuda" }));
+      expect(calls.sent[0]?.text).toContain("o que eu lancei hoje?");
+      expect(calls.sent[0]?.text).not.toContain("resumo hoje");
+      expect(calls.sent[0]?.text).not.toContain("quanto vendi ontem?");
+    });
+
+    it("lançador com CONSULTAR_RELATORIOS_WHATSAPP vê os atalhos", async () => {
+      const { route, calls } = setup({
+        memberships: [
+          membership({ role: "staff", permissions: ["CONSULTAR_RELATORIOS_WHATSAPP"] }),
+        ],
+      });
+      await route(inbound({ text: "ajuda" }));
+      expect(calls.sent[0]?.text).toContain("resumo hoje");
     });
   });
 

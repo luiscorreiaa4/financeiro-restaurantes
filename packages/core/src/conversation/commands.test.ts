@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCommand } from "./commands";
+import { parseCommand, parseSummaryShortcut } from "./commands";
 
 describe("comando desfazer", () => {
   it.each(["desfazer", "Desfazer", "DESFAZER", "  desfazer  ", "desfazer!", "Desfazer."])(
@@ -70,5 +70,24 @@ describe("o que não é comando", () => {
     "desfazerr",
   ])("não trata %j como comando", (text) => {
     expect(parseCommand(text)).toBeNull();
+  });
+});
+
+describe("atalho de resumo", () => {
+  it.each([
+    ["resumo de hoje", "today"],
+    ["Resumo hoje!", "today"],
+    ["resumo do dia", "today"],
+    ["resumo da semana", "this_week"],
+    ["resumo semana", "this_week"],
+    ["resumo do mês", "this_month"],
+    ["resumo mes", "this_month"],
+  ])("reconhece %j", (text, period) => {
+    expect(parseSummaryShortcut(text)).toEqual({ period, all: false });
+    expect(parseSummaryShortcut(`${text} geral`)).toEqual({ period, all: true });
+  });
+
+  it.each(["resumo", "resumo de ontem", "me manda o resumo de hoje"])("recusa %j", (text) => {
+    expect(parseSummaryShortcut(text)).toBeNull();
   });
 });

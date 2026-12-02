@@ -2,25 +2,53 @@
  * Runner dos evals (E8): manda cada caso do dataset ao modelo REAL e mede por campo e por
  * lançamento. Gasta crédito: tem trava de orçamento.
  *
- *   pnpm --filter @app/ai eval                     # roda, imprime métricas e compara com o baseline
- *   pnpm --filter @app/ai eval -- --update-baseline # grava as métricas atuais como baseline
- *   pnpm --filter @app/ai eval -- --only=f01,m02    # só alguns casos (barato, para depurar)
+ *   pnpm --filter @app/ai eval                     # roda as duas suítes, imprime métricas e compara com os baselines
+ *   pnpm --filter @app/ai eval -- --suite=query     # só o interpretador de consultas (E12a); padrão: all (extraction | query | all)
+ *   pnpm --filter @app/ai eval -- --update-baseline # grava as métricas atuais como baseline (baseline.json e query-baseline.json)
+ *   pnpm --filter @app/ai eval -- --only=f01,c02    # só alguns casos (barato, para depurar); vale para os ids das duas suítes
  *   pnpm --filter @app/ai eval -- --max-usd=0.5     # trava de orçamento (padrão US$ 1,00)
  *   pnpm --filter @app/ai eval -- --verbose         # mostra a saída bruta dos casos que erram
  *
+ * A trava de orçamento (--max-usd) é única e vale para as duas suítes somadas.
  * Sai com código 1 se alguma métrica protegida cair além da tolerância do baseline (RNF07.R4).
+ * Rodada parada pela trava de orçamento, ou sem nenhum caso medido, também sai com código 1 e
+ * nunca grava nem compara o baseline daquela suíte (`suiteVerdict`). Com --only, a suíte sem
+ * nenhum caso escolhido é pulada e o último resultado dela fica como está.
+ * Se query-baseline.json ainda não existe, a suíte de consultas só imprime; grave-o com
+ * --update-baseline depois da primeira rodada real completa.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { AiUsageRecord } from "@app/core";
 import { createClaudeEntryExtractor } from "../claude/claude-entry-extractor";
+import { createClaudeQueryInterpreter } from "../claude/claude-query-interpreter";
 import { createAnthropicLlmClient } from "../claude/llm-client";
 import { EVAL_CONTEXT } from "./context";
 import { EVAL_TODAY, loadDataset } from "./dataset";
-import { compareToBaseline, formatMetrics } from "./report";
-import { aggregate, type CaseScore, type Metrics, observe, scoreCase } from "./score";
+import { loadQueryDataset } from "./query-dataset";
+import {
+  compareToBaseline,
+  compareToQueryBaseline,
+  formatMetrics,
+  formatQueryMetrics,
+  suiteVerdict,
+} from "./report";
+import {
+  aggregate,
+  aggregateQuery,
+  type CaseScore,
+  type Metrics,
+  observe,
+  type QueryCaseScore,
+  type QueryMetrics,
+  type QueryObserved,
+  scoreCase,
+  scoreQueryCase,
+} from "./score";
 
 const BASELINE_PATH = fileURLToPath(new URL("./baseline.json", import.meta.url));
+const QUERY_BASELINE_PATH = fileURLToPath(new URL("./query-baseline.json", import.meta.url));
+const QUERY_LAST_RUN_PATH = fileURLToPath(new URL("./query-last-run.json", import.meta.url));
 const LAST_RUN_PATH = fileURLToPath(new URL("./last-run.json", import.meta.url));
 
 function flag(name: string): string | undefined {
@@ -37,90 +65,213 @@ if (!apiKey) {
 const maxUsd = Number(flag("max-usd") ?? "1");
 const only = flag("only")?.split(",");
 
-const dataset = loadDataset().filter((evalCase) => !only || only.includes(evalCase.id));
-const extractor = createClaudeEntryExtractor({
-  llm: createAnthropicLlmClient(apiKey),
-  models: {
-    default: process.env.AI_MODEL_DEFAULT ?? "claude-haiku-5-5",
-    advanced: process.env.AI_MODEL_ADVANCED ?? "claude-sonnet-5-5",
-  },
-});
-
-const scores: CaseScore[] = [];
+const suite = flag("suite") ?? "all";
+if (!["extraction", "query", "all"].includes(suite)) {
+  console.error("--suite deve ser extraction, query ou all.");
+  process.exit(1);
+}
+if (has("update-baseline") && only) {
+  console.error("--update-baseline exige a rodada completa (sem --only).");
+  process.exit(1);
+}
+const runExtraction = suite !== "query";
+const runQuery = suite !== "extraction";
+const models = {
+  default: process.env.AI_MODEL_DEFAULT ?? "claude-haiku-5-5",
+  advanced: process.env.AI_MODEL_ADVANCED ?? "claude-sonnet-5-5",
+};
+const llm = createAnthropicLlmClient(apiKey);
+/** Gasto das suítes somadas, para a trava de orçamento única. */
 let spentMicros = 0;
-for (const evalCase of dataset) {
-  if (spentMicros / 1_000_000 > maxUsd) {
-    console.error(
-      `\nTrava de orçamento: passou de US$ ${maxUsd}. Parando em ${scores.length} casos.`,
-    );
-    break;
-  }
-  const usage: AiUsageRecord[] = [];
-  const startedAt = performance.now();
-  const outcome = await extractor.extract({
-    text: evalCase.text,
-    context: EVAL_CONTEXT,
-    today: EVAL_TODAY,
-    onUsage: (record) => usage.push(record),
-  });
-  const latencyMs = Math.round(performance.now() - startedAt);
-  const costUsdMicros = usage.reduce((sum, item) => sum + item.costUsdMicros, 0);
-  spentMicros += costUsdMicros;
+let failed = false;
 
-  const score = scoreCase(evalCase, outcome.ok ? observe(outcome.value.result) : null, {
-    costUsdMicros,
-    latencyMs,
-  });
-  scores.push(score);
-  const wrong =
-    !score.intentOk ||
-    !score.askOk ||
-    !score.countOk ||
-    score.entries.some((entry) => !entry.exact);
-  if (wrong) {
-    const fields = score.entries.flatMap((entry, index) =>
-      Object.entries(entry)
-        .filter(([key, value]) => key !== "exact" && value === false)
-        .map(([key]) => `${index + 1}:${key.replace(/Ok$/, "")}`),
-    );
-    const notes = [
-      score.failed ? "extração falhou" : null,
-      score.intentOk ? null : "intenção",
-      score.askOk ? null : score.expectedAsks ? "devia perguntar" : "perguntou sem precisar",
-      score.countOk ? null : "nº de lançamentos",
-      ...fields,
-    ].filter((note) => note !== null);
-    console.log(
-      `✗ ${evalCase.id} [${evalCase.category}] ${JSON.stringify(evalCase.text)} → ${notes.join(", ")}`,
-    );
-    if (has("verbose") && outcome.ok)
-      console.log(`   saída: ${JSON.stringify(outcome.value.result)}`);
+/**
+ * Decide o que fazer com o resultado de uma suíte (ver `suiteVerdict`). Devolve `true` quando a
+ * rodada está completa e pode ser gravada como baseline ou comparada com ele.
+ */
+function settleSuite(
+  name: string,
+  input: { datasetSize: number; selectedSize: number; measured: number },
+): boolean {
+  const verdict = suiteVerdict({ ...input, filtered: only !== undefined });
+  switch (verdict.kind) {
+    case "complete":
+      return true;
+    case "skip":
+      return false;
+    case "empty":
+      console.error(`${name}: nenhum caso medido. A rodada falhou e o baseline não foi tocado.`);
+      failed = true;
+      return false;
+    case "truncated":
+      console.error(
+        `${name}: rodada incompleta (${verdict.measured} de ${verdict.expected} casos). O baseline não foi gravado nem comparado.`,
+      );
+      failed = true;
+      return false;
   }
 }
 
-const metrics: Metrics = aggregate(
-  scores,
-  new Map(dataset.map((evalCase) => [evalCase.id, evalCase.expected])),
-);
-console.log(`\n${formatMetrics(metrics)}`);
-console.log(`Gasto desta rodada: US$ ${(spentMicros / 1_000_000).toFixed(4)}`);
-writeFileSync(LAST_RUN_PATH, `${JSON.stringify({ metrics, scores }, null, 2)}\n`);
+async function runExtractionSuite() {
+  const full = loadDataset();
+  const dataset = full.filter((evalCase) => !only || only.includes(evalCase.id));
+  // `--only` sem caso desta suíte: não roda nem sobrescreve o último resultado dela.
+  if (only && dataset.length === 0) return;
+  const extractor = createClaudeEntryExtractor({ llm, models });
 
-if (has("update-baseline")) {
-  if (only) {
-    console.error("--update-baseline exige a rodada completa (sem --only).");
-    process.exit(1);
-  }
-  writeFileSync(BASELINE_PATH, `${JSON.stringify(metrics, null, 2)}\n`);
-  console.log("Baseline atualizado.");
-} else if (existsSync(BASELINE_PATH) && !only) {
-  const baseline = JSON.parse(readFileSync(BASELINE_PATH, "utf8")) as Metrics;
-  const comparison = compareToBaseline(metrics, baseline);
-  if (!comparison.ok) {
-    for (const item of comparison.regressions) {
-      console.error(`PIOROU ${item.metric}: ${item.baseline} → ${item.current}`);
+  const scores: CaseScore[] = [];
+  for (const evalCase of dataset) {
+    if (spentMicros / 1_000_000 > maxUsd) {
+      console.error(
+        `\nTrava de orçamento: passou de US$ ${maxUsd}. Parando em ${scores.length} casos.`,
+      );
+      break;
     }
-    process.exit(1);
+    const usage: AiUsageRecord[] = [];
+    const startedAt = performance.now();
+    const outcome = await extractor.extract({
+      text: evalCase.text,
+      context: EVAL_CONTEXT,
+      today: EVAL_TODAY,
+      onUsage: (record) => usage.push(record),
+    });
+    const latencyMs = Math.round(performance.now() - startedAt);
+    const costUsdMicros = usage.reduce((sum, item) => sum + item.costUsdMicros, 0);
+    spentMicros += costUsdMicros;
+
+    const score = scoreCase(evalCase, outcome.ok ? observe(outcome.value.result) : null, {
+      costUsdMicros,
+      latencyMs,
+    });
+    scores.push(score);
+    const wrong =
+      !score.intentOk ||
+      !score.askOk ||
+      !score.countOk ||
+      score.entries.some((entry) => !entry.exact);
+    if (wrong) {
+      const fields = score.entries.flatMap((entry, index) =>
+        Object.entries(entry)
+          .filter(([key, value]) => key !== "exact" && value === false)
+          .map(([key]) => `${index + 1}:${key.replace(/Ok$/, "")}`),
+      );
+      const notes = [
+        score.failed ? "extração falhou" : null,
+        score.intentOk ? null : "intenção",
+        score.askOk ? null : score.expectedAsks ? "devia perguntar" : "perguntou sem precisar",
+        score.countOk ? null : "nº de lançamentos",
+        ...fields,
+      ].filter((note) => note !== null);
+      console.log(
+        `✗ ${evalCase.id} [${evalCase.category}] ${JSON.stringify(evalCase.text)} → ${notes.join(", ")}`,
+      );
+      if (has("verbose") && outcome.ok)
+        console.log(`   saída: ${JSON.stringify(outcome.value.result)}`);
+    }
   }
-  console.log("Dentro da tolerância do baseline.");
+
+  const metrics: Metrics = aggregate(
+    scores,
+    new Map(dataset.map((evalCase) => [evalCase.id, evalCase.expected])),
+  );
+  console.log(`\n${formatMetrics(metrics)}`);
+  writeFileSync(LAST_RUN_PATH, `${JSON.stringify({ metrics, scores }, null, 2)}\n`);
+  const complete = settleSuite("Extração", {
+    datasetSize: full.length,
+    selectedSize: dataset.length,
+    measured: scores.length,
+  });
+  if (!complete) return;
+
+  if (has("update-baseline")) {
+    writeFileSync(BASELINE_PATH, `${JSON.stringify(metrics, null, 2)}\n`);
+    console.log("Baseline atualizado.");
+  } else if (existsSync(BASELINE_PATH) && !only) {
+    const baseline = JSON.parse(readFileSync(BASELINE_PATH, "utf8")) as Metrics;
+    const comparison = compareToBaseline(metrics, baseline);
+    if (!comparison.ok) {
+      for (const item of comparison.regressions) {
+        console.error(`PIOROU ${item.metric}: ${item.baseline} → ${item.current}`);
+      }
+      failed = true;
+    } else console.log("Dentro da tolerância do baseline.");
+  }
 }
+
+async function runQuerySuite() {
+  const full = loadQueryDataset();
+  const dataset = full.filter((queryCase) => !only || only.includes(queryCase.id));
+  // `--only` sem caso desta suíte: não roda nem sobrescreve o último resultado dela.
+  if (only && dataset.length === 0) return;
+  const interpreter = createClaudeQueryInterpreter({ llm, model: models.default });
+  const scores: QueryCaseScore[] = [];
+  for (const queryCase of dataset) {
+    if (spentMicros / 1_000_000 > maxUsd) {
+      console.error(
+        `\nTrava de orçamento: passou de US$ ${maxUsd}. Parando em ${scores.length} casos de consulta.`,
+      );
+      break;
+    }
+    const usage: AiUsageRecord[] = [];
+    const startedAt = performance.now();
+    const outcome = await interpreter.interpret({
+      text: queryCase.text,
+      units: EVAL_CONTEXT.units,
+      today: EVAL_TODAY,
+      onUsage: (record) => usage.push(record),
+    });
+    const latencyMs = Math.round(performance.now() - startedAt);
+    const costUsdMicros = usage.reduce((sum, item) => sum + item.costUsdMicros, 0);
+    spentMicros += costUsdMicros;
+
+    const observed: QueryObserved | null = outcome.ok ? outcome.value : null;
+    const score = scoreQueryCase(queryCase, observed, { costUsdMicros, latencyMs });
+    scores.push(score);
+    if (!score.exact) {
+      const notes = [
+        score.failed ? "falhou" : null,
+        score.queryOk ? null : "consulta",
+        score.periodOk ? null : "período",
+        score.unitOk ? null : "unidade",
+      ].filter((note) => note !== null);
+      console.log(
+        `✗ ${queryCase.id} [consulta] ${JSON.stringify(queryCase.text)} → ${notes.join(", ")}`,
+      );
+      if (has("verbose")) {
+        console.log(`   esperado: ${JSON.stringify(queryCase.expected)}`);
+        console.log(`   saída: ${JSON.stringify(observed)}`);
+      }
+    }
+  }
+
+  const metrics: QueryMetrics = aggregateQuery(scores);
+  console.log(`\n${formatQueryMetrics(metrics)}`);
+  writeFileSync(QUERY_LAST_RUN_PATH, `${JSON.stringify({ metrics, scores }, null, 2)}\n`);
+  const complete = settleSuite("Consultas", {
+    datasetSize: full.length,
+    selectedSize: dataset.length,
+    measured: scores.length,
+  });
+  if (!complete) return;
+
+  if (has("update-baseline")) {
+    writeFileSync(QUERY_BASELINE_PATH, `${JSON.stringify(metrics, null, 2)}\n`);
+    console.log("Baseline de consultas atualizado.");
+  } else if (existsSync(QUERY_BASELINE_PATH) && !only) {
+    const baseline = JSON.parse(readFileSync(QUERY_BASELINE_PATH, "utf8")) as QueryMetrics;
+    const comparison = compareToQueryBaseline(metrics, baseline);
+    if (!comparison.ok) {
+      for (const item of comparison.regressions) {
+        console.error(`PIOROU consultas ${item.metric}: ${item.baseline} → ${item.current}`);
+      }
+      failed = true;
+    } else console.log("Consultas dentro da tolerância do baseline.");
+  } else if (!only) {
+    console.log("Sem query-baseline.json: rode com --update-baseline para gravar o primeiro.");
+  }
+}
+
+if (runExtraction) await runExtractionSuite();
+if (runQuery) await runQuerySuite();
+console.log(`Gasto desta rodada: US$ ${(spentMicros / 1_000_000).toFixed(4)}`);
+if (failed) process.exit(1);

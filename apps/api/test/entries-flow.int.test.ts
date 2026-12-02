@@ -48,6 +48,9 @@ import { createRouteInbound, defaultHandlers } from "../src/modules/inbound/rout
 
 let db: TestDatabase;
 
+/** Estes testes não exercitam consultas (ver `whatsapp-queries.int.test.ts`). */
+const noQueries = { shortcut: async () => {}, freeForm: async () => {} };
+
 beforeAll(async () => {
   db = await startTestDatabase();
   await seedSystemCategories(createDatabase(db.admin));
@@ -90,6 +93,7 @@ const register = (entries: ExtractedEntry[], question: string | null = null): Ex
   entries,
   question,
   unit_hint: null,
+  also_asked_query: false,
 });
 const noChanges: CorrectionChanges = {
   description: null,
@@ -178,6 +182,7 @@ function world(script: Script = {}) {
         qrReader,
         limits,
       },
+      queries: noQueries,
       newId: uuidv7,
       logger,
     }),
@@ -425,12 +430,20 @@ describe("lançamento por mensagem de texto (E7)", () => {
   it("intenção fora do escopo recusa sem gravar nada, mas registra o custo", async () => {
     const w = world({
       extractions: [
-        { result: { intent: "out_of_scope", entries: [], question: null, unit_hint: null } },
+        {
+          result: {
+            intent: "out_of_scope",
+            entries: [],
+            question: null,
+            unit_hint: null,
+            also_asked_query: false,
+          },
+        },
       ],
     });
     await w.say(OWNER, "qual a capital da França?");
     expect(await entryRows()).toEqual([]);
-    expect((await lastReply())?.text).toContain("Eu só ajudo a registrar");
+    expect((await lastReply())?.text).toContain("o que eu lancei hoje?");
     expect((await db.admin.query("select 1 from ai_usage")).rows).toHaveLength(1);
   });
 
@@ -1056,12 +1069,20 @@ describe("lançamento por foto de nota (RF14)", () => {
     const w = world({
       files: { "dev.media.i7": JPEG },
       extractions: [
-        { result: { intent: "out_of_scope", entries: [], question: null, unit_hint: null } },
+        {
+          result: {
+            intent: "out_of_scope",
+            entries: [],
+            question: null,
+            unit_hint: null,
+            also_asked_query: false,
+          },
+        },
       ],
     });
     await w.sayMedia(OWNER, "image", "dev.media.i7");
     expect(await entryRows()).toEqual([]);
-    expect((await lastReply())?.text).toContain("Eu só ajudo a registrar");
+    expect((await lastReply())?.text).toContain("o que eu lancei hoje?");
   });
 });
 

@@ -27,6 +27,7 @@ const result = (overrides: Record<string, unknown> = {}) => ({
   entries: [extracted({ total_cents: 15000 })],
   question: null,
   unit_hint: null,
+  also_asked_query: false,
   ...overrides,
 });
 
@@ -192,5 +193,40 @@ describe("valor do lançamento extraído (o sistema valida e calcula)", () => {
   it("rejeita quantidade inválida", () => {
     const entry = extracted({ quantity: -2, unit_price_cents: 100 });
     expect(resolveAmount(entry).ok).toBe(false);
+  });
+});
+
+describe("intenção query e also_asked_query", () => {
+  it("query sem lançamentos e sem pergunta passa", () => {
+    expect(ExtractionResultSchema.safeParse(result({ intent: "query", entries: [] })).success).toBe(
+      true,
+    );
+  });
+
+  it("query com lançamento ou com pergunta falha", () => {
+    expect(ExtractionResultSchema.safeParse(result({ intent: "query" })).success).toBe(false);
+    expect(
+      ExtractionResultSchema.safeParse(result({ intent: "query", entries: [], question: "?" }))
+        .success,
+    ).toBe(false);
+  });
+
+  it("also_asked_query true só com register", () => {
+    expect(ExtractionResultSchema.safeParse(result({ also_asked_query: true })).success).toBe(true);
+    expect(
+      ExtractionResultSchema.safeParse(
+        result({ intent: "out_of_scope", entries: [], also_asked_query: true }),
+      ).success,
+    ).toBe(false);
+    expect(
+      ExtractionResultSchema.safeParse(
+        result({ intent: "query", entries: [], also_asked_query: true }),
+      ).success,
+    ).toBe(false);
+  });
+
+  it("sem also_asked_query falha", () => {
+    const { also_asked_query: _omit, ...rest } = result();
+    expect(ExtractionResultSchema.safeParse(rest).success).toBe(false);
   });
 });

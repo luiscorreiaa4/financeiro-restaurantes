@@ -2,7 +2,7 @@
 
 > **Para quem:** Luís (e quem for mostrar o sistema ao Matheus). Como testar à mão tudo o que o canal já faz, pelo `pnpm dev:chat`, sem WhatsApp real. A última seção cobre o teste com o celular, quando a Meta liberar.
 
-Atualizado em 04/11/2026. Junta o guia das E6 a E9, os roteiros "Como testar à mão" das E3 a E5 e o passo a passo do túnel (antigo `e3-o-que-falta-para-fechar.md`).
+Atualizado em 04/11/2026 (seção 11 em 02/12/2026). Junta o guia das E6 a E9, os roteiros "Como testar à mão" das E3 a E5 e o passo a passo do túnel (antigo `e3-o-que-falta-para-fechar.md`).
 
 **Custo:** os testes automáticos não gastam nada (IA e mídia simuladas). À mão, este guia inteiro custa menos de US$ 0,05: texto sai por cerca de US$ 0,0004 por mensagem e áudio de 20 s, por cerca de US$ 0,002.
 
@@ -141,3 +141,19 @@ Hoje só o botão **Teste** do painel da Meta chega à nossa API; a mensagem do 
 5. Com o payload real em mãos (`inbound_messages.raw` e `whatsapp_status_events.raw`), anonimize telefone, `wa_id`, `user_id`, nome e IDs e peça ao Claude para transformá-lo em fixture com teste de contrato.
 
 Se tudo passar, a E3 perde a ressalva no [`canal-whatsapp.md`](canal-whatsapp.md). Depois vem a E10, que repete o roteiro das seções 3 a 7 pelo celular, em staging.
+
+## 11. Consultas pelo WhatsApp (E12a)
+
+Antes: `pnpm db:migrate` (migration 0026, tabela `whatsapp_queries`) e os três terminais do passo 6 da seção 1. Os atalhos não gastam IA; a pergunta livre gasta cerca de US$ 0,001 (duas chamadas). Lance antes alguns gastos e vendas de hoje e de ontem para ter o que somar.
+
+| Como | Digite | O que deve ver |
+|---|---|---|
+| Dono (`/como 11987650001`) | `resumo de hoje` | Receita, despesa e resultado de hoje na unidade atual; mesmo texto com `resumo da semana` e `resumo do mês`; `/custo` não mostra chamada de IA |
+| Dono | `quanto vendi ontem?` | Receita de ontem, calculada pelo banco (pergunta livre, interpretada pela IA) |
+| Dono | `resumo do mês geral` | Soma de todas as unidades do Restaurante Demo, com "todas as unidades" no texto |
+| Gerente (`/como 11987650002`) | `resumo do mês` | Totais sem a folha e o aviso de que a folha não está incluída (gerente sem VER_FOLHA) |
+| Atendente (`/como 11987650003`) | `quanto vendemos hoje?` | Recusa educada: o atendente não vê o resumo da unidade |
+| Atendente | `o que eu lancei hoje?` | Lista só os lançamentos dele, de hoje |
+| Dono | `quanto gastei na semana passada?` em uma empresa com duas unidades acessíveis, sem unidade atual definida | Pergunta de volta com a lista numerada de unidades; responda com o número |
+
+Conferir no banco: `select query_kind, created_at from whatsapp_queries order by created_at desc limit 10` (cada linha é uma consulta respondida; a cota é de 300 por mês, e recusa e pergunta de volta não contam).

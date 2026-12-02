@@ -1,0 +1,20 @@
+# Casos do interpretador de consultas (E12a). Hoje é 2026-10-30 (sexta); unidades de EVAL_CONTEXT: Restaurante Centro e Restaurante Praia.
+# expected = WhatsappQuery esperada. Sem unidade citada: current; "todas": all.
+{"id":"c01","text":"quanto vendi ontem?","expected":{"query":"summary","period":{"kind":"yesterday"},"unit":{"kind":"current"}}}
+{"id":"c02","text":"como foi hoje?","expected":{"query":"summary","period":{"kind":"today"},"unit":{"kind":"current"}}}
+{"id":"c03","text":"como foi a semana passada no Centro?","expected":{"query":"summary","period":{"kind":"last_week"},"unit":{"kind":"named","name":"Restaurante Centro"}}}
+{"id":"c04","text":"resumo da semana","expected":{"query":"summary","period":{"kind":"this_week"},"unit":{"kind":"current"}}}
+{"id":"c05","text":"quanto gastei esse mês?","expected":{"query":"summary","period":{"kind":"this_month"},"unit":{"kind":"current"}}}
+{"id":"c06","text":"e o mês passado, como fechou?","expected":{"query":"summary","period":{"kind":"last_month"},"unit":{"kind":"current"}}}
+{"id":"c07","text":"quanto vendi em setembro?","expected":{"query":"summary","period":{"kind":"month","month":9,"year":null},"unit":{"kind":"current"}}}
+{"id":"c08","text":"faturamento de março de 2026 na praia","expected":{"query":"summary","period":{"kind":"month","month":3,"year":2026},"unit":{"kind":"named","name":"Restaurante Praia"}}}
+{"id":"c09","text":"resumo de 2026-10-01 a 2026-10-15","expected":{"query":"summary","period":{"kind":"range","from":"2026-10-01","to":"2026-10-15"},"unit":{"kind":"current"}}}
+{"id":"c10","text":"como estamos?","expected":{"query":"summary","period":{"kind":"unspecified"},"unit":{"kind":"current"}}}
+{"id":"c11","text":"resumo geral de todos os restaurantes hoje","expected":{"query":"summary","period":{"kind":"today"},"unit":{"kind":"all"}}}
+{"id":"c12","text":"quanto vendemos no total esse mês?","expected":{"query":"summary","period":{"kind":"this_month"},"unit":{"kind":"all"}}}
+{"id":"c13","text":"o que eu lancei hoje?","expected":{"query":"my_entries","period":{"kind":"today"},"unit":{"kind":"current"}}}
+{"id":"c14","text":"meus lançamentos de ontem","expected":{"query":"my_entries","period":{"kind":"yesterday"},"unit":{"kind":"current"}}}
+{"id":"c15","text":"o que eu lancei essa semana na praia?","expected":{"query":"my_entries","period":{"kind":"this_week"},"unit":{"kind":"named","name":"Restaurante Praia"}}}
+{"id":"c16","text":"lista o que lancei semana passada em todas as unidades","expected":{"query":"my_entries","period":{"kind":"last_week"},"unit":{"kind":"all"}}}
+{"id":"c17","text":"qual foi o resultado do mês passado no restaurante centro?","expected":{"query":"summary","period":{"kind":"last_month"},"unit":{"kind":"named","name":"Restaurante Centro"}}}
+{"id":"c18","text":"quanto gastei hoje no Praia?","expected":{"query":"summary","period":{"kind":"today"},"unit":{"kind":"named","name":"Restaurante Praia"}}}

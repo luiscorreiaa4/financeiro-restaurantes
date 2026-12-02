@@ -2,6 +2,7 @@ import {
   createAnthropicLlmClient,
   createClaudeCorrectionExtractor,
   createClaudeEntryExtractor,
+  createClaudeQueryInterpreter,
   createOpenAiTranscriber,
 } from "@app/ai";
 import type { Env } from "@app/config/env";
@@ -41,6 +42,7 @@ import {
   createTenantConversationRepo,
   createUnitSettingsRepo,
   createUsageGuardStore,
+  createWhatsappQueryStore,
   uuidv7,
 } from "@app/db";
 import type { AppDeps } from "./app";
@@ -76,6 +78,7 @@ import { createProcessInbound } from "./modules/inbound/process-inbound";
 import { createRouteInbound, defaultHandlers } from "./modules/inbound/route-inbound";
 import { createPendingAnswerRouter, createSwitchHandlers } from "./modules/inbound/switch-handlers";
 import { createProfileService } from "./modules/profile/profile-service";
+import { createQueryHandlers } from "./modules/queries/query-handlers";
 import {
   createRecoverPassword,
   createRequestRecoveryLink,
@@ -352,6 +355,16 @@ export async function composeWorker(
   const models = { default: env.AI_MODEL_DEFAULT, advanced: env.AI_MODEL_ADVANCED };
   const sender = createMessageSender(env, createOutboundMessageRepo(ingestDb));
   const entryStore = createEntryStore(appDb);
+  // Consultas pelo WhatsApp (E12a): o atalho `resumo` e a pergunta livre.
+  const queryHandlers = createQueryHandlers({
+    store: entryStore,
+    queries: createWhatsappQueryStore(appDb),
+    interpreter: createClaudeQueryInterpreter({ llm, model: env.AI_MODEL_DEFAULT }),
+    clock,
+    newId: uuidv7,
+    appUrl: env.APP_URL.replace(/\/+$/, ""),
+    logger,
+  });
   const entryHandlers = createEntryHandlers({
     store: entryStore,
     extractor: createClaudeEntryExtractor({ llm, models }),
@@ -366,6 +379,7 @@ export async function composeWorker(
       qrReader: createQrReader(),
       limits: DEFAULT_USAGE_LIMITS,
     },
+    queries: queryHandlers,
     newId: uuidv7,
     logger,
   });
@@ -379,6 +393,7 @@ export async function composeWorker(
   const handlers = {
     ...defaultHandlers(logger),
     ...entryHandlers,
+    summaryShortcut: queryHandlers.shortcut,
     switchUnit: switchHandlers.switchUnit,
     switchTenant: switchHandlers.switchTenant,
     pendingAnswer: createPendingAnswerRouter({

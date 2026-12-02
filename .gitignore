@@ -35,6 +35,7 @@ CLAUDE.local.md
 
 # Resultado da última rodada de evals (local)
 packages/ai/src/evals/last-run.json
+packages/ai/src/evals/query-last-run.json
 
 # Mídia do chat de desenvolvimento
 .dev-media/

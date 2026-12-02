@@ -24,6 +24,11 @@ interface RawSums extends Record<string, unknown> {
  */
 const OPERATING = `e.type = 'expense' and (c.kind is null or c.kind not in ('deduction', 'investment'))`;
 
+export interface PeriodSumsOptions {
+  /** Tira de todas as somas os lançamentos de categoria sensível (DD-41 não vale no WhatsApp). */
+  excludeSensitive?: boolean;
+}
+
 export interface MonthlyRow {
   month: string;
   grossRevenueCents: number;
@@ -57,7 +62,17 @@ function total(expr: string, filter: string): string {
  */
 export const reportReader = {
   /** Somas do período (competência, `occurred_on`) no recorte de unidades, calculadas pelo banco. */
-  async periodSums(tx: Transaction, scope: ReportScope, period: Period): Promise<PeriodSums> {
+  async periodSums(
+    tx: Transaction,
+    scope: ReportScope,
+    period: Period,
+    options: PeriodSumsOptions = {},
+  ): Promise<PeriodSums> {
+    // Consulta pelo WhatsApp: nenhuma soma leva a folha (falha fechado: categoria ausente conta).
+    const sensitive =
+      options.excludeSensitive === true
+        ? sql`and not ${sql.raw(sensitiveExpression("e", "c"))}`
+        : sql``;
     const unit =
       scope.unitIds === "all"
         ? sql`true`
@@ -85,6 +100,7 @@ export const reportReader = {
       where e.deleted_at is null
         and e.occurred_on between ${period.from}::date and ${period.to}::date
         and ${unit}
+        ${sensitive}
     `);
     const row = result.rows[0];
     if (row === undefined) throw new Error("reportReader: consulta sem linha");

@@ -57,6 +57,8 @@ export interface PendingEntry {
 
 export type Interpretation =
   | { readonly kind: "out_of_scope" }
+  /** Pedido de consulta; a interpretação dele é feita à parte (E12a). */
+  | { readonly kind: "query" }
   | { readonly kind: "unclear"; readonly question: string }
   | {
       readonly kind: "register";
@@ -64,6 +66,8 @@ export type Interpretation =
       readonly pending: readonly PendingEntry[];
       /** Pergunta da IA, só quando todo o pendente foi apontado por ela. */
       readonly modelQuestion: string | null;
+      /** Além de registrar, a mensagem pediu uma consulta (E12a). */
+      readonly alsoAskedQuery: boolean;
     };
 
 const CPF = /\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g;
@@ -98,6 +102,7 @@ export function daysBefore(date: BusinessDate, today: BusinessDate): number {
  */
 export function interpretExtraction(result: ExtractionResult, today: BusinessDate): Interpretation {
   if (result.intent === "out_of_scope") return { kind: "out_of_scope" };
+  if (result.intent === "query") return { kind: "query" };
   if (result.intent === "unclear") {
     return { kind: "unclear", question: result.question?.trim() ?? "" };
   }
@@ -174,5 +179,6 @@ export function interpretExtraction(result: ExtractionResult, today: BusinessDat
     ready,
     pending,
     modelQuestion: pending.length > 0 && onlyModelReasons && question !== "" ? question : null,
+    alsoAskedQuery: result.also_asked_query,
   };
 }

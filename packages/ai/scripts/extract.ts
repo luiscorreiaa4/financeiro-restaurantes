@@ -65,8 +65,11 @@ for (const phrase of phrases) {
   totalMicros += cost;
 
   const interpretation = interpretExtraction(outcome.value.result, today);
-  if (interpretation.kind === "out_of_scope") console.log("  fora do escopo");
-  else if (interpretation.kind === "unclear") console.log(`  pergunta: ${interpretation.question}`);
+  if (interpretation.kind === "out_of_scope" || interpretation.kind === "query") {
+    // E12a: consulta ainda não tratada neste script (Task 9).
+    console.log("  fora do escopo");
+  } else if (interpretation.kind === "unclear")
+    console.log(`  pergunta: ${interpretation.question}`);
   else {
     for (const entry of interpretation.ready) {
       const quantity = entry.extracted.quantity

@@ -148,4 +148,19 @@ describe("decideRoute", () => {
       });
     }
   });
+
+  it("atalho de resumo vira summary_shortcut, mesmo com pergunta pendente", () => {
+    expect(route({ text: "resumo da semana geral", hasPendingQuestion: true })).toEqual({
+      kind: "summary_shortcut",
+      period: "this_week",
+      all: true,
+    });
+  });
+
+  it("comando continua ganhando e áudio nunca é atalho", () => {
+    expect(route({ text: "ajuda" }).kind).toBe("command");
+    expect(route({ message: { type: "audio", text: "resumo de hoje" } }).kind).not.toBe(
+      "summary_shortcut",
+    );
+  });
 });

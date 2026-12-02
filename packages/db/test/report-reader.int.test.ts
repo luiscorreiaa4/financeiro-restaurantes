@@ -464,3 +464,64 @@ describe("reportReader.periodSums: reforço em períodos isolados", () => {
     expect(m).toEqual([{ month: "2025-11", grossRevenueCents: 0, expenseCents: 8000 }]);
   });
 });
+
+describe("reportReader.periodSums com excludeSensitive", () => {
+  const exclude = (period: Period) =>
+    withTenant(appDb, ref.tenantA, (tx) =>
+      reportReader.periodSums(tx, { unitIds: [ref.unitA1], canSeePayroll: false }, period, {
+        excludeSensitive: true,
+      }),
+    );
+
+  it("tira a folha das somas e mantém o sem categoria (números à mão)", async () => {
+    // Outubro de A1 sem a folha de 250000 (única categoria sensível do período).
+    expect(await exclude(OCTOBER)).toEqual({
+      ...ref.expected,
+      operatingExpensesCents: 441000,
+      payrollCents: 0,
+      fixedCostsCents: 120000,
+      entryCount: 10,
+    });
+  });
+
+  it("reconcilia com SQL independente (admin, tenant_id explícito)", async () => {
+    const got = await exclude(OCTOBER);
+    const operating = await scalar(
+      `select coalesce(sum(e.amount_cents),0)::text v from entries e
+         left join categories c on c.id = e.category_id
+        where e.tenant_id = $1 and e.unit_id = $2 and e.deleted_at is null
+          and e.occurred_on between '2026-10-01' and '2026-10-31' and e.type = 'expense'
+          and (e.category_id is null or c.is_sensitive = false)
+          and (c.kind is null or c.kind not in ('deduction','investment'))`,
+      [ref.tenantA, ref.unitA1],
+    );
+    expect(got.operatingExpensesCents).toBe(operating);
+    const count = await scalar(
+      `select count(*)::text v from entries e left join categories c on c.id = e.category_id
+        where e.tenant_id = $1 and e.unit_id = $2 and e.deleted_at is null
+          and e.occurred_on between '2026-10-01' and '2026-10-31'
+          and (e.category_id is null or c.is_sensitive = false)`,
+      [ref.tenantA, ref.unitA1],
+    );
+    expect(got.entryCount).toBe(count);
+  });
+
+  it("excludeSensitive trata categoria ausente como sensível", async () => {
+    // Setembro de A1: receita 10000; insumos 22222; dedução sensível 3000; e 4000 apontando
+    // para categoria de outro tenant (a junção não a traz).
+    const september: Period = { from: "2026-09-01", to: "2026-09-30" };
+    const all = await sums(ref.tenantA, [ref.unitA1], september);
+    expect(all.operatingExpensesCents).toBe(26222);
+    expect(all.deductionExpensesCents).toBe(3000);
+    expect(all.entryCount).toBe(4);
+    const got = await exclude(september);
+    expect(got.operatingExpensesCents).toBe(22222);
+    expect(got.deductionExpensesCents).toBe(0);
+    expect(got.grossRevenueCents).toBe(10000);
+    expect(got.entryCount).toBe(2);
+  });
+
+  it("sem a opção o resultado não muda", async () => {
+    expect(await sums(ref.tenantA, [ref.unitA1])).toEqual(ref.expected);
+  });
+});

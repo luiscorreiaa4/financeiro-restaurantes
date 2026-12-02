@@ -30,3 +30,4 @@ export * from "./tenant-conversation-repo";
 export * from "./unit-settings-repo";
 export * from "./usage-guard-store";
 export * from "./uuid";
+export * from "./whatsapp-query-store";
