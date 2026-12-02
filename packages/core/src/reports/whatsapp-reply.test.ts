@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BusinessDate } from "../entry/business-date";
 import { formatBRL, type Money } from "../money/money";
 import type { PeriodSums } from "./indicators";
+import { ALL_UNITS_LABEL } from "./whatsapp-query";
 import {
   MY_ENTRIES_MAX_LINES,
   myEntriesText,
@@ -70,6 +71,9 @@ describe("summaryText", () => {
     expect(summaryText({ ...base, current: sums({ entryCount: 0 }) })).toBe(
       "Nenhum lançamento de 01/12 a 15/12 no Restaurante Centro.",
     );
+    expect(
+      summaryText({ ...base, unitLabel: ALL_UNITS_LABEL, current: sums({ entryCount: 0 }) }),
+    ).toBe(`Nenhum lançamento de 01/12 a 15/12 em ${ALL_UNITS_LABEL}.`);
   });
   it("período de um dia", () => {
     const day = { from: d("2026-12-15"), to: d("2026-12-15") };

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  comparisonPeriod,
+  addMonthsToBusinessDate,
   dayNumber,
   format,
   type Period,
@@ -28,7 +28,15 @@ export type QueryPeriodRef =
   | { kind: "month"; month: number; year: number | null }
   | { kind: "range"; from: BusinessDate; to: BusinessDate };
 
-const businessDate = z.string().refine(isBusinessDate, "data inválida");
+/** Consulta antes disso é engano de leitura; o produto não tem dado tão antigo. */
+const MIN_QUERY_YEAR = 2000;
+/** Intervalo mais longo que uma consulta pelo WhatsApp responde. `[PROVISÓRIO – P08]` */
+export const MAX_QUERY_RANGE_MONTHS = 24;
+
+const businessDate = z
+  .string()
+  .refine(isBusinessDate, "data inválida")
+  .refine((value) => Number(value.slice(0, 4)) >= MIN_QUERY_YEAR, "ano anterior a 2000");
 
 export const QueryPeriodRefSchema = z.union([
   z.object({
@@ -45,14 +53,21 @@ export const QueryPeriodRefSchema = z.union([
   z.object({
     kind: z.literal("month"),
     month: z.number().int().min(1).max(12),
-    year: z.number().int().min(1).max(9999).nullable(),
+    year: z.number().int().min(MIN_QUERY_YEAR).max(9999).nullable(),
   }),
   z
     .object({ kind: z.literal("range"), from: businessDate, to: businessDate })
     .refine((value) => value.from <= value.to, "from deve ser anterior ou igual a to"),
 ]);
 
-export type ResolvedQueryPeriod = { period: Period; comparison: Period } | { kind: "future" };
+/**
+ * `future`: o período ainda não aconteceu; `too_long`: intervalo de mais de
+ * `MAX_QUERY_RANGE_MONTHS` meses. Nos dois casos a consulta vira pergunta de volta.
+ */
+export type ResolvedQueryPeriod =
+  | { period: Period; comparison: Period }
+  | { kind: "future" }
+  | { kind: "too_long" };
 
 /** 0 = segunda ... 6 = domingo (semana de segunda a domingo). 2026-12-14 é segunda. */
 function weekdayIndex(date: BusinessDate): number {
@@ -156,9 +171,21 @@ export function resolveQueryPeriod(ref: QueryPeriodRef, today: BusinessDate): Re
     case "range": {
       if (ref.from > today) return { kind: "future" };
       const period = { from: ref.from, to: ref.to > today ? today : ref.to };
-      const comparison = comparisonPeriod(period, "previous_period");
-      if (!comparison) return { kind: "future" };
-      return { period, comparison };
+      const from = parts(period.from);
+      const to = parts(period.to);
+      if (period.to >= addMonthsToBusinessDate(period.from, MAX_QUERY_RANGE_MONTHS)) {
+        return { kind: "too_long" };
+      }
+      // Comparação: o mesmo número de dias logo antes do início.
+      const length = dayNumber(to) - dayNumber(from) + 1;
+      const comparisonEnd = previousDay(from);
+      return {
+        period,
+        comparison: {
+          from: format(subtractDays(comparisonEnd, length - 1)),
+          to: format(comparisonEnd),
+        },
+      };
     }
   }
 }

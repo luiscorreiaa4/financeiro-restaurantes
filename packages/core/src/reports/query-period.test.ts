@@ -71,6 +71,17 @@ describe("resolveQueryPeriod", () => {
     });
     expect(r({ kind: "range", from: "2026-12-16", to: "2026-12-20" })).toEqual({ kind: "future" });
   });
+  it("intervalo de mais de 24 meses pede um período menor", () => {
+    expect(r({ kind: "range", from: "2024-12-16", to: "2026-12-15" })).toMatchObject({
+      period: p("2024-12-16", "2026-12-15"),
+    });
+    expect(r({ kind: "range", from: "2024-12-01", to: "2026-12-15" })).toEqual({
+      kind: "too_long",
+    });
+    expect(r({ kind: "range", from: "2001-01-01", to: "2030-01-01" })).toEqual({
+      kind: "too_long",
+    });
+  });
   it("fim de mês limita o trecho anterior", () => {
     expect(r({ kind: "this_month" }, "2027-03-31")).toMatchObject({
       comparison: p("2027-02-01", "2027-02-28"),
@@ -104,6 +115,22 @@ describe("QueryPeriodRefSchema", () => {
     ).toBe(true);
     expect(
       QueryPeriodRefSchema.safeParse({ kind: "range", from: "2026-10-11", to: "2026-10-10" })
+        .success,
+    ).toBe(false);
+  });
+  it("recusa anos antes de 2000", () => {
+    expect(QueryPeriodRefSchema.safeParse({ kind: "month", month: 9, year: 1999 }).success).toBe(
+      false,
+    );
+    expect(QueryPeriodRefSchema.safeParse({ kind: "month", month: 9, year: 2000 }).success).toBe(
+      true,
+    );
+    expect(
+      QueryPeriodRefSchema.safeParse({ kind: "range", from: "1999-12-31", to: "2026-10-10" })
+        .success,
+    ).toBe(false);
+    expect(
+      QueryPeriodRefSchema.safeParse({ kind: "range", from: "0001-01-01", to: "0001-01-02" })
         .success,
     ).toBe(false);
   });

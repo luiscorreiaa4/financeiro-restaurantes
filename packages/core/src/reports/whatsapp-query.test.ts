@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { CatalogSnapshot, CatalogUnit } from "../entry/catalog";
 import type { Actor } from "../permissions/permissions";
-import { resolveQueryUnits, WhatsappQuerySchema, whatsappQueryAccess } from "./whatsapp-query";
+import {
+  ALL_UNITS_LABEL,
+  resolveQueryUnits,
+  WhatsappQuerySchema,
+  whatsappQueryAccess,
+} from "./whatsapp-query";
 
 const unit = (id: string, name: string, aliases: string[] = [], status = "active"): CatalogUnit =>
   ({ id, name, aliases, status, defaultSalesChannelId: null }) as CatalogUnit;
@@ -70,7 +75,7 @@ describe("resolveQueryUnits", () => {
         currentUnitId: null,
         accessibleIds: ["u1", "u2", "u4"],
       }),
-    ).toEqual({ kind: "ok", unitIds: ["u1", "u2", "u4"], label: "todas as unidades" });
+    ).toEqual({ kind: "ok", unitIds: ["u1", "u2", "u4"], label: ALL_UNITS_LABEL });
     expect(
       resolveQueryUnits({
         ref: { kind: "all" },

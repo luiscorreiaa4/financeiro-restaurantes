@@ -12,6 +12,9 @@ const QueryUnitRefSchema = z.union([
   z.object({ kind: z.literal("named"), name: z.string().trim().min(1).max(80) }).strict(),
 ]);
 
+/** Rótulo da consulta que soma todas as unidades de acesso (E12a). `[PROVISÓRIO – P08]` */
+export const ALL_UNITS_LABEL = "todas as unidades";
+
 export type WhatsappQuery = {
   query: "summary" | "my_entries";
   period: QueryPeriodRef;
@@ -56,7 +59,7 @@ export function resolveQueryUnits(input: {
     const [only] = accessible;
     if (accessible.length === 0) return { kind: "not_found" };
     if (accessible.length === 1 && only) return one(only);
-    return { kind: "ok", unitIds: accessible.map((unit) => unit.id), label: "todas as unidades" };
+    return { kind: "ok", unitIds: accessible.map((unit) => unit.id), label: ALL_UNITS_LABEL };
   }
 
   if (ref.kind === "current") {

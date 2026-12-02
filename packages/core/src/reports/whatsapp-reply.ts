@@ -2,6 +2,7 @@ import type { Period } from "../contracts/period";
 import type { BusinessDate } from "../entry/business-date";
 import { formatBRL, type Money } from "../money/money";
 import { changeOf, computeIndicators, type PeriodSums } from "./indicators";
+import { ALL_UNITS_LABEL } from "./whatsapp-query";
 
 // Textos das consultas pelo WhatsApp (E12a). Todos `[PROVISÓRIO – P08]`.
 
@@ -56,7 +57,7 @@ export function summaryText(input: {
 }): string {
   const label = periodLabel(input.period);
   if (input.current.entryCount === 0) {
-    return `Nenhum lançamento de ${label} ${input.unitLabel === "todas as unidades" ? "em" : "no"} ${input.unitLabel}.`;
+    return `Nenhum lançamento de ${label} ${input.unitLabel === ALL_UNITS_LABEL ? "em" : "no"} ${input.unitLabel}.`;
   }
   const cur = computeIndicators(input.current);
   const prev = computeIndicators(input.previous);
