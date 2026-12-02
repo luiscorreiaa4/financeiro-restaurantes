@@ -1,4 +1,4 @@
-import type { Metrics } from "./score";
+import type { Metrics, QueryMetrics } from "./score";
 
 /**
  * Métricas que protegem a qualidade (RNF07.R4): se cair além da tolerância, a mudança de prompt,
@@ -52,6 +52,45 @@ export function formatMetrics(metrics: Metrics): string {
     `valor e tipo: ${pct(metrics.valueAndTypeAccuracy)} (meta ${pct(PILOT_TARGETS.valueAndTypeAccuracy)}) | tipo: ${pct(metrics.typeAccuracy)} | valor: ${pct(metrics.amountAccuracy)}`,
     `data: ${pct(metrics.dateAccuracy)} | quantidade: ${pct(metrics.quantityAccuracy)} | categoria: ${pct(metrics.categoryAccuracy)} | fornecedor: ${pct(metrics.supplierAccuracy)} | pagamento: ${pct(metrics.paymentAccuracy)} | canal: ${pct(metrics.channelAccuracy)}`,
     `pergunta de volta: precisão ${pct(metrics.askPrecision)}, revocação ${pct(metrics.askRecall)} | recusa de fora de escopo: ${pct(metrics.outOfScopeRefusalRate)}`,
+    `custo médio por mensagem: ${usd(metrics.avgCostUsdMicros)} | latência p50 ${metrics.latencyP50Ms} ms, p95 ${metrics.latencyP95Ms} ms`,
+  ].join("\n");
+}
+
+/** Métricas protegidas do interpretador de consultas (E12a): o placar de consulta, período e unidade. */
+export const GATED_QUERY_METRICS = [
+  "exactRate",
+  "queryAccuracy",
+  "periodAccuracy",
+  "unitAccuracy",
+] as const satisfies readonly (keyof QueryMetrics)[];
+
+export interface QueryRegression {
+  readonly metric: (typeof GATED_QUERY_METRICS)[number];
+  readonly baseline: number;
+  readonly current: number;
+}
+
+export function compareToQueryBaseline(
+  current: QueryMetrics,
+  baseline: QueryMetrics,
+  tolerance: number = DEFAULT_TOLERANCE,
+): { readonly ok: boolean; readonly regressions: readonly QueryRegression[] } {
+  const regressions: QueryRegression[] = [];
+  for (const metric of GATED_QUERY_METRICS) {
+    const before = baseline[metric];
+    const now = current[metric];
+    if (before === null || now === null) continue;
+    if (now < before - tolerance - 1e-9)
+      regressions.push({ metric, baseline: before, current: now });
+  }
+  return { ok: regressions.length === 0, regressions };
+}
+
+export function formatQueryMetrics(metrics: QueryMetrics): string {
+  const usd = (micros: number) => `US$ ${(micros / 1_000_000).toFixed(5)}`;
+  return [
+    `consultas: ${metrics.cases} casos | saída inválida: ${pct(metrics.invalidRate)}`,
+    `exato: ${pct(metrics.exactRate)} | consulta: ${pct(metrics.queryAccuracy)} | período: ${pct(metrics.periodAccuracy)} | unidade: ${pct(metrics.unitAccuracy)}`,
     `custo médio por mensagem: ${usd(metrics.avgCostUsdMicros)} | latência p50 ${metrics.latencyP50Ms} ms, p95 ${metrics.latencyP95Ms} ms`,
   ].join("\n");
 }

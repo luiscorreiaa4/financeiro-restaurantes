@@ -1,37 +1,61 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   type ExtractedEntry,
   type ExtractionResult,
   interpretExtraction,
   normalizeName,
   type ReadyEntry,
+  type WhatsappQuery,
 } from "@app/core";
 import { EVAL_TODAY, type EvalCase, type ExpectedEntry } from "./dataset";
+import type { QueryEvalCase } from "./query-dataset";
 
 /** O que o sistema "vê" depois das regras do RF12 (valor, data e perguntas são do sistema). */
 export interface Observed {
-  readonly intent: "register" | "out_of_scope" | "unclear";
+  readonly intent: "register" | "out_of_scope" | "unclear" | "query";
   readonly ready: readonly ReadyEntry[];
   /** O sistema perguntaria algo ao usuário. */
   readonly asks: boolean;
   /** Unidade que a IA disse que a mensagem cita (`unit_hint`); nula se não citou. */
   readonly unitHint: string | null;
+  /** Mensagem mista: lançou e também perguntou (E12a). */
+  readonly alsoAskedQuery: boolean;
 }
 
 export function observe(result: ExtractionResult, today: string = EVAL_TODAY): Observed {
   const interpretation = interpretExtraction(result, today);
   switch (interpretation.kind) {
-    // Task 9 da E12a pontua `query` de verdade; por ora conta como fora do escopo.
     case "query":
+      return {
+        intent: "query",
+        ready: [],
+        asks: false,
+        unitHint: result.unit_hint,
+        alsoAskedQuery: false,
+      };
     case "out_of_scope":
-      return { intent: "out_of_scope", ready: [], asks: false, unitHint: result.unit_hint };
+      return {
+        intent: "out_of_scope",
+        ready: [],
+        asks: false,
+        unitHint: result.unit_hint,
+        alsoAskedQuery: false,
+      };
     case "unclear":
-      return { intent: "unclear", ready: [], asks: true, unitHint: result.unit_hint };
+      return {
+        intent: "unclear",
+        ready: [],
+        asks: true,
+        unitHint: result.unit_hint,
+        alsoAskedQuery: false,
+      };
     case "register":
       return {
         intent: "register",
         ready: interpretation.ready,
         asks: interpretation.pending.length > 0,
         unitHint: result.unit_hint,
+        alsoAskedQuery: interpretation.alsoAskedQuery,
       };
   }
 }
@@ -63,6 +87,8 @@ export interface CaseScore {
   readonly countOk: boolean;
   /** A unidade citada saiu como esperado (e nenhuma foi inventada quando não havia). */
   readonly unitOk: boolean | null;
+  /** A pergunta junto do lançamento foi detectada como esperado; nulo quando o caso não a traz (E12a). */
+  readonly alsoAskedQueryOk: boolean | null;
   readonly entries: readonly EntryScore[];
   readonly costUsdMicros: number;
   readonly latencyMs: number;
@@ -136,6 +162,10 @@ export function scoreCase(
         : expected.unit === undefined
           ? observed.unitHint === null
           : same(observed.unitHint, expected.unit),
+    alsoAskedQueryOk:
+      observed === null || expected.also_asked_query === undefined
+        ? null
+        : observed.alsoAskedQuery === expected.also_asked_query,
     entries: expected.ready.map((entry, index) => scoreEntry(entry, ready[index])),
     costUsdMicros: meta.costUsdMicros,
     latencyMs: meta.latencyMs,
@@ -160,6 +190,8 @@ export interface Metrics {
   readonly channelAccuracy: number | null;
   /** Informativa (não bloqueia): unidade citada devolvida em unit_hint (DE-25). */
   readonly unitAccuracy: number | null;
+  /** Informativa: mensagem mista detectada (E12a). */
+  readonly alsoAskedQueryAccuracy: number | null;
   readonly askPrecision: number | null;
   readonly askRecall: number | null;
   readonly outOfScopeRefusalRate: number | null;
@@ -207,6 +239,7 @@ export function aggregate(
     paymentAccuracy: rate(entries.map((entry) => entry.paymentOk)),
     channelAccuracy: rate(entries.map((entry) => entry.channelOk)),
     unitAccuracy: rate(scores.map((score) => score.unitOk)),
+    alsoAskedQueryAccuracy: rate(scores.map((score) => score.alsoAskedQueryOk)),
     // Precisão: das vezes que perguntou, quantas deviam. Revocação: das que deviam, quantas perguntou.
     askPrecision: rate(asked.map((score) => score.expectedAsks)),
     askRecall: rate(askedWhenShould.map((score) => score.observedAsks)),
@@ -223,5 +256,83 @@ export function aggregate(
       scores.map((score) => score.latencyMs),
       95,
     ),
+  };
+}
+
+/** O que o interpretador de consultas devolveu; `null` = a chamada falhou (saída inválida ou recusa). */
+export type QueryObserved =
+  | { readonly kind: "query"; readonly query: WhatsappQuery }
+  | { readonly kind: "ask"; readonly question: string };
+
+export interface QueryCaseScore {
+  readonly id: string;
+  readonly failed: boolean;
+  readonly queryOk: boolean;
+  readonly periodOk: boolean;
+  readonly unitOk: boolean;
+  /** Consulta, período e unidade todos certos. */
+  readonly exact: boolean;
+  readonly costUsdMicros: number;
+  readonly latencyMs: number;
+}
+
+/** Período sem campos extras (ex.: `year: undefined`) e unidade nomeada sem acento nem caixa. */
+const canonicalPeriod = (period: WhatsappQuery["period"]) => JSON.parse(JSON.stringify(period));
+const canonicalUnit = (unit: WhatsappQuery["unit"]) =>
+  unit.kind === "named" ? { kind: "named", name: normalizeName(unit.name) } : unit;
+
+export function scoreQueryCase(
+  queryCase: QueryEvalCase,
+  observed: QueryObserved | null,
+  meta: { costUsdMicros: number; latencyMs: number },
+): QueryCaseScore {
+  const got = observed?.kind === "query" ? observed.query : null;
+  const queryOk = got?.query === queryCase.expected.query;
+  const periodOk =
+    got !== null &&
+    isDeepStrictEqual(canonicalPeriod(got.period), canonicalPeriod(queryCase.expected.period));
+  const unitOk =
+    got !== null &&
+    isDeepStrictEqual(canonicalUnit(got.unit), canonicalUnit(queryCase.expected.unit));
+  return {
+    id: queryCase.id,
+    failed: observed === null,
+    queryOk,
+    periodOk,
+    unitOk,
+    exact: queryOk && periodOk && unitOk,
+    costUsdMicros: meta.costUsdMicros,
+    latencyMs: meta.latencyMs,
+  };
+}
+
+export interface QueryMetrics {
+  readonly cases: number;
+  readonly invalidRate: number;
+  readonly exactRate: number | null;
+  readonly queryAccuracy: number | null;
+  readonly periodAccuracy: number | null;
+  readonly unitAccuracy: number | null;
+  readonly avgCostUsdMicros: number;
+  readonly latencyP50Ms: number;
+  readonly latencyP95Ms: number;
+}
+
+export function aggregateQuery(scores: readonly QueryCaseScore[]): QueryMetrics {
+  const latencies = scores.map((score) => score.latencyMs);
+  return {
+    cases: scores.length,
+    invalidRate:
+      scores.length === 0 ? 0 : scores.filter((score) => score.failed).length / scores.length,
+    exactRate: rate(scores.map((score) => score.exact)),
+    queryAccuracy: rate(scores.map((score) => score.queryOk)),
+    periodAccuracy: rate(scores.map((score) => score.periodOk)),
+    unitAccuracy: rate(scores.map((score) => score.unitOk)),
+    avgCostUsdMicros:
+      scores.length === 0
+        ? 0
+        : Math.round(scores.reduce((sum, score) => sum + score.costUsdMicros, 0) / scores.length),
+    latencyP50Ms: percentile(latencies, 50),
+    latencyP95Ms: percentile(latencies, 95),
   };
 }

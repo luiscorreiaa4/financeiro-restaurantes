@@ -14,6 +14,8 @@ export const CASE_CATEGORIES = [
   "amount_format",
   /** Campos do E11: data de pagamento, pedidos e investimento (RF12.CA11 a CA14). */
   "e11",
+  /** Consultas pelo WhatsApp (E12a): perguntas, mistos e lançamentos parecidos com pergunta. */
+  "query",
 ] as const;
 
 const ExpectedEntrySchema = z.object({
@@ -39,13 +41,15 @@ export const EvalCaseSchema = z.object({
   category: z.enum(CASE_CATEGORIES),
   text: z.string().min(1),
   expected: z.object({
-    intent: z.enum(["register", "out_of_scope", "unclear"]),
+    intent: z.enum(["register", "out_of_scope", "unclear", "query"]),
     /** Lançamentos que devem sair prontos para gravar, na ordem da mensagem. */
     ready: z.array(ExpectedEntrySchema).default([]),
     /** O sistema deve perguntar algo (lançamento incompleto, conta que não bate, data futura). */
     asks: z.boolean().default(false),
     /** Unidade citada na mensagem, como a IA deve devolver em unit_hint; ausente = não cita (DE-25). */
     unit: z.string().optional(),
+    /** Mensagem mista (E12a): lançou e também perguntou; ausente = não pontuado. */
+    also_asked_query: z.boolean().optional(),
   }),
 });
 export type EvalCase = z.infer<typeof EvalCaseSchema>;

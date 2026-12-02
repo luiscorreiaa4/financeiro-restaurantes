@@ -1,8 +1,18 @@
-import type { ExtractedEntry, ExtractionResult } from "@app/core";
+import type { ExtractedEntry, ExtractionResult, WhatsappQuery } from "@app/core";
 import { describe, expect, it } from "vitest";
+import { EVAL_CONTEXT } from "./context";
 import { CASE_CATEGORIES, type EvalCase, loadDataset, parseDataset } from "./dataset";
-import { compareToBaseline, GATED_METRICS } from "./report";
-import { aggregate, type Metrics, observe, percentile, scoreCase } from "./score";
+import { loadQueryDataset, parseQueryDataset } from "./query-dataset";
+import { compareToBaseline, compareToQueryBaseline, GATED_METRICS } from "./report";
+import {
+  aggregate,
+  aggregateQuery,
+  type Metrics,
+  observe,
+  percentile,
+  scoreCase,
+  scoreQueryCase,
+} from "./score";
 
 const entry = (overrides: Partial<ExtractedEntry> = {}): ExtractedEntry => ({
   type: "expense",
@@ -362,6 +372,7 @@ describe("proteção contra piora (RNF07.R4)", () => {
     paymentAccuracy: 1,
     channelAccuracy: 1,
     unitAccuracy: 1,
+    alsoAskedQueryAccuracy: null,
     askPrecision: 0.8,
     askRecall: 0.8,
     outOfScopeRefusalRate: 1,
@@ -394,5 +405,205 @@ describe("proteção contra piora (RNF07.R4)", () => {
 
   it("ignora métrica sem amostra em um dos lados", () => {
     expect(compareToBaseline({ ...base, askRecall: null }, base).ok).toBe(true);
+  });
+});
+
+describe("consultas na extração (E12a)", () => {
+  const queryResult = (alsoAsked = false): ExtractionResult => ({
+    intent: "query",
+    entries: [],
+    question: null,
+    unit_hint: null,
+    also_asked_query: alsoAsked,
+  });
+  const queryCase = (overrides: Partial<EvalCase["expected"]> = {}): EvalCase =>
+    evalCase({
+      id: "q",
+      category: "query",
+      text: "quanto vendi ontem?",
+      expected: { intent: "query", ready: [], asks: false, ...overrides },
+    });
+
+  it("o dataset aceita intent query e also_asked_query", () => {
+    const line = JSON.stringify({
+      id: "q1",
+      category: "query",
+      text: "quanto vendi ontem?",
+      expected: { intent: "query", also_asked_query: false },
+    });
+    expect(parseDataset(line)[0]?.expected).toMatchObject({ intent: "query", ready: [] });
+    const mixed = JSON.stringify({
+      id: "q2",
+      category: "query",
+      text: "gás 80 e quanto vendi ontem?",
+      expected: {
+        intent: "register",
+        ready: [{ type: "expense", amount_cents: 8000 }],
+        also_asked_query: true,
+      },
+    });
+    expect(parseDataset(mixed)[0]?.expected.also_asked_query).toBe(true);
+  });
+
+  it("o dataset real tem consultas, mistos e lançamentos parecidos com pergunta", () => {
+    const queries = loadDataset().filter((item) => item.category === "query");
+    expect(
+      queries.filter((item) => item.expected.intent === "query").length,
+    ).toBeGreaterThanOrEqual(8);
+    expect(
+      queries.filter((item) => item.expected.also_asked_query === true).length,
+    ).toBeGreaterThanOrEqual(3);
+    expect(
+      queries.filter(
+        (item) => item.expected.intent === "register" && !item.expected.also_asked_query,
+      ).length,
+    ).toBeGreaterThanOrEqual(4);
+  });
+
+  it("intenção query é observada como query, sem lançamento nem pergunta", () => {
+    expect(observe(queryResult())).toMatchObject({ intent: "query", ready: [], asks: false });
+    expect(scoreCase(queryCase(), observe(queryResult()), META).intentOk).toBe(true);
+  });
+
+  it("query esperada e lançamento observado erra a intenção", () => {
+    expect(scoreCase(queryCase(), observe(register([entry()])), META).intentOk).toBe(false);
+  });
+
+  it("lançamento parecido com pergunta que virou query erra a intenção", () => {
+    expect(scoreCase(evalCase(), observe(queryResult()), META).intentOk).toBe(false);
+  });
+
+  it("pontua also_asked_query só quando o caso o traz", () => {
+    const mixed = evalCase({
+      expected: {
+        intent: "register",
+        ready: [{ type: "expense", amount_cents: 45000 }],
+        asks: false,
+        also_asked_query: true,
+      },
+    });
+    const yes = { ...register([entry()]), also_asked_query: true };
+    expect(scoreCase(mixed, observe(yes), META).alsoAskedQueryOk).toBe(true);
+    expect(scoreCase(mixed, observe(register([entry()])), META).alsoAskedQueryOk).toBe(false);
+    expect(scoreCase(evalCase(), observe(register([entry()])), META).alsoAskedQueryOk).toBeNull();
+  });
+});
+
+describe("evals do interpretador de consultas (E12a)", () => {
+  const dataset = loadQueryDataset();
+  const line = (expected: unknown, id = "a") =>
+    JSON.stringify({ id, text: "quanto vendi?", expected });
+  const expectedQuery: WhatsappQuery = {
+    query: "summary",
+    period: { kind: "yesterday" },
+    unit: { kind: "current" },
+  };
+  const queryCase = parseQueryDataset(line(expectedQuery))[0];
+  if (!queryCase) throw new Error("caso de teste");
+
+  it("tem 15 casos ou mais, todos os kinds de período e os três de unidade", () => {
+    expect(dataset.length).toBeGreaterThanOrEqual(15);
+    const kinds = new Set(dataset.map((item) => item.expected.period.kind));
+    for (const kind of [
+      "today",
+      "yesterday",
+      "this_week",
+      "last_week",
+      "this_month",
+      "last_month",
+      "month",
+      "range",
+      "unspecified",
+    ]) {
+      expect(kinds.has(kind as never)).toBe(true);
+    }
+    const units = new Set(dataset.map((item) => item.expected.unit.kind));
+    expect([...units].sort()).toEqual(["all", "current", "named"]);
+    expect(new Set(dataset.map((item) => item.id)).size).toBe(dataset.length);
+    expect(dataset.some((item) => item.expected.query === "my_entries")).toBe(true);
+  });
+
+  it("unidade nomeada usa o nome exato de EVAL_CONTEXT", () => {
+    for (const item of dataset) {
+      if (item.expected.unit.kind === "named") {
+        expect(EVAL_CONTEXT.units).toContain(item.expected.unit.name);
+      }
+    }
+  });
+
+  it("rejeita expected inválido e id repetido", () => {
+    expect(() => parseQueryDataset(line({ query: "tudo", period: {}, unit: {} }))).toThrow(
+      /caso 1/,
+    );
+    expect(() => parseQueryDataset(`${line(expectedQuery)}\n${line(expectedQuery)}`)).toThrow(
+      /repetido/,
+    );
+  });
+
+  const observed = (patch: Partial<WhatsappQuery> = {}) => ({
+    kind: "query" as const,
+    query: { ...expectedQuery, ...patch },
+  });
+
+  it("acerta com consulta, período e unidade iguais", () => {
+    expect(scoreQueryCase(queryCase, observed(), META)).toMatchObject({
+      queryOk: true,
+      periodOk: true,
+      unitOk: true,
+      exact: true,
+    });
+  });
+
+  it("erra se um dos três difere", () => {
+    const wrongQuery = scoreQueryCase(queryCase, observed({ query: "my_entries" }), META);
+    expect(wrongQuery).toMatchObject({
+      queryOk: false,
+      periodOk: true,
+      unitOk: true,
+      exact: false,
+    });
+    const wrongPeriod = scoreQueryCase(
+      queryCase,
+      observed({ period: { kind: "today" } }) as never,
+      META,
+    );
+    expect(wrongPeriod).toMatchObject({
+      queryOk: true,
+      periodOk: false,
+      unitOk: true,
+      exact: false,
+    });
+    const wrongUnit = scoreQueryCase(queryCase, observed({ unit: { kind: "all" } }), META);
+    expect(wrongUnit).toMatchObject({ queryOk: true, periodOk: true, unitOk: false, exact: false });
+  });
+
+  it("nome de unidade é comparado sem acento nem caixa", () => {
+    const named = parseQueryDataset(
+      line({ ...expectedQuery, unit: { kind: "named", name: "Restaurante Praia" } }),
+    )[0] as never;
+    const result = scoreQueryCase(
+      named,
+      observed({ unit: { kind: "named", name: "restaurante praia" } }) as never,
+      META,
+    );
+    expect(result.unitOk).toBe(true);
+  });
+
+  it("pergunta de volta ou falha não acertam", () => {
+    expect(scoreQueryCase(queryCase, { kind: "ask", question: "?" }, META)).toMatchObject({
+      failed: false,
+      exact: false,
+    });
+    expect(scoreQueryCase(queryCase, null, META)).toMatchObject({ failed: true, exact: false });
+  });
+
+  it("agrega e protege contra piora", () => {
+    const good = scoreQueryCase(queryCase, observed(), META);
+    const bad = scoreQueryCase(queryCase, null, META);
+    const metrics = aggregateQuery([good, bad]);
+    expect(metrics).toMatchObject({ cases: 2, invalidRate: 0.5, exactRate: 0.5 });
+    const perfect = aggregateQuery([good]);
+    expect(compareToQueryBaseline(metrics, perfect).ok).toBe(false);
+    expect(compareToQueryBaseline(perfect, perfect).ok).toBe(true);
   });
 });
