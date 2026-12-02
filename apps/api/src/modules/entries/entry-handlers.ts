@@ -20,6 +20,7 @@ import {
   interpretExtraction,
   type MediaDownloader,
   type MediaStore,
+  MIXED_MESSAGE_HINT,
   normalizeName,
   type PendingEntry,
   type PendingQuestionRecord,
@@ -42,6 +43,7 @@ import {
   UNSUPPORTED_TYPE_TEXT,
 } from "../inbound/messages";
 import type { RouteContext, RouteHandlers } from "../inbound/route-inbound";
+import type { QueryHandlers } from "../queries/query-handlers";
 import {
   ALREADY_UNDONE_TEXT,
   AUDIO_TOO_LONG_TEXT,
@@ -90,6 +92,8 @@ export interface EntryHandlerDeps {
     readonly qrReader: QrCodeReader;
     readonly limits: UsageLimits;
   };
+  /** Consultas pelo WhatsApp (E12a): a pergunta livre que a extração reconhece segue para cá. */
+  readonly queries: QueryHandlers;
   /** UUID v7. */
   readonly newId: () => string;
   readonly logger: JobLogger;
@@ -197,6 +201,8 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
       (await store.findOpenPendingQuestion({ tenantId, userId, now }))?.inboundMessageId ===
       messageId;
     if (existing.length > 0 || alreadyAsked) return resend(context, existing, input.heard);
+    // Consulta já respondida: reprocessar não repete a extração nem a resposta (E12a).
+    if (await store.hasOutbound(tenantId, messageId, "report")) return;
 
     const catalog = await store.loadCatalog(tenantId);
     const today = clock.today();
@@ -222,7 +228,15 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
 
     const interpretation = interpretExtraction(extracted.value.result, today);
 
-    // E12a Task 8: a consulta ainda não é tratada aqui; mantém a resposta de fora do escopo.
+    // Consulta (E12a): a interpretação, a cota e a resposta são do tratador de consultas, que
+    // grava também o uso de IA da extração. Pergunta nunca vem de imagem.
+    if (interpretation.kind === "query" && input.text !== undefined) {
+      return deps.queries.freeForm(context, {
+        text: input.text,
+        usage,
+        ...(input.pending ? { pending: input.pending } : {}),
+      });
+    }
     if (interpretation.kind === "out_of_scope" || interpretation.kind === "query") {
       await recordUsage();
       await context.reply(OUT_OF_SCOPE_TEXT, "notice");
@@ -374,7 +388,16 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
         place: place(context, catalog, unitId),
         ...(input.heard ? { heard: input.heard } : {}),
       });
-      const waId = await context.reply(text, "confirmation");
+      // Pergunta junto do lançamento: só o lançamento é tratado (E12a, RF20).
+      const mixed = interpretation.kind === "register" && interpretation.alsoAskedQuery;
+      const waId = await context.reply(
+        mixed
+          ? `${text}
+
+${MIXED_MESSAGE_HINT}`
+          : text,
+        "confirmation",
+      );
       if (waId) await store.setConfirmation(tenantId, messageId, waId);
     }
     if (question) await context.reply(question, "question");

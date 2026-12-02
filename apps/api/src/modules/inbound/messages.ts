@@ -22,7 +22,17 @@ export const UNSUPPORTED_TYPE_TEXT =
 export const OUT_OF_SCOPE_TEXT =
   "Eu só ajudo a registrar receitas e despesas do restaurante. Exemplo: 'paguei 350 de carne no açougue'.";
 
-export function helpText(supportContact: string | undefined): string {
+export function helpText(
+  supportContact: string | undefined,
+  options: { canQueryReports: boolean },
+): string {
+  const queries = options.canQueryReports
+    ? [
+        "",
+        "Para consultar, pergunte, por exemplo: quanto vendi ontem?",
+        "Atalhos: *resumo hoje*, *resumo semana*, *resumo mês*. Acrescente *geral* para somar todas as unidades.",
+      ]
+    : ["", "Para ver o que você lançou, pergunte: o que eu lancei hoje?"];
   return [
     "Eu registro as receitas e despesas do seu restaurante. É só me escrever, mandar áudio ou foto da nota. Exemplos:",
     "• paguei 350 de carne no açougue",
@@ -31,6 +41,7 @@ export function helpText(supportContact: string | undefined): string {
     "Para corrigir, responda à minha confirmação com o valor ou o dado certo.",
     "Para cancelar o último lançamento, envie *desfazer*.",
     "Para mudar o lugar dos próximos lançamentos, envie *trocar unidade* ou *trocar empresa*.",
+    ...queries,
     "",
     supportSentence(supportContact),
   ].join("\n");

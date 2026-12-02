@@ -1,5 +1,6 @@
 import {
   type ClaimedInboundMessage,
+  can,
   decideRoute,
   evaluateRateLimit,
   type InboundSenderRepo,
@@ -10,6 +11,7 @@ import {
   resolveSender,
   type SenderDirectory,
   type SenderMembership,
+  senderToActor,
   type TenantConversationRepo,
   type UsageGuardStore,
   type UsageLimits,
@@ -61,6 +63,11 @@ export interface RouteHandlers {
   switchUnit(context: RouteContext): Promise<void>;
   /** `trocar empresa` (RF19): abre a lista numerada dos restaurantes do telefone. */
   switchTenant(context: RouteContext): Promise<void>;
+  /** Atalho `resumo hoje|semana|mês [geral]` (RF20): consulta sem IA. */
+  summaryShortcut(
+    context: RouteContext,
+    input: { period: "today" | "this_week" | "this_month"; all: boolean },
+  ): Promise<void>;
 }
 
 /** Falha ao enviar a resposta: sobe para o pg-boss retentar. Só o nome vai para o banco. */
@@ -99,6 +106,7 @@ export function defaultHandlers(logger: JobLogger): RouteHandlers {
     extract: notYet("extract"),
     switchUnit: notYet("switch_unit"),
     switchTenant: notYet("switch_tenant"),
+    summaryShortcut: notYet("summary_shortcut"),
   };
 }
 
@@ -249,7 +257,12 @@ export function createRouteInbound(deps: RouteInboundDeps): RouteInbound {
       case "command":
         switch (route.command) {
           case "help":
-            await context.reply(helpText(deps.supportContact), "help");
+            await context.reply(
+              helpText(deps.supportContact, {
+                canQueryReports: can(senderToActor(sender), "report:whatsapp"),
+              }),
+              "help",
+            );
             return;
           case "support":
             await context.reply(supportText(deps.supportContact), "help");
@@ -265,8 +278,11 @@ export function createRouteInbound(deps: RouteInboundDeps): RouteInbound {
         }
         return;
       case "summary_shortcut":
-        // E12a Task 8: o atalho de resumo ainda não tem tratador; por ora não faz nada.
-        return;
+        await context.ack();
+        return deps.handlers.summaryShortcut(context, {
+          period: route.period,
+          all: route.all,
+        });
       case "correction":
         await context.ack();
         return deps.handlers.correction(context, route.target);

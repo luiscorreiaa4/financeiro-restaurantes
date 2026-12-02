@@ -52,6 +52,9 @@ import {
  */
 let db: TestDatabase;
 
+/** Estes testes não exercitam consultas (ver `whatsapp-queries.int.test.ts`). */
+const noQueries = { shortcut: async () => {}, freeForm: async () => {} };
+
 beforeAll(async () => {
   db = await startTestDatabase();
   await seedSystemCategories(createDatabase(db.admin));
@@ -136,6 +139,7 @@ function world(extractions: Parameters<typeof createFakeEntryExtractor>[0] = [])
       qrReader,
       limits: DEFAULT_USAGE_LIMITS,
     },
+    queries: noQueries,
     newId: uuidv7,
     logger,
   });

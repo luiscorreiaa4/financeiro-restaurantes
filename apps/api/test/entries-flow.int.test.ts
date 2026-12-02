@@ -48,6 +48,9 @@ import { createRouteInbound, defaultHandlers } from "../src/modules/inbound/rout
 
 let db: TestDatabase;
 
+/** Estes testes não exercitam consultas (ver `whatsapp-queries.int.test.ts`). */
+const noQueries = { shortcut: async () => {}, freeForm: async () => {} };
+
 beforeAll(async () => {
   db = await startTestDatabase();
   await seedSystemCategories(createDatabase(db.admin));
@@ -179,6 +182,7 @@ function world(script: Script = {}) {
         qrReader,
         limits,
       },
+      queries: noQueries,
       newId: uuidv7,
       logger,
     }),
