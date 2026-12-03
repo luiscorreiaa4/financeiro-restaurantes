@@ -69,3 +69,7 @@
 {"id":"x14","category":"query","text":"quanto custou a carne? paguei 350","expected":{"intent":"register","ready":[{"type":"expense","amount_cents":35000,"category":"Carnes"}],"also_asked_query":false}}
 {"id":"x15","category":"query","text":"sabe quanto deu a luz? 420 reais","expected":{"intent":"register","ready":[{"type":"expense","amount_cents":42000,"category":"Energia"}],"also_asked_query":false}}
 {"id":"x16","category":"query","text":"quanto foi o frete? 60 no pix","expected":{"intent":"register","ready":[{"type":"expense","amount_cents":6000,"payment":"Pix"}],"also_asked_query":false}}
+{"id":"x17","category":"query","text":"quanto gastei com bebidas em setembro?","expected":{"intent":"query"}}
+{"id":"x18","category":"query","text":"qual fornecedor mais me custou?","expected":{"intent":"query"}}
+{"id":"x19","category":"query","text":"quanto paguei no quilo do arroz?","expected":{"intent":"query"}}
+{"id":"x20","category":"query","text":"vendas por canal esse mês","expected":{"intent":"query"}}

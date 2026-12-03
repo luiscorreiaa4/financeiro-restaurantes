@@ -174,6 +174,7 @@ export async function loadCatalogIn(tx: Transaction, tenantId: string): Promise<
         requiresQuantity: categories.requiresQuantity,
         status: categories.status,
         isSensitive: categories.isSensitive,
+        parentId: categories.parentId,
       })
       .from(categories)
       .where(or(eq(categories.tenantId, tenantId), isNull(categories.tenantId))),

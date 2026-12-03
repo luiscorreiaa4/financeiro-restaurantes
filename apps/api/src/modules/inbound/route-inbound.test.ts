@@ -387,6 +387,7 @@ describe("roteamento da mensagem recebida", () => {
         await route(inbound({ text: "ajuda" }));
         expect(calls.sent[0]?.text).toContain("resumo hoje");
         expect(calls.sent[0]?.text).toContain("quanto vendi ontem?");
+        expect(calls.sent[0]?.text).toContain("quanto gastei com bebidas este mês?");
       }
     });
 
@@ -396,6 +397,7 @@ describe("roteamento da mensagem recebida", () => {
       expect(calls.sent[0]?.text).toContain("o que eu lancei hoje?");
       expect(calls.sent[0]?.text).not.toContain("resumo hoje");
       expect(calls.sent[0]?.text).not.toContain("quanto vendi ontem?");
+      expect(calls.sent[0]?.text).not.toContain("quanto gastei com bebidas");
     });
 
     it("lançador com CONSULTAR_RELATORIOS_WHATSAPP vê os atalhos", async () => {

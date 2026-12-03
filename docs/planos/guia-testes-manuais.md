@@ -2,7 +2,7 @@
 
 > **Para quem:** Luís (e quem for mostrar o sistema ao Matheus). Como testar à mão tudo o que o canal já faz, pelo `pnpm dev:chat`, sem WhatsApp real. A última seção cobre o teste com o celular, quando a Meta liberar.
 
-Atualizado em 04/11/2026 (seção 11 em 02/12/2026). Junta o guia das E6 a E9, os roteiros "Como testar à mão" das E3 a E5 e o passo a passo do túnel (antigo `e3-o-que-falta-para-fechar.md`).
+Atualizado em 04/11/2026 (seção 11 em 02/12/2026, E12a e E12b). Junta o guia das E6 a E9, os roteiros "Como testar à mão" das E3 a E5 e o passo a passo do túnel (antigo `e3-o-que-falta-para-fechar.md`).
 
 **Custo:** os testes automáticos não gastam nada (IA e mídia simuladas). À mão, este guia inteiro custa menos de US$ 0,05: texto sai por cerca de US$ 0,0004 por mensagem e áudio de 20 s, por cerca de US$ 0,002.
 
@@ -142,9 +142,9 @@ Hoje só o botão **Teste** do painel da Meta chega à nossa API; a mensagem do 
 
 Se tudo passar, a E3 perde a ressalva no [`canal-whatsapp.md`](canal-whatsapp.md). Depois vem a E10, que repete o roteiro das seções 3 a 7 pelo celular, em staging.
 
-## 11. Consultas pelo WhatsApp (E12a)
+## 11. Consultas pelo WhatsApp (E12a e E12b)
 
-Antes: `pnpm db:migrate` (migration 0026, tabela `whatsapp_queries`) e os três terminais do passo 6 da seção 1. Os atalhos não gastam IA; a pergunta livre gasta cerca de US$ 0,001 (duas chamadas). Lance antes alguns gastos e vendas de hoje e de ontem para ter o que somar.
+Antes: `pnpm db:migrate` (migrations 0026, tabela `whatsapp_queries`, e 0027, tipos das seis consultas novas) e os três terminais do passo 6 da seção 1. Os atalhos não gastam IA; a pergunta livre gasta cerca de US$ 0,001 (duas chamadas). Lance antes alguns gastos e vendas de hoje e de ontem para ter o que somar.
 
 | Como | Digite | O que deve ver |
 |---|---|---|
@@ -154,6 +154,15 @@ Antes: `pnpm db:migrate` (migration 0026, tabela `whatsapp_queries`) e os três 
 | Gerente (`/como 11987650002`) | `resumo do mês` | Totais sem a folha e o aviso de que a folha não está incluída (gerente sem VER_FOLHA) |
 | Atendente (`/como 11987650003`) | `quanto vendemos hoje?` | Recusa educada: o atendente não vê o resumo da unidade |
 | Atendente | `o que eu lancei hoje?` | Lista só os lançamentos dele, de hoje |
-| Dono | `quanto gastei na semana passada?` em uma empresa com duas unidades acessíveis, sem unidade atual definida | Pergunta de volta com a lista numerada de unidades; responda com o número |
+| Dono | `quanto gastei na semana passada?` em uma empresa com duas unidades acessíveis, sem unidade atual definida | Pergunta de volta com a lista numerada de unidades; responda com o nome |
+| Dono | `quanto gastei com bebidas em setembro comparado com agosto?` | Despesa de bebidas nos dois meses lado a lado, com a diferença calculada pelo banco |
+| Dono | `com o que mais gastei este mês?` | Ranking das categorias de despesa do mês: as 8 maiores, Outras e o total, com a participação |
+| Dono | `qual fornecedor mais me custou este mês?` | Fornecedores por total gasto no mês |
+| Dono | `quanto recebi no pix este mês?` | Total recebido na forma de pagamento Pix |
+| Dono | `quanto vendi no ifood?` | Receita do canal iFood no período |
+| Dono | `evolução mês a mês` | Receita, despesa e resultado dos últimos meses |
+| Dono | `quanto paguei no quilo do arroz?` | Preço por unidade do insumo (arroz), com a última compra e a variação |
+| Gerente (sem VER_FOLHA) | `despesas por categoria` | Ranking sem a folha e com o aviso de que a folha não está incluída |
+| Dono | uma categoria cujo nome casa com duas (ex.: um termo que existe em duas categorias) | Pergunta de volta listando as opções; responda com o NOME da categoria. Com homônimos (ex.: "Bebidas" de receita e de despesa), cada opção vem com a mãe ou o tipo entre parênteses; responda com o rótulo listado |
 
 Conferir no banco: `select query_kind, created_at from whatsapp_queries order by created_at desc limit 10` (cada linha é uma consulta respondida; a cota é de 300 por mês, e recusa e pergunta de volta não contam).

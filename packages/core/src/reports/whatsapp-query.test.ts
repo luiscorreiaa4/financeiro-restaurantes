@@ -3,7 +3,10 @@ import type { CatalogSnapshot, CatalogUnit } from "../entry/catalog";
 import type { Actor } from "../permissions/permissions";
 import {
   ALL_UNITS_LABEL,
+  dimensionOf,
+  QUERY_INPUT_SCHEMAS,
   resolveQueryUnits,
+  WHATSAPP_QUERY_KINDS,
   WhatsappQuerySchema,
   whatsappQueryAccess,
 } from "./whatsapp-query";
@@ -198,5 +201,119 @@ describe("WhatsappQuerySchema", () => {
       WhatsappQuerySchema.safeParse({ ...ok, period: { kind: "month", month: 13, year: null } })
         .success,
     ).toBe(false);
+  });
+});
+
+describe("tipos novos da E12b", () => {
+  const period = { kind: "month", month: 9, year: null } as const;
+  const unitRef = { kind: "current" } as const;
+  const newKinds = [
+    "by_category",
+    "by_supplier",
+    "by_payment_method",
+    "by_sales_channel",
+    "evolution",
+    "item_price",
+  ] as const;
+
+  it("aceita por categoria com item e type nulo", () => {
+    const parsed = WhatsappQuerySchema.safeParse({
+      query: "by_category",
+      period,
+      unit: unitRef,
+      item: "bebidas",
+      type: null,
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it("item citado junta espaços e quebras de linha num espaço só", () => {
+    const parsed = WhatsappQuerySchema.parse({
+      query: "item_price",
+      period,
+      unit: unitRef,
+      item: "  filé\n\nmignon \t 5kg ",
+    });
+    expect(parsed).toMatchObject({ item: "filé mignon 5kg" });
+    const byCategory = QUERY_INPUT_SCHEMAS.by_category.parse({
+      period,
+      unit: unitRef,
+      item: "bebidas\r\nquentes",
+      type: null,
+    });
+    expect(byCategory.item).toBe("bebidas quentes");
+    const blank = { query: "item_price", period, unit: unitRef, item: "\n \n" };
+    expect(WhatsappQuerySchema.safeParse(blank).success).toBe(false);
+  });
+
+  it("recusa item_price sem item", () => {
+    expect(
+      WhatsappQuerySchema.safeParse({ query: "item_price", period, unit: unitRef, item: null })
+        .success,
+    ).toBe(false);
+  });
+
+  it("recusa campo extra em qualquer ramo", () => {
+    const bases = [
+      { query: "summary" },
+      { query: "my_entries" },
+      { query: "by_category", item: null, type: null },
+      { query: "by_payment_method", item: null, type: null },
+      { query: "by_supplier", item: null },
+      { query: "by_sales_channel", item: null },
+      { query: "evolution" },
+      { query: "item_price", item: "arroz" },
+    ];
+    for (const base of bases) {
+      const ok = { ...base, period, unit: unitRef };
+      expect(WhatsappQuerySchema.safeParse(ok).success).toBe(true);
+      expect(WhatsappQuerySchema.safeParse({ ...ok, extra: 1 }).success).toBe(false);
+    }
+  });
+
+  it("recusa type em by_supplier", () => {
+    expect(
+      WhatsappQuerySchema.safeParse({
+        query: "by_supplier",
+        period,
+        unit: unitRef,
+        item: null,
+        type: "expense",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("schemas de entrada não levam query", () => {
+    for (const kind of WHATSAPP_QUERY_KINDS) {
+      expect("query" in QUERY_INPUT_SCHEMAS[kind].shape).toBe(false);
+    }
+  });
+
+  it("lançador sem permissão é negado nos seis tipos novos e liberado em my_entries", () => {
+    const staff: Actor = { role: "staff", permissions: [], units: ["u1"], panelAccess: false };
+    for (const kind of newKinds) {
+      expect(whatsappQueryAccess(staff, kind, ["u1"])).toEqual({ kind: "denied" });
+    }
+    expect(whatsappQueryAccess(staff, "my_entries", ["u1"]).kind).toBe("allowed");
+  });
+
+  it("gerente sem folha e dono nos tipos novos", () => {
+    const manager: Actor = { role: "manager", permissions: [], units: "all", panelAccess: false };
+    const owner: Actor = { role: "owner", permissions: [], units: "all", panelAccess: false };
+    expect(whatsappQueryAccess(manager, "by_category", ["u1"])).toEqual({
+      kind: "allowed",
+      canSeePayroll: false,
+    });
+    expect(whatsappQueryAccess(owner, "evolution", ["u1"])).toEqual({
+      kind: "allowed",
+      canSeePayroll: true,
+    });
+  });
+
+  it("dimensionOf", () => {
+    expect(dimensionOf("by_sales_channel")).toBe("sales_channel");
+    expect(dimensionOf("by_category")).toBe("category");
+    expect(dimensionOf("evolution")).toBeNull();
+    expect(dimensionOf("summary")).toBeNull();
   });
 });

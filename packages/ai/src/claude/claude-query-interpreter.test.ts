@@ -1,5 +1,6 @@
 import type { AiUsageRecord } from "@app/core";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { buildQuerySystem, buildQueryUserText, QUERY_TOOLS } from "../query/query-prompt";
 import { createFakeLlmClient, type ScriptedToolResponse } from "../testing";
 import { createClaudeQueryInterpreter } from "./claude-query-interpreter";
@@ -35,8 +36,77 @@ describe("createClaudeQueryInterpreter", () => {
     expect(request?.tools.map((tool) => tool.name)).toEqual([
       "resumo",
       "meus_lancamentos",
+      "por_categoria",
+      "por_fornecedor",
+      "por_forma_pagamento",
+      "por_canal",
+      "evolucao",
+      "preco_insumo",
       "perguntar",
     ]);
+    // Sem strict: o tool use estrito aceita no máximo 16 parâmetros com tipo união (anyOf) somando
+    // todos os schemas da requisição ("Schema complexity limits", structured outputs em
+    // platform.claude.com). Estas ferramentas passam disso e a API devolveria 400.
+    expect(request?.tools.some((tool) => "strict" in tool)).toBe(false);
+  });
+
+  it("por_categoria com item vira by_category", async () => {
+    const { interpreter } = setup([
+      {
+        toolName: "por_categoria",
+        input: {
+          period: { kind: "month", month: 9, year: null },
+          unit: { kind: "current" },
+          item: "bebidas",
+          type: null,
+        },
+      },
+    ]);
+    expect(await interpreter.interpret(INPUT)).toEqual({
+      ok: true,
+      value: {
+        kind: "query",
+        query: {
+          query: "by_category",
+          period: { kind: "month", month: 9, year: null },
+          unit: { kind: "current" },
+          item: "bebidas",
+          type: null,
+        },
+      },
+    });
+  });
+
+  it("cada ferramenta nova vira o tipo da consulta", async () => {
+    const base = { period: { kind: "last_month" }, unit: { kind: "all" } };
+    const cases = [
+      ["por_fornecedor", { ...base, item: null }, "by_supplier"],
+      ["por_forma_pagamento", { ...base, item: "pix", type: "revenue" }, "by_payment_method"],
+      ["por_canal", { ...base, item: null }, "by_sales_channel"],
+      ["evolucao", base, "evolution"],
+      ["preco_insumo", { ...base, item: "arroz" }, "item_price"],
+    ] as const;
+    for (const [toolName, input, query] of cases) {
+      const { interpreter } = setup([{ toolName, input }]);
+      expect(await interpreter.interpret(INPUT)).toMatchObject({
+        ok: true,
+        value: { kind: "query", query: { query } },
+      });
+    }
+  });
+
+  it("preco_insumo sem item é ExtractionInvalid", async () => {
+    const base = { period: { kind: "last_month" }, unit: { kind: "all" } };
+    const { interpreter } = setup([
+      { toolName: "preco_insumo", input: { ...base, item: null } },
+      { toolName: "preco_insumo", input: base },
+    ]);
+    for (let i = 0; i < 2; i++) {
+      expect(await interpreter.interpret(INPUT)).toMatchObject({
+        ok: false,
+        error: { code: "ExtractionInvalid" },
+      });
+    }
   });
 
   it("ferramenta meus_lancamentos vira my_entries", async () => {
@@ -122,6 +192,12 @@ describe("esquemas das ferramentas", () => {
     const required: Record<string, string[]> = {
       resumo: ["period", "unit"],
       meus_lancamentos: ["period", "unit"],
+      por_categoria: ["period", "unit", "item", "type"],
+      por_fornecedor: ["period", "unit", "item"],
+      por_forma_pagamento: ["period", "unit", "item", "type"],
+      por_canal: ["period", "unit", "item"],
+      evolucao: ["period", "unit"],
+      preco_insumo: ["period", "unit", "item"],
       perguntar: ["question"],
     };
     expect(QUERY_TOOLS.map((tool) => tool.name).sort()).toEqual(Object.keys(required).sort());
@@ -133,6 +209,52 @@ describe("esquemas das ferramentas", () => {
       expect(schema.type).toBe("object");
       expect([...(schema.required ?? [])].sort()).toEqual([...expected].sort());
     }
+  });
+
+  it("o schema enviado é o do Zod, com as dicas, e additionalProperties false em todo objeto", () => {
+    const walk = (node: unknown, path: string) => {
+      if (Array.isArray(node)) {
+        for (const [index, item] of node.entries()) walk(item, `${path}[${index}]`);
+        return;
+      }
+      if (typeof node !== "object" || node === null) return;
+      const record = node as Record<string, unknown>;
+      if (record.type === "object") {
+        expect(record.additionalProperties, `${path} sem additionalProperties`).toBe(false);
+      }
+      for (const [key, value] of Object.entries(record)) walk(value, `${path}.${key}`);
+    };
+    /** O schema sem `additionalProperties`: o resto tem de ser igual ao que o Zod gera. */
+    const open = (node: unknown): unknown => {
+      if (Array.isArray(node)) return node.map(open);
+      if (typeof node !== "object" || node === null) return node;
+      return Object.fromEntries(
+        Object.entries(node)
+          .filter(([key]) => key !== "additionalProperties")
+          .map(([key, value]) => [key, key === "properties" ? openFields(value) : open(value)]),
+      );
+    };
+    const openFields = (fields: unknown) =>
+      Object.fromEntries(
+        Object.entries(fields as Record<string, unknown>).map(([name, f]) => [name, open(f)]),
+      );
+    for (const tool of QUERY_TOOLS) {
+      const sent = toInputSchema(tool.schema);
+      walk(sent, tool.name);
+      const { $schema: _ignored, ...zodJson } = z.toJSONSchema(tool.schema) as Record<
+        string,
+        unknown
+      >;
+      expect(open(sent), tool.name).toEqual(open(zodJson));
+    }
+    // As dicas do Zod (tamanho, mínimo, máximo) chegam ao modelo.
+    const byCategory = QUERY_TOOLS.find((tool) => tool.name === "por_categoria");
+    const item = (
+      toInputSchema(byCategory?.schema ?? z.object({})) as {
+        properties: { item: { anyOf?: Record<string, unknown>[] } };
+      }
+    ).properties.item;
+    expect(item.anyOf?.[0]).toMatchObject({ type: "string", minLength: 1, maxLength: 80 });
   });
 
   it("resposta sem ferramenta (só texto) é ExtractionInvalid", async () => {

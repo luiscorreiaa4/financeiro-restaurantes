@@ -1,0 +1,2 @@
+ALTER TABLE "whatsapp_queries" DROP CONSTRAINT "whatsapp_queries_kind_check";--> statement-breakpoint
+ALTER TABLE "whatsapp_queries" ADD CONSTRAINT "whatsapp_queries_kind_check" CHECK (query_kind in ('summary', 'my_entries', 'by_category', 'by_supplier', 'by_payment_method', 'by_sales_channel', 'evolution', 'item_price'));

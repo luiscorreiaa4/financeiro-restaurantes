@@ -1,8 +1,7 @@
 import type { Period } from "../contracts/period";
 import type { BusinessDate } from "../entry/business-date";
-import { formatBRL, type Money } from "../money/money";
 import { changeOf, computeIndicators, type PeriodSums } from "./indicators";
-import { ALL_UNITS_LABEL } from "./whatsapp-query";
+import { dayMonth, inUnit, money, percent, periodLabel } from "./whatsapp-format";
 
 // Textos das consultas pelo WhatsApp (E12a). Todos `[PROVISÓRIO – P08]`.
 
@@ -26,27 +25,6 @@ export function quotaExceededText(link: string): string {
 export const MY_ENTRIES_MAX_LINES = 8;
 const DESCRIPTION_MAX = 40;
 
-function dayMonth(date: BusinessDate): string {
-  return `${date.slice(8, 10)}/${date.slice(5, 7)}`;
-}
-
-function periodLabel(period: Period): string {
-  return period.from === period.to
-    ? dayMonth(period.from)
-    : `${dayMonth(period.from)} a ${dayMonth(period.to)}`;
-}
-
-/** Dinheiro com sinal; `formatBRL` não trata negativos. */
-function money(cents: number): string {
-  return cents < 0 ? `-${formatBRL(-cents as Money)}` : formatBRL(cents as Money);
-}
-
-function percent(permille: number): string {
-  const abs = Math.abs(permille);
-  const sign = permille < 0 ? "-" : "+";
-  return `${sign}${Math.floor(abs / 10)},${abs % 10}%`;
-}
-
 export function summaryText(input: {
   period: Period;
   comparison: Period;
@@ -57,7 +35,7 @@ export function summaryText(input: {
 }): string {
   const label = periodLabel(input.period);
   if (input.current.entryCount === 0) {
-    return `Nenhum lançamento de ${label} ${input.unitLabel === ALL_UNITS_LABEL ? "em" : "no"} ${input.unitLabel}.`;
+    return `Nenhum lançamento de ${label} ${inUnit(input.unitLabel)}.`;
   }
   const cur = computeIndicators(input.current);
   const prev = computeIndicators(input.previous);

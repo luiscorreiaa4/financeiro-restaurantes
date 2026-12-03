@@ -3,7 +3,13 @@ import { describe, expect, it } from "vitest";
 import { EVAL_CONTEXT } from "./context";
 import { CASE_CATEGORIES, type EvalCase, loadDataset, parseDataset } from "./dataset";
 import { loadQueryDataset, parseQueryDataset } from "./query-dataset";
-import { compareToBaseline, compareToQueryBaseline, GATED_METRICS, suiteVerdict } from "./report";
+import {
+  compareToBaseline,
+  compareToQueryBaseline,
+  formatQueryMetrics,
+  GATED_METRICS,
+  suiteVerdict,
+} from "./report";
 import {
   aggregate,
   aggregateQuery,
@@ -540,7 +546,9 @@ describe("evals do interpretador de consultas (E12a)", () => {
     );
   });
 
-  const observed = (patch: Partial<WhatsappQuery> = {}) => ({
+  const observed = (
+    patch: Partial<Extract<WhatsappQuery, { query: "summary" | "my_entries" }>> = {},
+  ) => ({
     kind: "query" as const,
     query: { ...expectedQuery, ...patch },
   });
@@ -587,6 +595,59 @@ describe("evals do interpretador de consultas (E12a)", () => {
       META,
     );
     expect(result.unitOk).toBe(true);
+  });
+
+  it("scoreQueryCase pontua item e type", () => {
+    const expected: WhatsappQuery = {
+      query: "by_category",
+      period: { kind: "month", month: 9, year: null },
+      unit: { kind: "current" },
+      item: "bebidas",
+      type: null,
+    };
+    const item = parseQueryDataset(line(expected))[0] as never;
+    const got = (patch: Partial<typeof expected>) => ({
+      kind: "query" as const,
+      query: { ...expected, ...patch },
+    });
+    expect(scoreQueryCase(item, got({}), META)).toMatchObject({ itemOk: true, exact: true });
+    expect(scoreQueryCase(item, got({ item: "Bebidas " }), META).itemOk).toBe(true);
+    expect(scoreQueryCase(item, got({ item: "carnes" }), META)).toMatchObject({
+      itemOk: false,
+      exact: false,
+    });
+    expect(scoreQueryCase(item, got({ type: "expense" }), META).itemOk).toBe(false);
+    expect(scoreQueryCase(item, null, META).itemOk).toBe(false);
+    // Caso sem item nem type (resumo): a métrica não se aplica.
+    expect(scoreQueryCase(queryCase, observed(), META).itemOk).toBeNull();
+    const metrics = aggregateQuery([
+      scoreQueryCase(item, got({}), META),
+      scoreQueryCase(item, got({ item: "carnes" }), META),
+      scoreQueryCase(queryCase, observed(), META),
+    ]);
+    expect(metrics.itemAccuracy).toBe(0.5);
+    expect(aggregateQuery([scoreQueryCase(queryCase, observed(), META)]).itemAccuracy).toBeNull();
+  });
+
+  it("formatQueryMetrics mostra item e tipo, e n/a sem casos", () => {
+    const withItem = aggregateQuery([scoreQueryCase(queryCase, observed(), META)]);
+    expect(formatQueryMetrics(withItem)).toContain("item e tipo: n/a");
+    expect(formatQueryMetrics({ ...withItem, itemAccuracy: 0.5 })).toContain("item e tipo: 50.0%");
+  });
+
+  it("o dataset cobre as seis consultas novas", () => {
+    const kinds = new Set(dataset.map((entry) => entry.expected.query));
+    for (const kind of [
+      "by_category",
+      "by_supplier",
+      "by_payment_method",
+      "by_sales_channel",
+      "evolution",
+      "item_price",
+    ]) {
+      expect(kinds.has(kind as never)).toBe(true);
+    }
+    expect(dataset.length).toBeGreaterThanOrEqual(32);
   });
 
   it("pergunta de volta ou falha não acertam", () => {

@@ -100,9 +100,32 @@ function toUsage(usage: Anthropic.Usage): TokenUsage {
   };
 }
 
+/**
+ * Fecha todo objeto com `additionalProperties: false` e mantém o resto do JSON Schema do Zod como
+ * está: as dicas (`format`, `minimum`, `maxLength`...) continuam chegando ao modelo. Sem `strict`
+ * nas ferramentas, a API aceita essas palavras-chave.
+ */
+function closeObjects(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(closeObjects);
+  if (typeof node !== "object" || node === null) return node;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "properties" && typeof value === "object" && value !== null) {
+      // Os nomes dos campos não são palavras-chave: só os schemas de cada campo são percorridos.
+      out[key] = Object.fromEntries(
+        Object.entries(value).map(([name, field]) => [name, closeObjects(field)]),
+      );
+      continue;
+    }
+    out[key] = closeObjects(value);
+  }
+  if (out.type === "object") out.additionalProperties = false;
+  return out;
+}
+
 export function toInputSchema(schema: z.ZodType): Anthropic.Tool.InputSchema {
   const { $schema: _ignored, ...json } = z.toJSONSchema(schema) as Record<string, unknown>;
-  return json as Anthropic.Tool.InputSchema;
+  return closeObjects(json) as Anthropic.Tool.InputSchema;
 }
 
 /**

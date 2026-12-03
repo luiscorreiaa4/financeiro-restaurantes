@@ -32,7 +32,7 @@ export function helpText(
   const queries = options.canQueryReports
     ? [
         "",
-        "Para consultar, pergunte, por exemplo: quanto vendi ontem?",
+        "Para consultar, pergunte, por exemplo: quanto vendi ontem? ou quanto gastei com bebidas este mês?",
         "Atalhos: *resumo hoje*, *resumo semana*, *resumo mês*. Acrescente *geral* para somar todas as unidades.",
       ]
     : ["", "Para ver o que você lançou, pergunte: o que eu lancei hoje?"];

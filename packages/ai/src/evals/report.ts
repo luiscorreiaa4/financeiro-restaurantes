@@ -62,6 +62,7 @@ export const GATED_QUERY_METRICS = [
   "queryAccuracy",
   "periodAccuracy",
   "unitAccuracy",
+  "itemAccuracy",
 ] as const satisfies readonly (keyof QueryMetrics)[];
 
 export interface QueryRegression {
@@ -90,7 +91,7 @@ export function formatQueryMetrics(metrics: QueryMetrics): string {
   const usd = (micros: number) => `US$ ${(micros / 1_000_000).toFixed(5)}`;
   return [
     `consultas: ${metrics.cases} casos | saída inválida: ${pct(metrics.invalidRate)}`,
-    `exato: ${pct(metrics.exactRate)} | consulta: ${pct(metrics.queryAccuracy)} | período: ${pct(metrics.periodAccuracy)} | unidade: ${pct(metrics.unitAccuracy)}`,
+    `exato: ${pct(metrics.exactRate)} | consulta: ${pct(metrics.queryAccuracy)} | período: ${pct(metrics.periodAccuracy)} | unidade: ${pct(metrics.unitAccuracy)} | item e tipo: ${pct(metrics.itemAccuracy)}`,
     `custo médio por mensagem: ${usd(metrics.avgCostUsdMicros)} | latência p50 ${metrics.latencyP50Ms} ms, p95 ${metrics.latencyP95Ms} ms`,
   ].join("\n");
 }
