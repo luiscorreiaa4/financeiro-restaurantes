@@ -27,7 +27,8 @@ export type EntryFlag =
   | "category_to_review"
   | "channel_to_review"
   | "possible_duplicate"
-  | "old_date";
+  | "old_date"
+  | "amount_to_review";
 
 /** Por que o lançamento não pôde ser gravado ainda. */
 export type PendingReason =

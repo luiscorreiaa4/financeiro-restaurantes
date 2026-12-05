@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<!DOCTYPE nfeProc [<!ENTITY xxe "BOOM">]>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe35260112345678000190550010000001011100000010"><emit><xNome>&xxe;</xNome></emit></infNFe></NFe></nfeProc>

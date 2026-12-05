@@ -41,6 +41,12 @@ describe("contrato: fixtures da Meta contra o parser", () => {
     ]);
   });
 
+  it("documento é classificado, sem texto (E14a)", () => {
+    expect(parseWebhook(fixture("document-message")).messages).toMatchObject([
+      { type: "document", text: null, waMessageId: "wamid.DOCUMENTO1" },
+    ]);
+  });
+
   it("resposta (reply) continua sendo texto e preserva o contexto no raw", () => {
     const [message] = parseWebhook(fixture("reply-message")).messages;
     expect(message).toMatchObject({ type: "text", text: "era 50" });

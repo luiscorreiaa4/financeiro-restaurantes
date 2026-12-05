@@ -6,7 +6,7 @@ import {
   statusSchema,
 } from "./schemas/webhook";
 
-export type InboundType = "text" | "audio" | "image" | "unsupported";
+export type InboundType = "text" | "audio" | "image" | "document" | "unsupported";
 
 export interface ParsedMessage {
   readonly waMessageId: string;
@@ -104,7 +104,7 @@ export function parseWebhook(payload: unknown): ParsedWebhook {
 
 function classify(type: string, textBody: string | undefined): InboundType {
   if (type === "text") return textBody === undefined ? "unsupported" : "text";
-  if (type === "audio" || type === "image") return type;
+  if (type === "audio" || type === "image" || type === "document") return type;
   return "unsupported";
 }
 

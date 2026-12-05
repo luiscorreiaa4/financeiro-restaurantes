@@ -14,6 +14,8 @@ export type ChatInput =
   | { kind: "cost" }
   /** `/audio arquivo.ogg` ou `/foto nota.jpg [legenda]`: manda a mídia de um arquivo local. */
   | { kind: "media"; media: "audio" | "image"; path: string; caption: string }
+  /** `/documento nota.xml`: manda um documento (XML de NF-e, planilha, extrato) de um arquivo local. */
+  | { kind: "document"; path: string }
   | { kind: "unknown_command"; command: string };
 
 export function parseChatInput(line: string): ChatInput {
@@ -36,6 +38,7 @@ export function parseChatInput(line: string): ChatInput {
       caption: caption.join(" "),
     };
   }
+  if (name === "/documento") return { kind: "document", path: rest.join(" ") };
   return { kind: "unknown_command", command: name };
 }
 
@@ -81,7 +84,7 @@ export interface ChatDeps {
   outbound: Pick<OutboundMessageRepo, "listSince">;
   /**
    * Copia o arquivo para a pasta de mídia de desenvolvimento e devolve o id e o tipo; nulo se o
-   * arquivo não existe ou o tipo não é áudio nem imagem conhecidos.
+   * arquivo não existe ou o tipo não é conhecido (áudio, imagem, XML, CSV, XLSX ou OFX).
    */
   stageMedia(path: string): Promise<{ mediaId: string; mimeType: string } | null>;
   /** Chamadas e custo de IA do usuário do telefone informado, ou nulo se não é conhecido. */
@@ -141,6 +144,26 @@ export class ChatSession {
     if (summary === null) return ["(esse telefone não é de um usuário conhecido)"];
     const usd = (summary.costUsdMicros / 1_000_000).toFixed(5);
     return [`(custo de IA: US$ ${usd} em ${summary.calls} chamada(s))`];
+  }
+
+  /** Manda um documento de um arquivo local; o nome do arquivo vai no `filename`, como na Meta. */
+  async sendDocument(path: string): Promise<string[]> {
+    if (path === "") return ["(use: /documento <arquivo>, por exemplo /documento nota.xml)"];
+    const staged = await this.deps.stageMedia(path);
+    if (staged === null) return [`(não achei um arquivo de documento válido em ${path})`];
+    const waMessageId = `dev.wamid.${this.deps.newId()}`;
+    return this.deliver(
+      buildMediaWebhookPayload({
+        waId: this.waId,
+        waMessageId,
+        kind: "document",
+        mediaId: staged.mediaId,
+        mimeType: staged.mimeType,
+        filename: path.split(/[\\/]/).pop() ?? path,
+        sentAt: this.deps.now(),
+      }),
+      waMessageId,
+    );
   }
 
   /** Manda um áudio ou uma foto de um arquivo local, pelo mesmo caminho do webhook real. */

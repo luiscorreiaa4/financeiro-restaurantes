@@ -711,6 +711,7 @@ describe("matriz papel × rota dos lançamentos (RF06.CA06)", () => {
       "entry:delete",
       "entry:restore",
       "panel:access",
+      "fiscal:send_xml",
     ]);
   });
 

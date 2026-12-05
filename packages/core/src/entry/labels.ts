@@ -10,6 +10,7 @@ export const FLAG_LABELS: Record<EntryFlag, string> = {
   channel_to_review: "Canal a revisar",
   possible_duplicate: "Possível duplicidade",
   old_date: "Data antiga",
+  amount_to_review: "Valor a revisar",
 };
 
 export const TYPE_LABELS: Record<EntryType, string> = {

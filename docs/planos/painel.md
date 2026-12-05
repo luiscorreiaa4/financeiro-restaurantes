@@ -2,7 +2,7 @@
 
 > **Papel deste documento:** **ordem de execução** do painel web. Cada etapa lista os requisitos (RFs) que entrega e **não** copia regra de negócio: a regra está em [`requisitos.md`](../requisitos.md) (cite `RFnn.Rn`), o porquê das decisões em [`decisoes.md`](../decisoes.md) e a técnica em [`arquitetura.md`](../arquitetura.md). Em conflito, vale `requisitos.md`.
 
-Atualizado em 26/11/2026 (F7 feita, DD-44, requisitos 1.22); 25/11/2026 (F6c feita: categorias, subcategorias e fornecedores; F6 inteira feita); 24/11/2026 (F6b feita: colaboradores, F2-4 fechada); 23/11/2026 (F6a feita, DD-43, requisitos 1.21); 23/11/2026 (F5 feita, DD-42, requisitos 1.20); 17/11/2026 (F4 feita, DD-41, requisitos 1.19; F3c feita; F3b feita; F3c nova, RF26 no MVP, DD-37; 14/11/2026: F3a feita, a parte de leitura da F3; F0 feita; F1 inteira feita: F1a, F1b e F1c; F2 feita; bloco pós-F2 feito; desenho da F3 e DD-36; alinhado ao Documento de Requisitos v1.0 e aos requisitos 1.14). Cobre a fase 4 do `docs/escopo-por-fase.md` e o que o painel exige da API. O canal de WhatsApp e a IA têm plano próprio em `docs/planos/canal-whatsapp.md`.
+Atualizado em 03/12/2026 (DD-47: F8 vai para o fim do desenvolvimento; próxima etapa a definir); 26/11/2026 (F7 feita, DD-44, requisitos 1.22); 25/11/2026 (F6c feita: categorias, subcategorias e fornecedores; F6 inteira feita); 24/11/2026 (F6b feita: colaboradores, F2-4 fechada); 23/11/2026 (F6a feita, DD-43, requisitos 1.21); 23/11/2026 (F5 feita, DD-42, requisitos 1.20); 17/11/2026 (F4 feita, DD-41, requisitos 1.19; F3c feita; F3b feita; F3c nova, RF26 no MVP, DD-37; 14/11/2026: F3a feita, a parte de leitura da F3; F0 feita; F1 inteira feita: F1a, F1b e F1c; F2 feita; bloco pós-F2 feito; desenho da F3 e DD-36; alinhado ao Documento de Requisitos v1.0 e aos requisitos 1.14). Cobre a fase 4 do `docs/escopo-por-fase.md` e o que o painel exige da API. O canal de WhatsApp e a IA têm plano próprio em `docs/planos/canal-whatsapp.md`.
 
 **Pendências P01 a P11 (Matheus) não bloqueiam nenhuma etapa.** Onde o requisito traz `[PROVISÓRIO – Pxx]` (categorias, indicadores, impostos, planos e preços), a implementação isola o valor em configuração ou constante única (DN-11).
 
@@ -34,7 +34,7 @@ Legenda de confiança, usada em todo o documento:
 | F6b Colaboradores | Feita (24/11/2026) | RF05 e encerramento de sessões (F2-4); `display_name` por vínculo (DD-43). Plano `docs/superpowers/plans/2026-11-23-f6b-colaboradores.md` |
 | F6c Categorias do sistema, subcategorias e fornecedores | Feita (25/11/2026) | RF07 e RF10: categorias do sistema realinhadas ao RF07.Obs2 (script `pnpm db:realign-categories`), subcategorias do dono com herança, fornecedores com busca, total no recorte, CPF mascarado e mesclagem (migration 0025, `supplier:view` e `supplier:manage`, DD-43). Falta rodar os evals da extração com as categorias novas (F6c-1). Plano `docs/superpowers/plans/2026-11-23-f6c-categorias-fornecedores.md` |
 | F7 PWA e responsividade | Feita (26/11/2026) | Manifest, ícones provisórios, service worker mínimo com tela "Sem conexão", faixa na casca, "Instalar o app", alvos de 44 px em tela de toque e varredura de todas as rotas em 360 px (DD-44, requisitos 1.22); roteiro à mão em `f7-roteiro.md` |
-| F8 Endurecimento e lançamento | A fazer | Herda da F1a: `trustProxy` e o IP real atrás do rewrite do Next (limites de envio e auditoria usam o IP); produção só sobe com `DATABASE_AUTH_URL` e e-mail real configurados; trocar o envio falso por serviço real (DD-21) com fila persistente |
+| F8 Endurecimento e lançamento | **Adiada para o fim (DD-47, 03/12/2026)** | Só depois de todas as funcionalidades do MVP, da identidade visual (F0-1), da revisão dos documentos, das refatorações e dos testes de segurança. Ao voltar, divide-se em F8a (código e CI) e uma etapa própria de deploy, planejada só então. Pendências que a acompanham: F1a-2, F1a-3, F1a-4, F1b-5, F1b-6, F1b-7, F1c-5, F1c-7, F1c-13, F1c-14, F4-2, F5-1, F5-6, F6b-1, F6b-2, F6c-2, F6c-4. Herda da F1a: `trustProxy` e o IP real atrás do rewrite do Next (limites de envio e auditoria usam o IP); produção só sobe com `DATABASE_AUTH_URL` e e-mail real configurados; trocar o envio falso por serviço real (DD-21) com fila persistente |
 | F9 Assinatura, plano e encerramento da conta (RF37) | A fazer (nova, 29/10/2026) | Depende da F1 (conta com plano e situação). Preços e limites: `[PROVISÓRIO – P03]` |
 | F10 Painel interno de operação (RF38) | A fazer (nova, 29/10/2026) | Usa `ai_usage` do canal (E6 em diante). Recebe o **código de indicação** (RF01.R14), adiado da F1b (DD-25) |
 | F11 v1.1 do painel (RF28 PDF, RF30) | Só listada | DRE em PDF e perguntas em linguagem natural; depois do piloto (o RF26 saiu daqui, DD-37) |
@@ -82,7 +82,7 @@ O painel é o lugar de **consulta, edição e exportação**. O lançamento do d
 
 **Dentro (MVP):** autocadastro do dono, acesso por senha ou código, seleção de conta e unidade, lista de lançamentos com filtros, edição e lixeira de 30 dias, "ver origem" (texto, áudio ou imagem), histórico de versões, dashboard, exportação XLSX/CSV, gestão de unidades, colaboradores e papéis, categorias, formas de pagamento, canais e taxas, assinatura e período de teste, painel interno, layout responsivo e PWA. Requisitos: RF01 a RF10 (parte de painel), RF22 a RF25, RF27, RF29, RF37 e RF38.
 
-**Fora do MVP (v1.1 ou Fase 2):** app nativo (Expo), DRE em PDF (RF28; a DRE na tela é MVP), o lançamento manual (RF26) já **não** está aqui: entrou no MVP pelo DD-37 (F3c). Também fora: perguntas em linguagem natural (RF30), importação de planilhas (RF35). O contador (RF36) é MVP desde 05/11/2026 (DD-03): lê e exporta, nunca grava; a lista de empresas dele é a F13.
+**Fora do MVP (v1.1 ou Fase 2):** app nativo (Expo), DRE em PDF (RF28; a DRE na tela é MVP), o lançamento manual (RF26) já **não** está aqui: entrou no MVP pelo DD-37 (F3c). Também fora: perguntas em linguagem natural (RF30). A importação de planilhas (RF35) não está fora do MVP (DD-10, DD-48). O contador (RF36) é MVP desde 05/11/2026 (DD-03): lê e exporta, nunca grava; a lista de empresas dele é a F13.
 
 **Princípio:** o painel **nunca calcula dinheiro**. Ele apresenta o que a API devolveu. Somas, taxas e líquidos vêm do banco e do `core`. A formatação (`formatBRL`) acontece só na borda.
 
@@ -437,6 +437,8 @@ Cada etapa termina com algo testável. Os tamanhos são relativos (P, M, G).
 
 ### F8: Endurecimento e lançamento — M
 
+**Adiada para o fim do desenvolvimento (DD-47, 03/12/2026).** Não é a próxima etapa: vem depois de todas as funcionalidades do MVP, da identidade visual e das revisões. Ao voltar, divide-se em F8a (código e CI: as entregas abaixo, menos o deploy, mais o e-mail real com fila persistente, o `trustProxy` e as pendências listadas na tabela de progresso) e uma etapa própria de deploy. Levantamento de 03/12/2026: a API ainda não sobe em produção por duas travas de propósito (e-mail falso, F8; S3 das exportações, E10); não há Dockerfile nem build da API, CSP de página, HSTS, `@sentry/*` nem Lighthouse; o axe já roda em 5 specs.
+
 **Entregas**
 - Auditoria de acessibilidade (WCAG 2.2 AA) nas telas principais.
 - Orçamento de desempenho por rota e verificação na CI; metas de Web Vitals (3.6).
@@ -518,7 +520,7 @@ Depois do piloto, nesta ordem de prioridade a definir (o RF26, lançamento manua
 
 ```
 (canal WhatsApp) E2 banco ─► F0 ─► F1 ─► F2 ─► F3 (F3a ─► F3b ─► F3c) ─► F4 ─► F5
-                                  │              └──► F6 ─► F7 ─► F8
+                                  │              └──► F6 ─► F7 ─► demais etapas (ordem a definir) ─► F8 no fim (DD-47)
                                   └─► F9 ─► F10 (depois da F1; podem andar com F3 a F8)
 ```
 

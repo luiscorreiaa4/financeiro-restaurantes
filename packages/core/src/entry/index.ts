@@ -15,4 +15,5 @@ export * from "./panel-edit";
 export * from "./quantity";
 export * from "./quantity-units";
 export * from "./resolve-amount";
+export * from "./supplier-document";
 export * from "./version-diff";

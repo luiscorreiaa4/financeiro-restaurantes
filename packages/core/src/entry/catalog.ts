@@ -19,6 +19,8 @@ export interface CatalogSupplier {
   readonly id: string;
   readonly name: string;
   readonly aliases: readonly string[];
+  /** CNPJ do fornecedor (RF10, E14a); nulo quando ainda não conhecido. */
+  readonly document: string | null;
   /** Fornecedor mesclado em outro (RF10): some da busca; o destino herda o nome como apelido. */
   readonly mergedIntoId?: string | null;
 }
@@ -47,6 +49,8 @@ export interface CatalogUnit {
   readonly status: CatalogStatus;
   /** Canal usado quando a receita chega sem canal (RF04.R6, DD-08). */
   readonly defaultSalesChannelId: string | null;
+  /** CNPJ da unidade (E14a); nulo quando não cadastrado. */
+  readonly cnpj: string | null;
   /** Fuso da unidade (IANA). Ausente = fuso padrão. */
   readonly timezone?: string;
 }
@@ -57,6 +61,8 @@ export interface CatalogSnapshot {
   readonly paymentMethods: readonly CatalogPaymentMethod[];
   readonly salesChannels: readonly CatalogSalesChannel[];
   readonly units: readonly CatalogUnit[];
+  /** CNPJ da empresa (E14a); nulo quando não cadastrado. */
+  readonly tenantCnpj: string | null;
 }
 
 /** Minúsculas, sem acento e sem espaço sobrando: "  Atacadão " casa com "atacadao". */

@@ -26,7 +26,7 @@ import { tenantId, tenants, users } from "./tenants";
 
 /** Como o opt-in foi obtido. Por ora só a primeira mensagem de um número cadastrado. */
 export const OPT_IN_SOURCES = ["first_message"] as const;
-export const INBOUND_TYPES = ["text", "audio", "image", "unsupported"] as const;
+export const INBOUND_TYPES = ["text", "audio", "image", "document", "unsupported"] as const;
 export const INBOUND_STATUSES = [
   "received",
   "processing",

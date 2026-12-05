@@ -2,8 +2,8 @@
 
 > **Papel deste documento:** diz **o quê** o produto faz e quais são as regras de negócio. É a **fonte única** das regras. O porquê das escolhas fica em [`decisoes.md`](decisoes.md); o como (técnica) em [`arquitetura.md`](arquitetura.md); a ordem de execução nos planos de desenvolvimento.
 
-- **Versão:** 1.24 (02/12/2026). Consultas pelo WhatsApp (E12b): RF20.Obs7 (as quatro consultas "por" com e sem item, EVOLUCAO e casamento de nomes) e Obs8 (PRECO_INSUMO pela descrição, preço médio ponderado), DD-46.
-- **Versão anterior:** 1.23 (02/12/2026). Consultas pelo WhatsApp (E12): RF20 inteiro no MVP (Prioridade e Obs4), período do RESUMO com comparação pelo mesmo trecho anterior (nova Obs6), Obs5 diz o que conta na cota, DD-45.
+- **Versão:** 1.25 (04/12/2026). Importações e XML de NF-e (E14): VALOR_A_REVISAR em RF12.R13 e RF22.R4, RF35 (conciliação, limite de 5.000 linhas, documento pelo WhatsApp, NOTA_FISCAL_XML), nota da E14 no RF31 (P18), "Enviar XML de NF-e" na matriz 2.3, P19 e a linha de captura por e-mail na decisão da seção 1, DD-48.
+- **Versão anterior:** 1.24 (02/12/2026). Consultas pelo WhatsApp (E12b): RF20.Obs7 (as quatro consultas "por" com e sem item, EVOLUCAO e casamento de nomes) e Obs8 (PRECO_INSUMO pela descrição, preço médio ponderado), DD-46.
 - **Data:** 05/11/2026
 - **Situação:** rascunho para revisão dos sócios
 - **Mudanças da v1.1:** data de pagamento (RF12); contador com login no MVP e vendo folha (RF06, RF36, matriz 2.3); imposto estimado opcional por regime (RF01, RF27, RF28, novo RF39); receita sempre com canal padrão (RF09, RF12, RF27); investimento acima de R$ 1.500 (RF12); OFX e planilha no MVP (RF35); XML de NF-e enviado manualmente (RF31); DRE na tela no MVP (RF28); resumos fixos pelo WhatsApp no MVP (RF20); ticket médio, ponto de equilíbrio e imposto no dashboard (RF27); pendências P02, P05, P09 e P10 fechadas
@@ -106,6 +106,7 @@ Seções gerais: [1 Introdução](#1-introdução) · [2 Visão geral](#2-visão
 | 1.0 | 29/10/2026 | Criação do documento a partir do planejamento, da arquitetura, do escopo do MVP e dos planos de desenvolvimento do repositório. | Luís |
 | 1.22 | 26/11/2026 | PWA e responsividade (F7): Obs1 em RNF09 (alvo de toque de 44 px em tela de toque) e Obs1 em RNF10 (o que o service worker guarda), DD-44. | Luís |
 | 1.24 | 02/12/2026 | Consultas pelo WhatsApp (E12b): RF20.Obs7 e Obs8, DD-46. | Luís |
+| 1.25 | 04/12/2026 | Importações e XML de NF-e (E14): RF12.R13 e RF22.R4 (VALOR_A_REVISAR), RF35 (conciliação, limite de linhas, documento pelo WhatsApp, NOTA_FISCAL_XML), RF31 (nota da E14, P18), matriz 2.3 (Enviar XML de NF-e), P19 e a decisão de captura por e-mail (seção 1), DD-48. | Luís |
 
 # 1. Introdução
 
@@ -170,7 +171,7 @@ Decisões tomadas com os sócios durante a elaboração deste documento e que co
 | **Autocadastro do dono** | O dono cria a conta sozinho no painel, com período de teste (RF01). Muda o plano do painel, que previa só usuários convidados (disableSignUp). |
 | **Acesso por senha ou código** | O usuário escolhe entre código por e-mail e senha (RF02 e RF03). Amplia a decisão D-F5, que previa só código por e-mail. |
 | **Relatórios pelo WhatsApp por hierarquia** | Dono, Gerente e Lançador recebem relatórios diferentes pelo WhatsApp (RF20). Interpretação livre na v1.1; resumos predefinidos podem ser antecipados (P10). |
-| **Captura de notas por e-mail** | Endereço exclusivo por empresa e leitura do XML da NF-e (RF31), na v1.1; consulta pela SEFAZ com certificado A1 na Fase 2 (RF32). |
+| **Captura de notas por e-mail** | Captura automática por e-mail, com endereço exclusivo por empresa (RF31), fica na v1.1. No MVP, o XML da NF-e é enviado manualmente, pelo painel e pelo WhatsApp (DD-10, DD-48; RF31). Consulta pela SEFAZ com certificado A1 na Fase 2 (RF32). |
 | **Papel Contador** | Quarto papel, no MVP (DD-03, RF36); o código tem os quatro papéis desde a E11. |
 
 ## 1.7 Glossário
@@ -241,6 +242,7 @@ Referência para o RF06 e para os testes de permissão. Valores entre papéis po
 | Ver dashboard, DRE e perguntar sobre os dados | Sim | Suas unidades | Não | Sim |
 | Exportar dados | Sim | Com EXPORTAR_DADOS | Não | Sim |
 | Importar planilhas e extratos | Sim | Sim | Não | Não |
+| Enviar XML de NF-e (DD-48) | Sim | Sim | Sim | Não [PROVISÓRIO – P18] |
 | Gerenciar recorrências | Sim | Sim | Não | Não |
 | Gerenciar colaboradores, papéis e permissões | Sim | Consulta | Não | Não |
 | Gerenciar unidades, categorias, formas de pagamento e canais | Sim | Consulta | Não | Consulta |
@@ -1042,7 +1044,7 @@ Requisito responsável por transformar uma mensagem de texto livre, escrita do j
 - **R10** Unidade é a citada na mensagem (pelo nome ou apelido, RF04) ou, se nenhuma for citada, a Unidade Padrão do colaborador. Se a unidade citada não estiver entre as Unidades de Acesso, o lançamento é recusado (RF06, regra 5).
 - **R11** Taxas e líquido são calculados pelo sistema na gravação, conforme RF08 e RF09, e copiados para o lançamento. Para despesas, taxa zero e líquido igual ao bruto. O banco garante que líquido = bruto − taxa.
 - **R12** Canal de Origem: WHATSAPP, PAINEL, IMPORTACAO, EMAIL ou SISTEMA (recorrentes). Lançamentos do WhatsApp guardam a mensagem de origem (texto, transcrição ou imagem), a posição do lançamento dentro dela (uma mensagem pode gerar vários) e a mensagem de confirmação enviada (usada na correção por resposta). Reprocessar a mesma mensagem nunca duplica lançamentos: a combinação mensagem de origem + posição é única. No painel (RF26) não há mensagem de origem: a origem é a versão de criação, com canal PAINEL, autor e data (DD-37).
-- **R13** Sinais de Revisão: CATEGORIA_A_REVISAR, POSSIVEL_DUPLICIDADE (outro lançamento feito nas últimas 24 horas com o mesmo valor e o mesmo fornecedor, ou com a mesma descrição e a mesma data; no WhatsApp, vindo de outra mensagem; no painel, entre os lançamentos que quem lança pode ver, RF26.R4; critério alinhado ao código, DD-37) e DATA_ANTIGA. Os sinais não impedem a gravação; aparecem na confirmação e no painel como filtro "a revisar".
+- **R13** Sinais de Revisão: CATEGORIA_A_REVISAR, POSSIVEL_DUPLICIDADE (outro lançamento feito nas últimas 24 horas com o mesmo valor e o mesmo fornecedor, ou com a mesma descrição e a mesma data; no WhatsApp, vindo de outra mensagem; no painel, entre os lançamentos que quem lança pode ver, RF26.R4; critério alinhado ao código, DD-37), DATA_ANTIGA e VALOR_A_REVISAR (campo `amount_to_review`, DD-48: conciliação com diferença de valor, DD-14, e NF-e cuja soma dos itens difere do total). Os sinais não impedem a gravação; aparecem na confirmação e no painel como filtro "a revisar".
 - **R14** Versão começa em 1 e aumenta a cada alteração (RF23 e RF25).
 - **R15** Status: ATIVO ou NA_LIXEIRA (RF24). Não existe exclusão física.
 
@@ -1567,7 +1569,7 @@ Data, Data de Pagamento (quando diferente da data), Descrição, Quantidade, Val
 - **R1** Período padrão: mês corrente. Atalhos: hoje, ontem, últimos 7 dias, mês corrente, mês anterior, personalizado (até 24 meses por consulta).
 - **R2** Somente as unidades de acesso do usuário. Padrão: unidade ativa no seletor do topo (RF02).
 - **R3** Lançador vê apenas os próprios lançamentos e não tem este filtro.
-- **R4** O filtro "a revisar" reúne CATEGORIA_A_REVISAR, CANAL_A_REVISAR, POSSIVEL_DUPLICIDADE e DATA_ANTIGA. Marcar um lançamento como revisado remove o sinal e gera versão.
+- **R4** O filtro "a revisar" reúne CATEGORIA_A_REVISAR, CANAL_A_REVISAR, VALOR_A_REVISAR (DD-48), POSSIVEL_DUPLICIDADE e DATA_ANTIGA. Marcar um lançamento como revisado remove o sinal e gera versão.
 - **R5** Busca por descrição, fornecedor, valor exato ("450" ou "450,00") e chave de acesso de nota.
 
 - **Obs1:** Os filtros ficam na URL: recarregar a página ou usar o botão voltar mantém a consulta, e o endereço pode ser compartilhado com outro usuário da mesma empresa (que verá apenas o que o seu papel permite).
@@ -2010,6 +2012,8 @@ Histórico das perguntas do próprio usuário.
 **Prioridade:** Importante · **Fase:** MVP (envio manual do XML) · **Módulo:** Automações e integrações
 
 > **Reformulado em 05/11/2026 (DD-10).** Os sócios não querem captura automática por e-mail. No MVP, o dono, o gerente ou o lançador enviam o **arquivo XML da NF-e manualmente**, pelo painel (upload) ou pelo WhatsApp (documento). A leitura é determinística (sem IA para os valores), a chave de acesso (44 dígitos) evita lançamento duplicado e a Data de Competência é a data de emissão. Ficam **fora de escopo**: endereço de e-mail exclusivo por empresa, quarentena de destinatário diferente e recebimento automático. O texto abaixo é o original da v1.0; onde falar de e-mail, endereço de recebimento ou quarentena, vale esta nota. Pendência P18: o Matheus revisa as regras que sobram (R3 em diante) para o envio manual.
+>
+> **Nota da E14 (DD-48, P18).** Origem do lançamento: WHATSAPP (documento) ou IMPORTACAO (painel). Unidade: a do CNPJ destinatário, senão a unidade atual de quem enviou (não há "unidade principal"; o R8 abaixo fala em unidade principal e fica em conflito com esta nota até a revisão do P18). Sem CNPJ cadastrado, o lançamento sai com aviso para cadastrar o CNPJ. Destinatário diferente e nota emitida pela própria empresa (saída) são recusados. Nota não autorizada (protocolo com cStat fora de 100 e 150) é recusada. PDF não é aceito no envio manual. Itens e duplicatas ficam no documento fiscal, o que fecha a F3-2 para o XML.
 
 Requisito responsável por lançar automaticamente as compras cujas notas fiscais (NF-e) são emitidas no CNPJ do restaurante e enviadas por e-mail. Cada empresa recebe um endereço de e-mail exclusivo; o fornecedor envia a nota para ele, ou o restaurante encaminha automaticamente, e o sistema lê o arquivo XML da nota e lança sem ninguém precisar lembrar.
 
@@ -2238,7 +2242,7 @@ Requisito responsável por trazer dados que o restaurante já tem: planilhas ant
 
 **Regras e observações do preenchimento dos campos:**
 
-- **R1** Tipo: PLANILHA_LANCAMENTOS (planilha de controle do próprio restaurante), EXTRATO_BANCARIO (OFX ou CSV do banco), RELATORIO_VENDAS (PDV ou aplicativo de delivery).
+- **R1** Tipo: PLANILHA_LANCAMENTOS (planilha de controle do próprio restaurante), EXTRATO_BANCARIO (OFX ou CSV do banco), RELATORIO_VENDAS (PDV ou aplicativo de delivery), NOTA_FISCAL_XML (DD-48: XML de NF-e enviado pelo painel; grava sem prévia e pode ser desfeito em 30 dias, como na Obs1).
 - **R2** A IA sugere o mapeamento das colunas (data, descrição, valor, categoria, forma de pagamento) e o usuário confirma ou ajusta. A IA só mapeia colunas e classifica categorias; os valores vêm do arquivo, convertidos sem ponto flutuante.
 - **R3** Antes de importar, o usuário vê as primeiras linhas como ficarão, os totais por mês e os problemas encontrados (data inválida, valor vazio). Nada é gravado sem a confirmação.
 
@@ -2246,6 +2250,9 @@ Requisito responsável por trazer dados que o restaurante já tem: planilhas ant
 - **Obs2:** Duplicidade: linhas iguais (data, valor, descrição) a lançamentos já existentes são sinalizadas e, por padrão, ignoradas. Em extratos, créditos e débitos podem corresponder a lançamentos já feitos pelo WhatsApp; o sistema propõe a conciliação em vez de duplicar.
 - **Obs3:** Permissão: Dono e Gerente.
 - **Obs4:** Formatos de PDV e aplicativos suportados serão definidos com base nos sistemas mais usados pelos clientes (pendência do sócio contador).
+- **Obs5 (DD-14, DD-48, P19):** Conciliação exata (mesmo valor) ou próxima (diferença até R$ 5,00), um para um, na mesma direção e com janela de 3 dias `[PROVISÓRIO – P19]`. Na conciliação com diferença, o lançamento existente recebe o sinal VALOR_A_REVISAR (RF12.R13). Quando há mais de um candidato, o sistema não escolhe sozinho.
+- **Obs6 (DD-48, P19):** Limite de 5.000 linhas por importação `[PROVISÓRIO – P19]`.
+- **Obs7 (DD-48):** Documento de planilha, CSV ou OFX enviado pelo WhatsApp por dono ou gerente cria a importação em AGUARDANDO_CONFIRMACAO e responde com o link do painel; nada é gravado antes da confirmação (R3). Importação não marca DATA_ANTIGA, porque trazer histórico é o propósito.
 
 **Alteração:**
 
@@ -2705,6 +2712,7 @@ Itens que precisam de decisão antes ou durante o desenvolvimento dos requisitos
 | P16 | Imposto estimado: parâmetros e fórmulas | Lista de parâmetros e fórmulas de cada regime (MEI, Simples, Presumido, Real); se a estimativa deve entrar no Resultado; texto do aviso. | Estimativa informativa, fora do Resultado, com aviso do RF39.R7. | Matheus | RF39, RF27, RF28 |
 | P17 | Reforma tributária: vigências | Datas e alíquotas de CBS e IBS, transição e efeito em cada regime (inclusive Simples). | Tabela versionada por vigência; sem valores até o Matheus informar. | Matheus | RF39 |
 | P18 | NF-e por envio manual | Revisar as regras que sobram do RF31 para o envio manual de XML (painel e WhatsApp): quem pode enviar, CNPJ do destinatário diferente, nota de entrada × saída. | Dono, gerente e lançador enviam; destinatário diferente é recusado com aviso. | Matheus | RF31 |
+| P19 | Conciliação e limite de importação | Janela de 3 dias, diferença de até R$ 5,00 na conciliação (com sinal VALOR_A_REVISAR, DD-14) e limite de 5.000 linhas por importação (DD-48). | Janela de 3 dias, diferença até R$ 5,00 e 5.000 linhas, todos provisórios. | Matheus | RF35, RF12.R13, RF22.R4 |
 | P15 | Desbloqueios da Meta | Publicar o app (P1) e resolver o erro 130497 (P2), número definitivo e verificação da empresa. | Seguir docs/planos/canal-whatsapp.md, E10. | Luís e Matheus (CNPJ) | Todo o canal WhatsApp |
 
 # Notas de conversão

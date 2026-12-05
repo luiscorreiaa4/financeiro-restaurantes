@@ -140,6 +140,13 @@ describe("decideRoute", () => {
     expect(route({ text })).toEqual({ kind: "unsupported" });
   });
 
+  it("documento vai direto para a extração, mesmo com pergunta pendente (DD-48)", () => {
+    expect(route({ message: { type: "document", text: null } })).toEqual({ kind: "extract" });
+    expect(route({ message: { type: "document", text: null }, hasPendingQuestion: true })).toEqual({
+      kind: "extract",
+    });
+  });
+
   it("áudio e foto vão para a extração, ou para a pergunta pendente se houver", () => {
     for (const type of ["audio", "image"] as const) {
       expect(route({ message: { type, text: null } })).toEqual({ kind: "extract" });

@@ -12,6 +12,7 @@ const unit = (overrides: Partial<CatalogUnit> & Pick<CatalogUnit, "id" | "name">
   aliases: [],
   status: "active",
   defaultSalesChannelId: null,
+  cnpj: null,
   ...overrides,
 });
 
@@ -21,6 +22,7 @@ const catalog = (units: CatalogUnit[]): CatalogSnapshot => ({
   paymentMethods: [],
   salesChannels: [],
   units,
+  tenantCnpj: null,
 });
 
 const MATRIZ = unit({ id: "u1", name: "Matriz", aliases: ["centro"] });
@@ -116,7 +118,7 @@ describe("pickUnit (DE-25)", () => {
 });
 
 describe("findSupplier (RF12.R7)", () => {
-  const supplier = { id: "f1", name: "Atacadão", aliases: ["atacadao sp"] };
+  const supplier = { id: "f1", name: "Atacadão", aliases: ["atacadao sp"], document: null };
   const withSuppliers = { ...catalog([]), suppliers: [supplier] };
 
   it("acha o fornecedor pelo nome ou pelo apelido, sem caixa nem acento", () => {
@@ -129,8 +131,14 @@ describe("findSupplier (RF12.R7)", () => {
   });
 
   it("ignora fornecedor mesclado e resolve o destino pelo apelido herdado (RF10)", () => {
-    const merged = { id: "fa", name: "Atacado A", aliases: [], mergedIntoId: "fb" };
-    const target = { id: "fb", name: "Atacado B", aliases: ["Atacado A"], mergedIntoId: null };
+    const merged = { id: "fa", name: "Atacado A", aliases: [], document: null, mergedIntoId: "fb" };
+    const target = {
+      id: "fb",
+      name: "Atacado B",
+      aliases: ["Atacado A"],
+      document: null,
+      mergedIntoId: null,
+    };
     const snapshot = { ...catalog([]), suppliers: [merged, target] };
     expect(findSupplier(snapshot, "atacado a")).toBe(target);
     expect(findSupplier({ ...snapshot, suppliers: [merged] }, "Atacado A")).toBeNull();
@@ -140,7 +148,7 @@ describe("findSupplier (RF12.R7)", () => {
 describe("resolveSupplierChoice (RF12.R7, RF10)", () => {
   const withSuppliers: CatalogSnapshot = {
     ...catalog([]),
-    suppliers: [{ id: "s1", name: "Atacadão", aliases: ["atacadao sul"] }],
+    suppliers: [{ id: "s1", name: "Atacadão", aliases: ["atacadao sul"], document: null }],
   };
   const newId = () => "novo-id";
 

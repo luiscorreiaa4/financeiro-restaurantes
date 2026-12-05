@@ -1,5 +1,7 @@
+export * from "./categorization/prompt";
 export * from "./claude/claude-correction-extractor";
 export * from "./claude/claude-entry-extractor";
+export * from "./claude/claude-item-categorizer";
 export * from "./claude/claude-query-interpreter";
 export * from "./claude/llm-client";
 export * from "./extraction/correction-prompt";

@@ -20,6 +20,7 @@ export const ENTRY_FLAGS = [
   "channel_to_review",
   "possible_duplicate",
   "old_date",
+  "amount_to_review",
 ] as const satisfies readonly EntryFlag[];
 /** Canais de origem de um lançamento e de cada versão (RF25.R4). */
 export const ORIGIN_CHANNELS = [

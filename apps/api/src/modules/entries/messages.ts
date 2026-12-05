@@ -97,6 +97,8 @@ function warningLine(flag: EntryFlag, entry: Entry, catalog: CatalogSnapshot): s
       return `⚠️ Possível duplicidade: ${entry.description}`;
     case "old_date":
       return `⚠️ Data antiga: ${entry.description} (${longDate(entry.occurredOn)})`;
+    case "amount_to_review":
+      return `⚠️ Valor a revisar: ${entry.description}`;
   }
 }
 
@@ -116,11 +118,14 @@ export function confirmationText(input: {
   catalog: CatalogSnapshot;
   place: string;
   heard?: string | undefined;
+  /** Cabeçalho antes do "Registrado" (NF-e por XML, E14a). */
+  header?: string | undefined;
 }): string {
   const { entries, catalog } = input;
   const shown = entries.slice(0, MAX_CONFIRMATION_LINES);
   const lines = [
     ...(input.heard ? [`Entendi: "${input.heard}"`, ""] : []),
+    ...(input.header ? [input.header] : []),
     `✅ Registrado (${input.place}):`,
     ...shown.map((entry) => entryLine(entry, catalog)),
   ];
@@ -217,8 +222,65 @@ export function questionText(
 }
 
 /** Nota repetida (RF14.R2): "Essa nota já foi registrada em dd/mm por [nome]". */
-export function duplicateReceiptText(registeredAt: Date, userName: string): string {
+export function duplicateReceiptText(registeredAt: Date, userName: string | null): string {
   const day = String(registeredAt.getDate()).padStart(2, "0");
   const month = String(registeredAt.getMonth() + 1).padStart(2, "0");
-  return `Essa nota já foi registrada em ${day}/${month} por ${userName}.`;
+  // Quem lançou só aparece para dono e gerente; para o lançador o texto vai sem o nome.
+  return userName === null
+    ? `Essa nota já foi registrada em ${day}/${month}.`
+    : `Essa nota já foi registrada em ${day}/${month} por ${userName}.`;
 }
+
+/**
+ * Documento enviado pelo WhatsApp (E14a, DD-48). `[PROVISÓRIO – P08]`: rascunhos; o Matheus revisa.
+ * Nada aqui leva CNPJ, valor ou nome da nota além do que a confirmação já mostra.
+ */
+export function nfeConfirmationText(input: {
+  entries: readonly Entry[];
+  catalog: CatalogSnapshot;
+  place: string;
+  issuerName: string;
+  missingCnpj: boolean;
+}): string {
+  const text = confirmationText({
+    entries: input.entries,
+    catalog: input.catalog,
+    place: input.place,
+    header: `🧾 NF-e de ${input.issuerName}`,
+  });
+  return input.missingCnpj
+    ? `${text}
+
+${MISSING_CNPJ_HINT}`
+    : text;
+}
+
+export const MISSING_CNPJ_HINT =
+  "⚠️ O CNPJ do seu restaurante ainda não está cadastrado, então lancei na sua unidade atual sem conferir o destinatário da nota. Cadastre o CNPJ no painel para eu conferir as próximas.";
+export const NFE_OUTGOING_TEXT =
+  "Essa nota foi emitida pelo seu próprio restaurante (nota de saída), então não registrei nada. Envie só notas de compra de fornecedores.";
+export const NFE_NOT_AUTHORIZED_TEXT =
+  "Essa nota não consta como autorizada pela SEFAZ, então não registrei nada.";
+export const NFE_RECIPIENT_MISMATCH_TEXT =
+  "O destinatário dessa nota não é o CNPJ do seu restaurante, então não registrei nada. Confira se o arquivo é mesmo da sua compra.";
+export const NFE_UNSUPPORTED_PURPOSE_TEXT =
+  "Esse tipo de nota (devolução, complementar, ajuste ou entrada própria) ainda não é lançado por aqui, então não registrei nada.";
+export const NFE_UNIT_NOT_ACCESSIBLE_TEXT =
+  "Essa nota é de uma unidade a que você não tem acesso, então não registrei nada. Peça ao responsável pelo restaurante.";
+export const NFE_UNREADABLE_TEXT =
+  "Não consegui ler os valores dessa nota, então não registrei nada. Confira se o arquivo é o XML completo da NF-e.";
+export const NFE_ALPHANUMERIC_KEY_TEXT =
+  "Essa nota tem CNPJ com letras, formato que eu ainda não aceito, então não registrei nada. Digite os valores por mensagem.";
+export const NFE_UNSAFE_XML_TEXT =
+  "Esse arquivo XML tem um formato que eu não aceito por segurança, então não abri nem registrei nada. Envie o XML original da NF-e.";
+export const NFE_TOO_MANY_ITEMS_TEXT =
+  "Essa nota tem itens demais (o limite da NF-e é 990), então não registrei nada. Confira se o arquivo é o XML original.";
+export const NOT_NFE_TEXT =
+  "Esse arquivo não parece ser o XML de uma NF-e, então não registrei nada. Envie o XML original da nota.";
+export const DOCUMENT_TOO_BIG_TEXT = "Esse arquivo passou de 10 MB. Pode mandar um menor?";
+export const PDF_SEND_XML_TEXT =
+  "Não leio nota em PDF. Envie o arquivo XML da NF-e (seu fornecedor ou contador tem), ou mande uma foto do cupom.";
+export const IMPORT_COMING_SOON_TEXT =
+  "A importação de planilha e extrato pelo WhatsApp chega em breve. Por enquanto, envie o XML de uma NF-e.";
+export const SEND_XML_FORBIDDEN_TEXT =
+  "Você não tem permissão para enviar nota fiscal por aqui. Fale com o responsável pelo restaurante.";

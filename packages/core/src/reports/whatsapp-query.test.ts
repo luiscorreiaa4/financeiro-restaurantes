@@ -12,7 +12,7 @@ import {
 } from "./whatsapp-query";
 
 const unit = (id: string, name: string, aliases: string[] = [], status = "active"): CatalogUnit =>
-  ({ id, name, aliases, status, defaultSalesChannelId: null }) as CatalogUnit;
+  ({ id, name, aliases, status, defaultSalesChannelId: null, cnpj: null }) as CatalogUnit;
 
 const catalog = (units: CatalogUnit[]): CatalogSnapshot => ({
   categories: [],
@@ -20,6 +20,7 @@ const catalog = (units: CatalogUnit[]): CatalogSnapshot => ({
   paymentMethods: [],
   salesChannels: [],
   units,
+  tenantCnpj: null,
 });
 
 const centro = unit("u1", "Centro", ["matriz"]);

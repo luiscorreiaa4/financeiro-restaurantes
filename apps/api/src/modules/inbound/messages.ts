@@ -16,7 +16,7 @@ export function unknownSenderText(supportContact: string | undefined): string {
 
 /** Sticker, vídeo, documento, texto vazio… */
 export const UNSUPPORTED_TYPE_TEXT =
-  "Por enquanto eu entendo texto, áudio e foto de nota. Pode me mandar assim?";
+  "Por enquanto eu entendo texto, áudio, foto de nota e documento XML de NF-e. Pode me mandar assim?";
 
 /**
  * Assunto fora do escopo; a E6 usa quando a IA devolve a intenção `out_of_scope`. Desde a E12a

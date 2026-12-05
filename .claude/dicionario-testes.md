@@ -28,6 +28,9 @@ Comandos sempre a partir da raiz do repo. Nunca `npx`, `vitest` ou `tsc` avulsos
 | Assunto | Arquivos | Comando |
 |---|---|---|
 | Dinheiro em centavos, `formatBRL` | `packages/core/src/money/money.test.ts` | `pnpm --filter @app/core test money` |
+| Decimal em texto para centavos (`decimalTextToCents`, E14a: ponto/vírgula, milhar, arredondamento meio para cima, recusas) | `packages/core/src/money/decimal-text.test.ts` | `pnpm --filter @app/core exec vitest run decimal-text` |
+| Tipo de documento do canal (`classifyDocument`, limite de 10 MB, E14a) | `packages/core/src/media/documents.test.ts` | `pnpm --filter @app/core exec vitest run documents` |
+| NF-e no core (E14a): leitura, destinatário e unidade, plano de lançamentos, fornecedor por CNPJ | `packages/core/src/fiscal/*.test.ts`, `packages/core/src/entry/supplier-document.test.ts` | `pnpm --filter @app/core exec vitest run src/fiscal supplier-document` |
 | Valor digitado em reais para centavos (`parseBRLInput`, RF23.R1): vírgula decimal, ponto de milhar ou decimal, `R$`, recusas | `packages/core/src/money/parse-brl.test.ts` | `pnpm --filter @app/core test parse-brl` |
 | Edição do painel (`preparePanelEdit`, RF23.R1, Obs4: data até 60 dias, quantidade exigida, cadastro desconhecido, taxas só recopiadas quando forma, canal ou tipo mudam) e busca de fornecedor por nome ou apelido (`findSupplier`) | `packages/core/src/entry/panel-edit.test.ts`, `packages/core/src/entry/catalog.test.ts` | `pnpm --filter @app/core exec vitest run panel-edit catalog` |
 | Lançamento manual no core (F3c, RF26): `isPossibleDuplicate` (painel sem mensagem, mesma mensagem não conta), `preparePanelCreate` (hoje+60, `old_date`, tipo × categoria, canal, quantidade, unidade inativa, descrição só com CPF, taxa e P06), `entryErrorField`, `QUANTITY_UNITS`, `resolveSupplierChoice` e o contrato de criação | `packages/core/src/entry/duplicate.test.ts`, `panel-create.test.ts`, `error-field.test.ts`, `catalog.test.ts`, `packages/core/src/contracts/entries.test.ts` | `pnpm --filter @app/core test panel-create` (e `duplicate`, `error-field`) |
@@ -121,6 +124,9 @@ Comandos sempre a partir da raiz do repo. Nunca `npx`, `vitest` ou `tsc` avulsos
 | Reativar unidade no acesso restrito (F6a, F2-2): sessão restrita e completa, 404 idêntico, conta sem escrita, tenant da unidade | `apps/api/test/restricted-units.int.test.ts` | `pnpm --filter @app/api exec vitest run restricted-units` |
 | Roteamento de mensagem com banco | `apps/api/test/route-inbound.int.test.ts` | `pnpm --filter @app/api exec vitest run route-inbound` |
 | Fluxo completo: texto, pergunta, desfazer, correção, áudio, foto, limites, lida/digitando | `apps/api/test/entries-flow.int.test.ts` | `pnpm --filter @app/api exec vitest run entries-flow` |
+| Documento no canal e nota por XML no banco (migration 0028: tipo `document`, CHECK de `fiscal_documents`, nome do arquivo no repo) | `packages/db/test/nfe-documents.int.test.ts` | `pnpm --filter @app/db exec vitest run nfe-documents` |
+| Leitor de XML seguro (DOCTYPE recusado, texto sem número, lista em `det`) e leitura das fixtures de NF-e | `apps/api/src/infra/xml/parse-xml.test.ts` | `pnpm --filter @app/api exec vitest run src/infra/xml` |
+| XML de NF-e pelo WhatsApp (E14a): lançamento, duplicidade, permissões, recusas | `apps/api/test/entries-nfe.int.test.ts` | `pnpm --filter @app/api exec vitest run entries-nfe` |
 | Consultas pelo WhatsApp ponta a ponta (E12a e E12b, RF20): atalhos e pergunta livre, gerente sem VER_FOLHA (sem folha, aviso de restritos, "folha" não encontrada), lançador recusado nas seis consultas novas, CA01 bebidas setembro × agosto contra SQL, item ambíguo com resposta pelo nome, pergunta de lançamento aberta não fechada pela consulta, evolução de 6 meses, preço de insumo, cota (por empresa, tipos novos), reprocessar sem repetir, foto com e sem legenda | `apps/api/test/whatsapp-queries.int.test.ts` | `pnpm --filter @app/api exec vitest run whatsapp-queries` |
 | Envio de e-mail do código de acesso e do aviso de conta existente (adaptadores de memória e de arquivo) | `apps/api/src/infra/email/email-sender.test.ts` | `pnpm --filter @app/api test email-sender` |
 | Mensagens de erro do login em pt-BR (`authError`) | `apps/api/src/http/auth/auth-messages.test.ts` | `pnpm --filter @app/api test auth-messages` |
@@ -154,6 +160,7 @@ Comandos sempre a partir da raiz do repo. Nunca `npx`, `vitest` ou `tsc` avulsos
 
 | Assunto | Arquivos | Comando |
 |---|---|---|
+| Classificador de itens por categoria (`ItemCategorizer`, E14a) e dataset de itens | `packages/ai/src/claude/claude-item-categorizer.test.ts`, `packages/ai/src/evals/evals.test.ts` | `pnpm --filter @app/ai exec vitest run item-categorizer evals` |
 | Parsing de webhook, assinatura, verificação, simulador, download de mídia da Meta | `packages/whatsapp/src/*.test.ts` | `pnpm --filter @app/whatsapp test` |
 | Variáveis de ambiente (Zod) | `packages/config/src/env.test.ts` | `pnpm --filter @app/config test` |
 | IA: extrator, prompt, custo, transcrição, evals (pontuação e baseline, sem rede) | `packages/ai/src/**/*.test.ts` | `pnpm --filter @app/ai test` |

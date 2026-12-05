@@ -107,4 +107,68 @@ describe("download de mídia da Meta", () => {
       error: { code: "MediaUnavailable", detail: "rede" },
     });
   });
+
+  describe("com limite de tamanho (maxBytes)", () => {
+    const META = "https://graph.facebook.com/v21.0/7";
+    const FILE = "https://lookaside.example/big";
+    const tooLarge = { ok: false, error: { code: "MediaUnavailable", detail: "too_large" } };
+
+    it("recusa pelo file_size dos metadados sem baixar o corpo", async () => {
+      const { impl, calls } = fakeFetch({
+        [META]: () => Response.json({ url: FILE, file_size: 5000 }),
+        [FILE]: () => new Response(new Uint8Array(5000)),
+      });
+      const result = await createMetaMediaDownloader({ ...options, fetch: impl }).download("7", {
+        maxBytes: 1000,
+      });
+      expect(result).toEqual(tooLarge);
+      expect(calls.map((call) => call.url)).toEqual([META]);
+    });
+
+    it("recusa pelo content-length antes de ler o corpo", async () => {
+      const { impl } = fakeFetch({
+        [META]: () => Response.json({ url: FILE }),
+        [FILE]: () => new Response(new Uint8Array(10), { headers: { "content-length": "5000" } }),
+      });
+      const result = await createMetaMediaDownloader({ ...options, fetch: impl }).download("7", {
+        maxBytes: 1000,
+      });
+      expect(result).toEqual(tooLarge);
+    });
+
+    it("corta o stream quando o corpo passa do limite, mesmo sem content-length", async () => {
+      let pulled = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled += 1;
+          controller.enqueue(new Uint8Array(400));
+          if (pulled >= 100) controller.close();
+        },
+      });
+      const { impl } = fakeFetch({
+        [META]: () => Response.json({ url: FILE }),
+        [FILE]: () => new Response(stream),
+      });
+      const result = await createMetaMediaDownloader({ ...options, fetch: impl }).download("7", {
+        maxBytes: 1000,
+      });
+      expect(result).toEqual(tooLarge);
+      expect(pulled).toBeLessThan(10);
+    });
+
+    it("arquivo dentro do limite baixa normalmente", async () => {
+      const { impl } = fakeFetch({
+        [META]: () => Response.json({ url: FILE, file_size: 3 }),
+        [FILE]: () =>
+          new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "text/xml" } }),
+      });
+      const result = await createMetaMediaDownloader({ ...options, fetch: impl }).download("7", {
+        maxBytes: 1000,
+      });
+      expect(result).toEqual({
+        ok: true,
+        value: { bytes: new Uint8Array([1, 2, 3]), contentType: "text/xml" },
+      });
+    });
+  });
 });

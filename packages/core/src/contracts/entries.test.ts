@@ -122,6 +122,7 @@ describe("valores básicos do contrato", () => {
       "channel_to_review",
       "possible_duplicate",
       "old_date",
+      "amount_to_review",
     ]);
     expect(ORIGIN_CHANNELS).toEqual(["whatsapp", "web", "import", "email", "system"]);
     expect(VERSION_ACTIONS).toEqual(["create", "update", "delete", "restore"]);

@@ -21,10 +21,12 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { AiUsageRecord } from "@app/core";
 import { createClaudeEntryExtractor } from "../claude/claude-entry-extractor";
+import { createClaudeItemCategorizer } from "../claude/claude-item-categorizer";
 import { createClaudeQueryInterpreter } from "../claude/claude-query-interpreter";
 import { createAnthropicLlmClient } from "../claude/llm-client";
 import { EVAL_CONTEXT } from "./context";
 import { EVAL_TODAY, loadDataset } from "./dataset";
+import { loadItemDataset } from "./item-dataset";
 import { loadQueryDataset } from "./query-dataset";
 import {
   compareToBaseline,
@@ -49,6 +51,8 @@ import {
 const BASELINE_PATH = fileURLToPath(new URL("./baseline.json", import.meta.url));
 const QUERY_BASELINE_PATH = fileURLToPath(new URL("./query-baseline.json", import.meta.url));
 const QUERY_LAST_RUN_PATH = fileURLToPath(new URL("./query-last-run.json", import.meta.url));
+const ITEM_BASELINE_PATH = fileURLToPath(new URL("./item-baseline.json", import.meta.url));
+const ITEM_LAST_RUN_PATH = fileURLToPath(new URL("./item-last-run.json", import.meta.url));
 const LAST_RUN_PATH = fileURLToPath(new URL("./last-run.json", import.meta.url));
 
 function flag(name: string): string | undefined {
@@ -66,16 +70,17 @@ const maxUsd = Number(flag("max-usd") ?? "1");
 const only = flag("only")?.split(",");
 
 const suite = flag("suite") ?? "all";
-if (!["extraction", "query", "all"].includes(suite)) {
-  console.error("--suite deve ser extraction, query ou all.");
+if (!["extraction", "query", "items", "all"].includes(suite)) {
+  console.error("--suite deve ser extraction, query, items ou all.");
   process.exit(1);
 }
 if (has("update-baseline") && only) {
   console.error("--update-baseline exige a rodada completa (sem --only).");
   process.exit(1);
 }
-const runExtraction = suite !== "query";
-const runQuery = suite !== "extraction";
+const runExtraction = suite === "extraction" || suite === "all";
+const runQuery = suite === "query" || suite === "all";
+const runItems = suite === "items" || suite === "all";
 const models = {
   default: process.env.AI_MODEL_DEFAULT ?? "claude-haiku-5-5",
   advanced: process.env.AI_MODEL_ADVANCED ?? "claude-sonnet-5-5",
@@ -271,7 +276,70 @@ async function runQuerySuite() {
   }
 }
 
+/** Classificador de itens (E14a): acerto exato da categoria; `null` esperado conta como acerto se a IA se abstém. */
+async function runItemSuite() {
+  const full = loadItemDataset();
+  const dataset = full.filter((itemCase) => !only || only.includes(itemCase.id));
+  if (only && dataset.length === 0) return;
+  const categorizer = createClaudeItemCategorizer({ llm, model: models.default });
+  const categories = EVAL_CONTEXT.categories.filter(
+    (name) => name !== "Vendas" && name !== "Outras receitas",
+  );
+  const usage: AiUsageRecord[] = [];
+  const outcome = await categorizer.categorize({
+    kind: "expense",
+    items: dataset.map((itemCase) => ({ description: itemCase.description, ncm: itemCase.ncm })),
+    categories,
+    onUsage: (record) => usage.push(record),
+  });
+  spentMicros += usage.reduce((sum, item) => sum + item.costUsdMicros, 0);
+  if (!outcome.ok) {
+    console.error("Itens: a categorização falhou; baseline intocado.");
+    failed = true;
+    return;
+  }
+  let hits = 0;
+  dataset.forEach((itemCase, index) => {
+    const got = outcome.value[index] ?? null;
+    if (got === itemCase.expected) hits += 1;
+    else console.log(`✗ ${itemCase.id} [item] esperado ${itemCase.expected} → ${got}`);
+  });
+  const metrics = { cases: dataset.length, accuracy: hits / dataset.length };
+  console.log(`
+itens: ${metrics.cases} casos | acerto: ${(metrics.accuracy * 100).toFixed(1)}%`);
+  writeFileSync(
+    ITEM_LAST_RUN_PATH,
+    `${JSON.stringify(metrics, null, 2)}
+`,
+  );
+  if (
+    !settleSuite("Itens", {
+      datasetSize: full.length,
+      selectedSize: dataset.length,
+      measured: dataset.length,
+    })
+  )
+    return;
+  if (has("update-baseline")) {
+    writeFileSync(
+      ITEM_BASELINE_PATH,
+      `${JSON.stringify(metrics, null, 2)}
+`,
+    );
+    console.log("Baseline de itens atualizado.");
+  } else if (existsSync(ITEM_BASELINE_PATH) && !only) {
+    const baseline = JSON.parse(readFileSync(ITEM_BASELINE_PATH, "utf8")) as typeof metrics;
+    if (metrics.accuracy < baseline.accuracy - 0.05 - 1e-9) {
+      console.error(`PIOROU itens acerto: ${baseline.accuracy} → ${metrics.accuracy}`);
+      failed = true;
+    } else console.log("Itens dentro da tolerância do baseline.");
+  } else if (!only) {
+    console.log("Sem item-baseline.json: rode com --update-baseline para gravar o primeiro.");
+  }
+}
+
 if (runExtraction) await runExtractionSuite();
 if (runQuery) await runQuerySuite();
+if (runItems) await runItemSuite();
 console.log(`Gasto desta rodada: US$ ${(spentMicros / 1_000_000).toFixed(4)}`);
 if (failed) process.exit(1);

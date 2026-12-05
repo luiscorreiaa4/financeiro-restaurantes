@@ -103,7 +103,7 @@ const session = new ChatSession(
 
 console.log("Chat de desenvolvimento (simula o WhatsApp). Só para testes.");
 console.log(
-  "Comandos: /como <telefone>  /reply <texto> (responde à última confirmação)  /audio <arquivo>  /foto <arquivo> [legenda]  /custo  /sair",
+  "Comandos: /como <telefone>  /reply <texto> (responde à última confirmação)  /audio <arquivo>  /foto <arquivo> [legenda]  /documento <arquivo>  /custo  /sair",
 );
 console.log(`Telefones do seed (pnpm db:seed:dev): ${Object.values(DEV_PHONES).join(", ")}`);
 console.log(`Você é ${session.currentWaId}.\n`);
@@ -137,6 +137,8 @@ try {
       for (const out of await session.sendMedia(input.media, input.path, input.caption)) {
         console.log(out);
       }
+    } else if (input.kind === "document") {
+      for (const out of await session.sendDocument(input.path)) console.log(out);
     } else if (input.kind === "unknown_command") {
       console.log(`(comando desconhecido: ${input.command})`);
     }

@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase } from "../src/client";
 import { createEntryStore } from "../src/entry-store";
 import { createOutboundMessageRepo } from "../src/outbound-message-repo";
+import { isUniqueViolation } from "../src/panel-entry-writer";
 import { createTenantConversationRepo } from "../src/tenant-conversation-repo";
 import { uuidv7 } from "../src/uuid";
 import { startTestDatabase, type TestDatabase } from "./database";
@@ -218,6 +219,7 @@ describe("EntryStore: catálogo e duplicidade", () => {
         aliases: [],
         status: "active",
         defaultSalesChannelId: null,
+        cnpj: null,
         timezone: "America/Sao_Paulo",
       },
     ]);
@@ -719,5 +721,186 @@ describe("EntryStore: guarda dentro do UPDATE (F3b-3, DD-39)", () => {
     expect(
       await store().applyChanges(f.tenantId, [restored.value], { restorableOn: "2026-10-31" }),
     ).toBe(true);
+  });
+});
+
+describe("EntryStore: NF-e por XML e fornecedor por CNPJ (E14a)", () => {
+  const key = () => String(Math.floor(Math.random() * 1e15)).padStart(44, "2");
+  const details = (fileKey = "k/nota.xml") => ({
+    issuerCnpj: "12345678000190",
+    issuedOn: "2026-11-30",
+    totalCents: 12345,
+    items: [{ description: "Arroz", totalCents: 12345 }],
+    installments: [{ dueOn: "2026-12-30", amountCents: 12345 }],
+    fileKey,
+  });
+  async function register(
+    f: TenantFixture,
+    extra: Record<string, unknown> = {},
+    accessKey = key(),
+    entryOverrides: Partial<EntryDraft> = {},
+  ) {
+    const inboundId = await inbound(f);
+    await store().register({
+      tenantId: f.tenantId,
+      userId: f.userId,
+      inboundMessageId: inboundId,
+      entries: [{ position: 0, change: newEntry(f, inboundId, entryOverrides) }],
+      newSuppliers: [],
+      usage: [],
+      fiscalDocument: {
+        id: uuidv7(),
+        accessKey,
+        source: "nfe_xml",
+        needsRecheck: false,
+        details: details(),
+      },
+      ...extra,
+    });
+    return { inboundId, accessKey };
+  }
+  const documentOf = async (id: string) =>
+    (await db.admin.query("select document, origin from suppliers where id = $1", [id])).rows[0];
+
+  it("grava itens, duplicatas e arquivo do XML no documento fiscal", async () => {
+    const { accessKey } = await register(a);
+    const row = (
+      await db.admin.query(
+        `select source, issuer_cnpj, issued_on::text as issued_on, total_cents, items, installments, file_key
+         from fiscal_documents where tenant_id = $1 and access_key = $2`,
+        [a.tenantId, accessKey],
+      )
+    ).rows[0];
+    expect(row).toEqual({
+      source: "nfe_xml",
+      issuer_cnpj: "12345678000190",
+      issued_on: "2026-11-30",
+      total_cents: "12345",
+      items: details().items,
+      installments: details().installments,
+      file_key: "k/nota.xml",
+    });
+  });
+
+  it("a mesma chave na mesma empresa viola fiscal_documents_tenant_key_unique e desfaz tudo", async () => {
+    const { accessKey } = await register(a);
+    const supplierId = uuidv7();
+    const inboundId = await inbound(a);
+    const change = newEntry(a, inboundId, { supplierId });
+    const error = await store()
+      .register({
+        tenantId: a.tenantId,
+        userId: a.userId,
+        inboundMessageId: inboundId,
+        entries: [{ position: 0, change }],
+        newSuppliers: [{ id: supplierId, name: "Fornecedor atômico", document: "98765432000110" }],
+        usage: [],
+        fiscalDocument: {
+          id: uuidv7(),
+          accessKey,
+          source: "nfe_xml",
+          needsRecheck: false,
+          details: details(),
+        },
+      })
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(isUniqueViolation(error, "fiscal_documents_tenant_key_unique")).toBe(true);
+    expect(await documentOf(supplierId)).toBeUndefined();
+    expect(await store().findEntriesByInbound(a.tenantId, inboundId)).toEqual([]);
+  });
+
+  it("nome de fornecedor já usado (normalizado) viola suppliers_tenant_name_norm_unique e desfaz tudo", async () => {
+    const f = await createTenant(db.admin, "Restaurante nome repetido");
+    const taken = (
+      await db.admin.query("select name from suppliers where tenant_id = $1", [f.tenantId])
+    ).rows[0].name as string;
+    const supplierId = uuidv7();
+    const inboundId = await inbound(f);
+    const error = await store()
+      .register({
+        tenantId: f.tenantId,
+        userId: f.userId,
+        inboundMessageId: inboundId,
+        entries: [{ position: 0, change: newEntry(f, inboundId, { supplierId }) }],
+        newSuppliers: [
+          { id: supplierId, name: ` ${taken.toUpperCase()} `, document: "98765432000110" },
+        ],
+        usage: [],
+      })
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(isUniqueViolation(error, "suppliers_tenant_name_norm_unique")).toBe(true);
+    expect(await store().findEntriesByInbound(f.tenantId, inboundId)).toEqual([]);
+  });
+
+  it("a mesma chave em outra empresa é aceita", async () => {
+    const shared = key();
+    await register(a, {}, shared);
+    await expect(register(b, {}, shared)).resolves.toBeDefined();
+  });
+
+  it("fornecedor novo nasce com origem invoice e CNPJ só com dígitos", async () => {
+    const supplierId = uuidv7();
+    await register(
+      a,
+      { newSuppliers: [{ id: supplierId, name: "Atacado Novo", document: "11222333000181" }] },
+      key(),
+      { supplierId },
+    );
+    expect(await documentOf(supplierId)).toEqual({ document: "11222333000181", origin: "invoice" });
+  });
+
+  it("fornecedor novo sem documento segue com origem message", async () => {
+    const supplierId = uuidv7();
+    await register(a, { newSuppliers: [{ id: supplierId, name: "Só por mensagem" }] }, key(), {
+      supplierId,
+    });
+    expect(await documentOf(supplierId)).toEqual({ document: null, origin: "message" });
+  });
+
+  it("grava o CNPJ em fornecedor existente da empresa que ainda não tem documento", async () => {
+    const f = await createTenant(db.admin, "Restaurante CNPJ");
+    await register(f, {
+      supplierDocuments: [{ supplierId: f.supplierId, document: "11.222.333/0001-81" }],
+    });
+    expect((await documentOf(f.supplierId)).document).toBe("11222333000181");
+  });
+
+  it("não sobrescreve o documento que o fornecedor já tem", async () => {
+    const f = await createTenant(db.admin, "Restaurante já tem CNPJ");
+    await db.admin.query("update suppliers set document = '55666777000188' where id = $1", [
+      f.supplierId,
+    ]);
+    await register(f, {
+      supplierDocuments: [{ supplierId: f.supplierId, document: "11222333000181" }],
+    });
+    expect((await documentOf(f.supplierId)).document).toBe("55666777000188");
+  });
+
+  it("não toca fornecedor de outra empresa e não quebra a gravação (filtro de tenant no UPDATE)", async () => {
+    const f = await createTenant(db.admin, "Restaurante dono");
+    const g = await createTenant(db.admin, "Restaurante intruso");
+    await register(g, {
+      supplierDocuments: [{ supplierId: f.supplierId, document: "11222333000181" }],
+    });
+    expect((await documentOf(f.supplierId)).document).toBeNull();
+  });
+
+  it("o catálogo traz o CNPJ de fornecedores, unidades e da empresa", async () => {
+    const f = await createTenant(db.admin, "Restaurante catálogo");
+    await db.admin.query("update suppliers set document = '11222333000181' where id = $1", [
+      f.supplierId,
+    ]);
+    await db.admin.query("update units set cnpj = '11444777000161' where id = $1", [f.unitId]);
+    await db.admin.query("update tenants set cnpj = '11444777000161' where id = $1", [f.tenantId]);
+    const catalog = await store().loadCatalog(f.tenantId);
+    expect(catalog.suppliers.find((s) => s.id === f.supplierId)?.document).toBe("11222333000181");
+    expect(catalog.units.find((u) => u.id === f.unitId)?.cnpj).toBe("11444777000161");
+    expect(catalog.tenantCnpj).toBe("11444777000161");
   });
 });

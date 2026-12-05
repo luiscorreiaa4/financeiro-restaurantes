@@ -67,12 +67,14 @@ export function buildTextWebhookPayload(input: SimulatedTextMessage): unknown {
 export interface SimulatedMediaMessage {
   readonly waId: string;
   readonly waMessageId: string;
-  readonly kind: "audio" | "image";
+  readonly kind: "audio" | "image" | "document";
   /** Id da mídia na Meta; no chat de desenvolvimento, o nome do arquivo guardado. */
   readonly mediaId: string;
   readonly mimeType: string;
-  /** Legenda da imagem (a Meta só a envia em imagem). */
+  /** Legenda da imagem ou do documento (a Meta não a envia em áudio). */
   readonly caption?: string;
+  /** Nome do arquivo do documento (`filename`). */
+  readonly filename?: string;
   readonly profileName?: string;
   readonly sentAt: Date;
 }
@@ -82,7 +84,7 @@ type SimulatedEnvelope = {
 };
 
 /**
- * Payload de áudio ou imagem no formato real da Cloud API (mesmo das fixtures `audio-message` e
+ * Payload de áudio, imagem ou documento no formato real da Cloud API (mesmo das fixtures `audio-message` e
  * `image-message`). Só para o chat de desenvolvimento e os testes.
  */
 export function buildMediaWebhookPayload(input: SimulatedMediaMessage): unknown {
@@ -103,6 +105,9 @@ export function buildMediaWebhookPayload(input: SimulatedMediaMessage): unknown 
           mime_type: input.mimeType,
           sha256: "dev",
           id: input.mediaId,
+          ...(input.kind === "document" && input.filename !== undefined
+            ? { filename: input.filename }
+            : {}),
           ...(input.caption === undefined ? {} : { caption: input.caption }),
         };
   return payload;

@@ -23,22 +23,34 @@ export function createInboundProcessingRepo(db: Database): InboundProcessingRepo
           text: inboundMessages.text,
           // `context.id` do webhook: a mensagem que o usuário citou ao responder.
           replyToWaMessageId: sql<string | null>`${inboundMessages.raw} #>> '{message,context,id}'`,
-          // Áudio e imagem: o id da mídia e a legenda vêm no pedaço `message` do payload.
+          // Áudio, imagem e documento: o id da mídia e a legenda vêm no pedaço `message` do payload.
           mediaId: sql<
             string | null
-          >`coalesce(${inboundMessages.raw} #>> '{message,audio,id}', ${inboundMessages.raw} #>> '{message,image,id}')`,
+          >`coalesce(${inboundMessages.raw} #>> '{message,audio,id}', ${inboundMessages.raw} #>> '{message,image,id}', ${inboundMessages.raw} #>> '{message,document,id}')`,
           mediaMimeType: sql<
             string | null
-          >`coalesce(${inboundMessages.raw} #>> '{message,audio,mime_type}', ${inboundMessages.raw} #>> '{message,image,mime_type}')`,
-          mediaCaption: sql<string | null>`${inboundMessages.raw} #>> '{message,image,caption}'`,
+          >`coalesce(${inboundMessages.raw} #>> '{message,audio,mime_type}', ${inboundMessages.raw} #>> '{message,image,mime_type}', ${inboundMessages.raw} #>> '{message,document,mime_type}')`,
+          mediaCaption: sql<
+            string | null
+          >`coalesce(${inboundMessages.raw} #>> '{message,image,caption}', ${inboundMessages.raw} #>> '{message,document,caption}')`,
+          mediaFileName: sql<
+            string | null
+          >`${inboundMessages.raw} #>> '{message,document,filename}'`,
         });
       if (!row) return null;
-      const { mediaId, mediaMimeType, mediaCaption, ...rest } = row;
+      const { mediaId, mediaMimeType, mediaCaption, mediaFileName, ...rest } = row;
       return {
         ...rest,
         type: row.type as InboundMessageType,
         media:
-          mediaId === null ? null : { id: mediaId, mimeType: mediaMimeType, caption: mediaCaption },
+          mediaId === null
+            ? null
+            : {
+                id: mediaId,
+                mimeType: mediaMimeType,
+                caption: mediaCaption,
+                fileName: mediaFileName,
+              },
       };
     },
 

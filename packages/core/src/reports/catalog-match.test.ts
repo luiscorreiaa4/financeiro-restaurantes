@@ -15,6 +15,7 @@ const empty: CatalogSnapshot = {
   paymentMethods: [],
   salesChannels: [],
   units: [],
+  tenantCnpj: null,
 };
 
 describe("queryWords", () => {
@@ -90,8 +91,8 @@ describe("queryCatalogItems", () => {
     const c = {
       ...empty,
       suppliers: [
-        { id: "s1", name: "A", aliases: [], mergedIntoId: "s2" },
-        { id: "s2", name: "B", aliases: [] },
+        { id: "s1", name: "A", aliases: [], document: null, mergedIntoId: "s2" },
+        { id: "s2", name: "B", aliases: [], document: null },
       ],
     };
     expect(
@@ -190,10 +191,10 @@ describe("rótulos de homônimos", () => {
     const c: CatalogSnapshot = {
       ...empty,
       suppliers: [
-        { id: "a1", name: "Atacadão", aliases: ["Atacadão", "Ataca Centro"] },
-        { id: "a2", name: "Atacadao", aliases: [] },
-        { id: "a3", name: "Atacadão", aliases: [] },
-        { id: "z", name: "Zé Hortifrúti", aliases: ["Zé"] },
+        { id: "a1", name: "Atacadão", aliases: ["Atacadão", "Ataca Centro"], document: null },
+        { id: "a2", name: "Atacadao", aliases: [], document: null },
+        { id: "a3", name: "Atacadão", aliases: [], document: null },
+        { id: "z", name: "Zé Hortifrúti", aliases: ["Zé"], document: null },
       ],
     };
     expect(labels(c, "supplier", null)).toEqual([

@@ -8,7 +8,9 @@ import {
   type CorrectionExtractor,
   can,
   cbrAudioSeconds,
+  classifyDocument,
   createEntry,
+  DOCUMENT_MAX_BYTES,
   type Entry,
   type EntryChange,
   type EntryExtractor,
@@ -17,7 +19,9 @@ import {
   formatBRL,
   groupReceiptEntries,
   type InboundMediaRepo,
+  type ItemCategorizer,
   interpretExtraction,
+  MEDIA_TOO_LARGE,
   type MediaDownloader,
   type MediaStore,
   MIXED_MESSAGE_HINT,
@@ -37,6 +41,7 @@ import {
   type UsageLimits,
 } from "@app/core";
 import type { JobLogger } from "../../infra/logger";
+import { registerNfeXml } from "../fiscal/register-nfe-xml";
 import {
   CHOICE_CANCELLED_TEXT,
   OUT_OF_SCOPE_TEXT,
@@ -56,16 +61,31 @@ import {
   CORRECTION_UNCLEAR_HINT,
   confirmationText,
   correctionText,
+  DOCUMENT_TOO_BIG_TEXT,
   discardedText,
   duplicateReceiptText,
   EXTRACTION_FAILED_TEXT,
   IMAGE_TOO_BIG_TEXT,
+  IMPORT_COMING_SOON_TEXT,
+  NFE_ALPHANUMERIC_KEY_TEXT,
+  NFE_NOT_AUTHORIZED_TEXT,
+  NFE_OUTGOING_TEXT,
+  NFE_RECIPIENT_MISMATCH_TEXT,
+  NFE_TOO_MANY_ITEMS_TEXT,
+  NFE_UNIT_NOT_ACCESSIBLE_TEXT,
+  NFE_UNREADABLE_TEXT,
+  NFE_UNSAFE_XML_TEXT,
+  NFE_UNSUPPORTED_PURPOSE_TEXT,
+  NOT_NFE_TEXT,
   NOTHING_TO_UNDO_24H_TEXT,
+  nfeConfirmationText,
   OPEN_QUESTION_HINT,
+  PDF_SEND_XML_TEXT,
   PENDING_DISCARDED_TEXT,
   placeLabel,
   questionText,
   RECEIPT_UNREADABLE_TEXT,
+  SEND_XML_FORBIDDEN_TEXT,
   SENSITIVE_CATEGORY_TEXT,
   UNIT_INACTIVE_TEXT,
   UNIT_MISSING_TEXT,
@@ -82,6 +102,8 @@ export interface EntryHandlerDeps {
   readonly store: EntryStore;
   readonly extractor: EntryExtractor;
   readonly correctionExtractor: CorrectionExtractor;
+  /** Categoria dos itens do XML de NF-e (E14a); nulo = tudo em "Outras despesas". */
+  readonly itemCategorizer?: ItemCategorizer | null;
   readonly clock: Clock;
   readonly media: {
     readonly downloader: MediaDownloader;
@@ -138,6 +160,43 @@ function isSensitiveCategory(catalog: CatalogSnapshot, categoryId: string | null
   return category === undefined || category.isSensitive !== false;
 }
 
+/** Nome de quem lançou a nota só para dono e gerente; o lançador não o vê. */
+function duplicateAuthor(context: RouteContext, userName: string | null): string | null {
+  const { role } = context.sender;
+  return role === "owner" || role === "manager" ? userName : null;
+}
+
+/** Resposta para cada motivo de recusa do XML (E14a); nada da nota entra no texto. */
+function nfeRefusalText(code: string): string {
+  switch (code) {
+    case "outgoing":
+      return NFE_OUTGOING_TEXT;
+    case "not_authorized":
+      return NFE_NOT_AUTHORIZED_TEXT;
+    case "recipient_mismatch":
+      return NFE_RECIPIENT_MISMATCH_TEXT;
+    case "unsupported_purpose":
+      return NFE_UNSUPPORTED_PURPOSE_TEXT;
+    case "unit_not_accessible":
+      return NFE_UNIT_NOT_ACCESSIBLE_TEXT;
+    case "unit_inactive":
+      return UNIT_INACTIVE_TEXT;
+    case "category_not_allowed":
+      return SENSITIVE_CATEGORY_TEXT;
+    case "xml_doctype":
+      return NFE_UNSAFE_XML_TEXT;
+    case "alphanumeric_key":
+      return NFE_ALPHANUMERIC_KEY_TEXT;
+    case "too_many_items":
+      return NFE_TOO_MANY_ITEMS_TEXT;
+    case "invalid_amount":
+    case "no_items":
+      return NFE_UNREADABLE_TEXT;
+    default:
+      return NOT_NFE_TEXT;
+  }
+}
+
 export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
   const { store, clock, logger } = deps;
 
@@ -153,16 +212,21 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
     context: RouteContext,
     entries: readonly Entry[],
     heard?: string,
+    nfe = false,
   ): Promise<void> {
     const { tenantId, userId } = context.sender;
     const messageId = context.message.id;
     if (entries.length > 0 && !(await store.hasOutbound(tenantId, messageId, "confirmation"))) {
       const catalog = await store.loadCatalog(tenantId);
+      const issuer = nfe
+        ? catalog.suppliers.find((supplier) => supplier.id === entries[0]?.supplierId)?.name
+        : undefined;
       const text = confirmationText({
         entries,
         catalog,
         place: place(context, catalog, entries[0]?.unitId ?? null),
         ...(heard ? { heard } : {}),
+        ...(issuer ? { header: `🧾 NF-e de ${issuer}` } : {}),
       });
       const waId = await context.reply(text, "confirmation");
       if (waId) await store.setConfirmation(tenantId, messageId, waId);
@@ -561,7 +625,10 @@ ${MIXED_MESSAGE_HINT}`
       const duplicate = await store.findFiscalDocument(tenantId, accessKey);
       if (duplicate) {
         await context.reply(
-          duplicateReceiptText(duplicate.registeredAt, duplicate.userName),
+          duplicateReceiptText(
+            duplicate.registeredAt,
+            duplicateAuthor(context, duplicate.userName),
+          ),
           "notice",
         );
         return;
@@ -575,6 +642,118 @@ ${MIXED_MESSAGE_HINT}`
     });
   }
 
+  /**
+   * Documento (E14a, DD-48): XML de NF-e vira lançamentos na hora; PDF pede o XML; planilha e
+   * extrato chegam nas E14b e E14c; qualquer outro anexo é recusado sem ser baixado (RF31.CA04).
+   */
+  async function handleDocument(context: RouteContext): Promise<void> {
+    const { sender } = context;
+    const { tenantId } = sender;
+    const messageId = context.message.id;
+    const { media } = deps;
+
+    const mediaRef = context.message.media;
+    if (mediaRef === null) {
+      await context.reply(UNSUPPORTED_TYPE_TEXT, "notice");
+      return;
+    }
+    const actor = senderToActor(sender);
+    if (!can(actor, "fiscal:send_xml")) {
+      await context.reply(SEND_XML_FORBIDDEN_TEXT, "notice");
+      return;
+    }
+    const kind = classifyDocument({ fileName: mediaRef.fileName, mimeType: mediaRef.mimeType });
+    if (kind !== "nfe_xml") {
+      const text =
+        kind === "pdf"
+          ? PDF_SEND_XML_TEXT
+          : kind === "other"
+            ? UNSUPPORTED_TYPE_TEXT
+            : IMPORT_COMING_SOON_TEXT;
+      await context.reply(text, "notice");
+      return;
+    }
+    // Retry depois de gravar: só reenvia o que faltou, sem baixar nem categorizar de novo.
+    const existing = await store.findEntriesByInbound(tenantId, messageId);
+    if (existing.length > 0) return resend(context, existing, undefined, true);
+
+    const catalog = await store.loadCatalog(tenantId);
+    const unitId = pickUnit({
+      catalog,
+      citedUnitId: context.citedUnitId,
+      hint: null,
+      defaultUnitId: context.defaultUnitId,
+      accessibleIds: accessibleUnitIds(sender),
+    });
+    if (unitId === null) {
+      await context.reply(UNIT_MISSING_TEXT, "notice");
+      return;
+    }
+    const chosenUnit = catalog.units.find((unit) => unit.id === unitId);
+    if (chosenUnit && chosenUnit.status !== "active") {
+      await context.reply(UNIT_INACTIVE_TEXT, "notice");
+      return;
+    }
+
+    // O teto vai ao downloader: arquivo maior é cortado na leitura, nunca carregado inteiro.
+    const downloaded = await media.downloader.download(mediaRef.id, {
+      maxBytes: DOCUMENT_MAX_BYTES,
+    });
+    if (!downloaded.ok && downloaded.error.detail === MEDIA_TOO_LARGE) {
+      await context.reply(DOCUMENT_TOO_BIG_TEXT, "notice");
+      return;
+    }
+    if (!downloaded.ok) throw new MediaFailedError(downloaded.error.detail);
+    if (downloaded.value.bytes.length > DOCUMENT_MAX_BYTES) {
+      await context.reply(DOCUMENT_TOO_BIG_TEXT, "notice");
+      return;
+    }
+    const stored = await media.store.put({
+      tenantId,
+      bytes: downloaded.value.bytes,
+      contentType: downloaded.value.contentType,
+    });
+    await media.inbound.attachMedia(messageId, stored.key);
+
+    const result = await registerNfeXml(
+      { store, itemCategorizer: deps.itemCategorizer ?? null, clock, newId: deps.newId },
+      {
+        tenantId,
+        actor: { userId: sender.userId, actor, unitIds: accessibleUnitIds(sender) },
+        senderUnitId: unitId,
+        bytes: downloaded.value.bytes,
+        fileKey: stored.key,
+        origin: { kind: "inbound", inboundMessageId: messageId },
+        channel: "whatsapp",
+      },
+    );
+    if (!result.ok) {
+      const { code } = result.error;
+      if (code === "nfe_duplicate" && result.error.registeredAt) {
+        await context.reply(
+          duplicateReceiptText(
+            result.error.registeredAt,
+            duplicateAuthor(context, result.error.userName ?? null),
+          ),
+          "notice",
+        );
+        return;
+      }
+      logger.warn({ inboundMessageId: messageId, code }, "XML de NF-e recusado");
+      await context.reply(nfeRefusalText(code), "notice");
+      return;
+    }
+    const text = nfeConfirmationText({
+      entries: result.value.entries,
+      catalog: await store.loadCatalog(tenantId),
+      place: place(context, catalog, result.value.entries[0]?.unitId ?? null),
+      issuerName: result.value.issuerName,
+      missingCnpj: result.value.missingCnpj,
+    });
+    const waId = await context.reply(text, "confirmation");
+    if (waId) await store.setConfirmation(tenantId, messageId, waId);
+  }
+
   return {
     extract: (context) => {
       switch (context.message.type) {
@@ -582,6 +761,8 @@ ${MIXED_MESSAGE_HINT}`
           return handleAudio(context);
         case "image":
           return handleImage(context);
+        case "document":
+          return handleDocument(context);
         default:
           return handleText(context, { text: context.message.text ?? "" });
       }

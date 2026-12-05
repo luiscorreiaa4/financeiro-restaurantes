@@ -219,6 +219,14 @@ const MATRIX: readonly Row[] = [
     accountant: false,
   },
   {
+    name: "enviar XML de NF-e [PROVISÓRIO – P18]",
+    action: "fiscal:send_xml",
+    owner: true,
+    manager: true,
+    staff: true,
+    accountant: false,
+  },
+  {
     name: "recorrências",
     action: "recurring:manage",
     owner: true,

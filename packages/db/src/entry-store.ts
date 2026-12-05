@@ -2,6 +2,7 @@ import {
   type AiUsageRecord,
   type CatalogSnapshot,
   type CatalogStatus,
+  comparableCnpj,
   type Entry,
   type EntryChange,
   type EntryFlag,
@@ -24,6 +25,7 @@ import {
   pendingQuestions,
   salesChannels,
   suppliers,
+  tenants,
   units,
   users,
 } from "../schema";
@@ -165,73 +167,81 @@ class StaleEntryError extends Error {
 
 /** Catálogo do tenant dentro da transação do chamador (já com `app.tenant_id`). */
 export async function loadCatalogIn(tx: Transaction, tenantId: string): Promise<CatalogSnapshot> {
-  const [categoryRows, supplierRows, paymentRows, channelRows, unitRows] = await Promise.all([
-    tx
-      .select({
-        id: categories.id,
-        name: categories.name,
-        kind: categories.kind,
-        requiresQuantity: categories.requiresQuantity,
-        status: categories.status,
-        isSensitive: categories.isSensitive,
-        parentId: categories.parentId,
-      })
-      .from(categories)
-      .where(or(eq(categories.tenantId, tenantId), isNull(categories.tenantId))),
-    tx
-      .select({
-        id: suppliers.id,
-        name: suppliers.name,
-        aliases: suppliers.aliases,
-        mergedIntoId: suppliers.mergedIntoId,
-      })
-      .from(suppliers)
-      .where(eq(suppliers.tenantId, tenantId)),
-    tx
-      .select({
-        id: paymentMethods.id,
-        name: paymentMethods.name,
-        feePercentBp: paymentMethods.feePercentBp,
-        feeFixedCents: paymentMethods.feeFixedCents,
-        type: paymentMethods.type,
-        aliases: paymentMethods.aliases,
-        status: paymentMethods.status,
-        isDefaultCard: paymentMethods.isDefaultCard,
-      })
-      .from(paymentMethods)
-      .where(eq(paymentMethods.tenantId, tenantId)),
-    tx
-      .select({
-        id: salesChannels.id,
-        name: salesChannels.name,
-        feePercentBp: salesChannels.feePercentBp,
-        type: salesChannels.type,
-        aliases: salesChannels.aliases,
-        status: salesChannels.status,
-      })
-      .from(salesChannels)
-      .where(eq(salesChannels.tenantId, tenantId)),
-    tx
-      .select({
-        id: units.id,
-        name: units.name,
-        aliases: units.aliases,
-        status: units.status,
-        defaultSalesChannelId: units.defaultSalesChannelId,
-        timezone: units.timezone,
-      })
-      .from(units)
-      .where(eq(units.tenantId, tenantId))
-      // Ordem fixa: a escolha da primeira unidade de acesso (DE-25) não depende do plano do banco.
-      .orderBy(units.name, units.id),
-  ]);
+  const [categoryRows, supplierRows, paymentRows, channelRows, unitRows, tenantRows] =
+    await Promise.all([
+      tx
+        .select({
+          id: categories.id,
+          name: categories.name,
+          kind: categories.kind,
+          requiresQuantity: categories.requiresQuantity,
+          status: categories.status,
+          isSensitive: categories.isSensitive,
+          parentId: categories.parentId,
+        })
+        .from(categories)
+        .where(or(eq(categories.tenantId, tenantId), isNull(categories.tenantId))),
+      tx
+        .select({
+          id: suppliers.id,
+          name: suppliers.name,
+          aliases: suppliers.aliases,
+          mergedIntoId: suppliers.mergedIntoId,
+          document: suppliers.document,
+        })
+        .from(suppliers)
+        .where(eq(suppliers.tenantId, tenantId)),
+      tx
+        .select({
+          id: paymentMethods.id,
+          name: paymentMethods.name,
+          feePercentBp: paymentMethods.feePercentBp,
+          feeFixedCents: paymentMethods.feeFixedCents,
+          type: paymentMethods.type,
+          aliases: paymentMethods.aliases,
+          status: paymentMethods.status,
+          isDefaultCard: paymentMethods.isDefaultCard,
+        })
+        .from(paymentMethods)
+        .where(eq(paymentMethods.tenantId, tenantId)),
+      tx
+        .select({
+          id: salesChannels.id,
+          name: salesChannels.name,
+          feePercentBp: salesChannels.feePercentBp,
+          type: salesChannels.type,
+          aliases: salesChannels.aliases,
+          status: salesChannels.status,
+        })
+        .from(salesChannels)
+        .where(eq(salesChannels.tenantId, tenantId)),
+      tx
+        .select({
+          id: units.id,
+          name: units.name,
+          aliases: units.aliases,
+          status: units.status,
+          defaultSalesChannelId: units.defaultSalesChannelId,
+          timezone: units.timezone,
+          cnpj: units.cnpj,
+        })
+        .from(units)
+        .where(eq(units.tenantId, tenantId))
+        // Ordem fixa: a escolha da primeira unidade de acesso (DE-25) não depende do plano do banco.
+        .orderBy(units.name, units.id),
+      tx.select({ cnpj: tenants.cnpj }).from(tenants).where(eq(tenants.id, tenantId)),
+    ]);
   return {
     categories: categoryRows.map((row) => ({
       ...row,
       kind: row.kind as "revenue" | "expense" | "investment" | "deduction",
       status: row.status as CatalogStatus,
     })),
-    suppliers: supplierRows.map((row) => ({ ...row, aliases: row.aliases ?? [] })),
+    suppliers: supplierRows.map((row) => ({
+      ...row,
+      aliases: row.aliases ?? [],
+      document: comparableCnpj(row.document),
+    })),
     paymentMethods: paymentRows.map((row) => ({
       ...row,
       type: row.type as PaymentMethodType,
@@ -242,7 +252,12 @@ export async function loadCatalogIn(tx: Transaction, tenantId: string): Promise<
       type: row.type as SalesChannelType,
       status: row.status as CatalogStatus,
     })),
-    units: unitRows.map((row) => ({ ...row, status: row.status as CatalogStatus })),
+    units: unitRows.map((row) => ({
+      ...row,
+      status: row.status as CatalogStatus,
+      cnpj: comparableCnpj(row.cnpj),
+    })),
+    tenantCnpj: comparableCnpj(tenantRows[0]?.cnpj),
   };
 }
 
@@ -334,13 +349,36 @@ export function createEntryStore(db: Database): EntryStore {
         }
         if (registration.newSuppliers.length > 0) {
           await tx.insert(suppliers).values(
-            registration.newSuppliers.map((supplier) => ({
-              id: supplier.id,
-              tenantId,
-              name: supplier.name,
-              origin: "message" as const,
-            })),
+            registration.newSuppliers.map((supplier) => {
+              // Origem e documento saem do mesmo valor normalizado: CNPJ ilegível = fornecedor da mensagem.
+              const document = supplier.document ? comparableCnpj(supplier.document) : null;
+              return {
+                id: supplier.id,
+                tenantId,
+                name: supplier.name,
+                document,
+                origin: document ? ("invoice" as const) : ("message" as const),
+              };
+            }),
           );
+        }
+        // Documento só entra onde ainda não há (nunca sobrescreve); id de outra empresa não casa;
+        // CNPJ ilegível é ignorado. Colisão com o CNPJ de outro fornecedor (corrida de duas notas do
+        // mesmo emitente) sobe como 23505 e o job retenta com o catálogo novo. O erro do pg traz o
+        // valor na mensagem: quem captura loga só `code` e `constraint`, nunca `message`.
+        for (const { supplierId, document } of registration.supplierDocuments ?? []) {
+          const normalized = comparableCnpj(document);
+          if (normalized === null) continue;
+          await tx
+            .update(suppliers)
+            .set({ document: normalized })
+            .where(
+              and(
+                eq(suppliers.tenantId, tenantId),
+                eq(suppliers.id, supplierId),
+                isNull(suppliers.document),
+              ),
+            );
         }
         for (const { position, change } of registration.entries) {
           await tx.insert(entries).values(entryValues(change.entry, position));
@@ -354,6 +392,12 @@ export function createEntryStore(db: Database): EntryStore {
             inboundMessageId: registration.inboundMessageId,
             source: registration.fiscalDocument.source,
             needsRecheck: registration.fiscalDocument.needsRecheck,
+            issuerCnpj: registration.fiscalDocument.details?.issuerCnpj ?? null,
+            issuedOn: registration.fiscalDocument.details?.issuedOn ?? null,
+            totalCents: registration.fiscalDocument.details?.totalCents ?? null,
+            items: registration.fiscalDocument.details?.items ?? null,
+            installments: registration.fiscalDocument.details?.installments ?? null,
+            fileKey: registration.fiscalDocument.details?.fileKey ?? null,
             createdBy: registration.userId,
           });
         }

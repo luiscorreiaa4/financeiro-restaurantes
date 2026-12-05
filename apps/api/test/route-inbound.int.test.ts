@@ -209,7 +209,7 @@ describe("roteamento ponta a ponta (webhook → fila → banco → resposta)", (
 
   it("figurinha ou texto vazio pedem texto, áudio ou foto", async () => {
     await converse(digits(DEV_PHONES.owner), "   ");
-    expect((await outboundRows())[0]?.text).toContain("texto, áudio e foto de nota");
+    expect((await outboundRows())[0]?.text).toContain("texto, áudio, foto de nota e documento XML");
   });
 
   it("mensagem comum vai para a extração e ainda não gera resposta ao usuário", async () => {
