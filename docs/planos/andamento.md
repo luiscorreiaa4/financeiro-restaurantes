@@ -4,7 +4,7 @@
 >
 > Ao fechar uma pendência, marque aqui e atualize a fonte.
 
-Atualizado em 03/12/2026 (DD-47: a F8 vai para o fim do desenvolvimento; próxima etapa a definir). Antes, em 02/12/2026 (migrations 0023 a 0027 aplicadas no banco dev: E12a-2 e E12b-1 fechadas; entrou E12b-6). Antes, em 02/12/2026 (E12b feita: E12a-5 fechada; entraram E12b-1 a E12b-5). Antes, em 02/12/2026 (E12a feita: entraram E12a-1 a E12a-6). Antes, em 26/11/2026 (F7 feita, DD-44: entrou a nota do ícone provisório; F0-1 continua aberta). Antes, em 25/11/2026 (F6c feita: entraram F6c-1 a F6c-7). Antes, em 24/11/2026 (F6b feita: F2-4 fechada; entraram F6b-1 a F6b-4). Antes, em 23/11/2026 (F6a feita: F2-2 fechada; DD-43: entrou F6-1; F2-2 e F2-4 apontam para F6a e F6b; desenho da F6 com subetapas F6a, F6b e F6c). Antes, em 17/11/2026 (DD-39: pendências da F3 fechadas antes do merge; E11-2 corrigida). Antes, em 16/11/2026 (F3b feita: edição, exclusão, lote e lixeira no painel; F2-3 fechada; entraram F3b-1 a F3b-5). Antes, em 14/11/2026 (F3a feita: leitura de lançamentos no painel; F2-3 com a parte de leitura feita; F3-3 a F3-6 abertas). Antes, em 13/11/2026 (desenho da F3 e DD-36: F0-3 fechada, F0-4 sem o TanStack Table, F3-1 e F3-2 abertas; pendências do pós-F2 fechadas, DD-34: PF2-1, PF2-2, PF2-3, PF2-4, PF2-6, PF2-7 e PF2-8; PF2-9 corrigida no teste; antes: F0, F1a, F1b, F1c e F2 do painel feitas, ajuste do cadastro DD-28 commitado, migrations 0015 e 0016 aplicadas no dev; a reunião de descoberta de 05/11/2026 ampliou o escopo). O escopo do MVP cresceu: ver [`../DESCOBERTA.md`](../DESCOBERTA.md) e as decisões DD-01 a DD-16 em [`../decisoes.md`](../decisoes.md).
+Atualizado em 04/12/2026 (E14a feita: entraram E14a-1 a E14a-8). Antes, em 03/12/2026 (DD-47: a F8 vai para o fim do desenvolvimento; próxima etapa a definir). Antes, em 02/12/2026 (migrations 0023 a 0027 aplicadas no banco dev: E12a-2 e E12b-1 fechadas; entrou E12b-6). Antes, em 02/12/2026 (E12b feita: E12a-5 fechada; entraram E12b-1 a E12b-5). Antes, em 02/12/2026 (E12a feita: entraram E12a-1 a E12a-6). Antes, em 26/11/2026 (F7 feita, DD-44: entrou a nota do ícone provisório; F0-1 continua aberta). Antes, em 25/11/2026 (F6c feita: entraram F6c-1 a F6c-7). Antes, em 24/11/2026 (F6b feita: F2-4 fechada; entraram F6b-1 a F6b-4). Antes, em 23/11/2026 (F6a feita: F2-2 fechada; DD-43: entrou F6-1; F2-2 e F2-4 apontam para F6a e F6b; desenho da F6 com subetapas F6a, F6b e F6c). Antes, em 17/11/2026 (DD-39: pendências da F3 fechadas antes do merge; E11-2 corrigida). Antes, em 16/11/2026 (F3b feita: edição, exclusão, lote e lixeira no painel; F2-3 fechada; entraram F3b-1 a F3b-5). Antes, em 14/11/2026 (F3a feita: leitura de lançamentos no painel; F2-3 com a parte de leitura feita; F3-3 a F3-6 abertas). Antes, em 13/11/2026 (desenho da F3 e DD-36: F0-3 fechada, F0-4 sem o TanStack Table, F3-1 e F3-2 abertas; pendências do pós-F2 fechadas, DD-34: PF2-1, PF2-2, PF2-3, PF2-4, PF2-6, PF2-7 e PF2-8; PF2-9 corrigida no teste; antes: F0, F1a, F1b, F1c e F2 do painel feitas, ajuste do cadastro DD-28 commitado, migrations 0015 e 0016 aplicadas no dev; a reunião de descoberta de 05/11/2026 ampliou o escopo). O escopo do MVP cresceu: ver [`../DESCOBERTA.md`](../DESCOBERTA.md) e as decisões DD-01 a DD-16 em [`../decisoes.md`](../decisoes.md).
 
 Legenda: 🔴 trava algo · 🟡 vale a proposta provisória · `[ ]` a fazer · `[x]` feito
 
@@ -38,7 +38,7 @@ Dá para "conversar" com o sistema pelo terminal (`pnpm dev:chat`), sem WhatsApp
 3. ~~**Rodar o CI no GitHub**~~ (feito em 09/11/2026, tudo verde), agora também com os jobs novos `e2e` e `integration` (a suíte de integração nunca tinha rodado no CI; localmente passou: db 179 e api 88).
 4. **Testar áudio e foto reais** (precisa da chave da OpenAI e do ffmpeg).
 5. **Matheus:** CNPJ, nome, mensagens reais, textos do WhatsApp ([`matheus.md`](matheus.md), seção 1).
-6. **Matheus (novas pendências da reunião de 05/11/2026):** P16 (parâmetros e fórmulas de imposto por regime e se a estimativa entra no Resultado), P17 (vigências da reforma tributária), P18 (regras do XML manual), P01 (lista de categorias com Natureza FIXA/VARIAVEL), P03 (planos e preços), P04 (essenciais, agora com canal e pedidos). Detalhe em [`../DESCOBERTA.md`](../DESCOBERTA.md).
+6. **Matheus (novas pendências da reunião de 05/11/2026):** P16 (parâmetros e fórmulas de imposto por regime e se a estimativa entra no Resultado), P17 (vigências da reforma tributária), P18 (regras do XML manual), P19 (janela de 3 dias, diferença de até R$ 5,00 e 5.000 linhas na importação, DD-48), P01 (lista de categorias com Natureza FIXA/VARIAVEL), P03 (planos e preços), P04 (essenciais, agora com canal e pedidos). Detalhe em [`../DESCOBERTA.md`](../DESCOBERTA.md).
 
 ## 4. Travado por fora 🔴
 
@@ -84,6 +84,29 @@ Se o bloqueio da Meta durar, os planos B (provedor intermediário, como o Twilio
 - [ ] E12b-4: observação técnica: o investimento entra nos totais por fornecedor e por forma de pagamento (despesa), mas não no ranking por categoria (o ranking bate com o dashboard). Confirmar se basta. Dono: Luís e Matheus. O link do ranking por categoria para o painel (`type=expense`) também traz os lançamentos de investimento que o ranking não mostra.
 - [ ] E12b-5: pergunta de produto: a busca de categoria ignora `support_words`, então "folha" não casa com "Salários…" nem para o dono. Decidir se a busca passa a usar as palavras de apoio. Dono: Luís e Matheus.
 - [ ] E12b-6: confirmar o formato dos rótulos de nomes repetidos na pergunta de volta ("Bebidas (Vendas, receita)", "Atacadão (1)", nome com o apelido; `[PROVISÓRIO – P08]`) e registrar uma frase na DD-46. Rótulo longo pode passar de 80 caracteres e falhar se a IA copiar literalmente; o casamento por palavras costuma resolver. Falta também um caso de eval de resposta a nome repetido (junto com a E12b-2). Dono: Luís e Matheus.
+
+### Da E14 (importações e XML de NF-e, 04/12/2026)
+
+- [ ] E14-1: liberar a chave de acesso da NF-e quando todos os lançamentos da nota vão para a lixeira (RF14, "Exclusão"). Hoje não existe nem na foto; fica fora da E14 (DD-48, desenho, item 16). Desfazer uma importação de XML deixa a chave registrada.
+- [ ] P19 (decisão do Matheus): janela de 3 dias, diferença de até R$ 5,00 na conciliação e 5.000 linhas por importação; todos provisórios (requisitos §5, RF35, DD-48).
+
+**Conferências da E14a (Tarefa 2, 04/12/2026, testadas na versão instalada, `fast-xml-parser` 5.12.1, Node 24.14):**
+
+1. `processEntities: false` **não expande** entidade (nem as declaradas no DOCTYPE), mas também **não decodifica** as cinco predefinidas: `A &amp; B` chega literal. Com `true`, a entidade declarada é expandida (`&xxe;` → texto). Ruling: a barreira é a recusa de `<!DOCTYPE` por texto antes da lib (com teste); sem DOCTYPE só existem as predefinidas, então `parseXml` usa `processEntities: true` e `htmlEntities: false`. Custo se errado: nenhum entra sem passar pela recusa por texto. Opções `parseTagValue`, `ignoreAttributes`, `attributeNamePrefix` (`@_`), `removeNSPrefix` e `isArray` existem com esses nomes.
+2. `fflate` `unzipSync(data, { filter })` entrega `originalSize` por arquivo antes de inflar (confirmado; usar na E14b).
+3. Chave com CNPJ alfanumérico (NT 2025.001): DV módulo 11 com valor = código ASCII − 48 por caractere. Não verificado contra nota real; `isValidAccessKey` só aceita dígitos hoje (F1b-17 segue aberta; ver Tarefa 5).
+4. `new TextDecoder("windows-1252")` funciona no Node 24.14 (ICU completo): `0x80` → `€`. Sem plano B.
+
+**Pendências da E14a (04/12/2026):**
+
+- [ ] E14a-1: aplicar a migration 0028 no banco dev (`pnpm db:migrate`, com as variáveis do `.env`). Dono: Luís.
+- [ ] E14a-2: rodar `pnpm --filter @app/ai eval -- --suite=items --update-baseline` (gasta crédito) e gravar o primeiro baseline de itens. Dono: Luís.
+- [ ] E14a-3: conseguir um XML real de NF-e anonimizado (o das fixtures é sintético) e confirmar o leiaute (`protNFe` ao lado de `NFe`, `dhEmi`, `detPag`). Dono: Matheus.
+- [ ] E14a-4: servir o XML guardado com `Content-Disposition: attachment` e `application/octet-stream` quando o painel o expuser (E14b); hoje o arquivo só vai para o `MediaStore`.
+- [ ] E14a-5: no reenvio por retry, a confirmação da NF-e sai sem o aviso de CNPJ ausente (o XML não é relido). Aceito na E14a; revisar na E14b.
+- [ ] E14a-6: chave de acesso com CNPJ alfanumérico (NT 2025.001) é recusada com aviso próprio; F1b-17 segue aberta e a regra do dígito não foi verificada contra nota real.
+- [ ] E14a-7: o contador não é remetente real no WhatsApp (DE-26), então `fiscal:send_xml` negada ao contador só é provada por teste direto do tratador; reavaliar se o canal passar a aceitá-lo.
+- [ ] E14a-8: RF31.R8 ainda cita "unidade principal configurada", que conflita com a nota da E14 (P18). Ajustar quando o Matheus decidir a P18.
 
 ### Que já estão na E10 e na E11
 

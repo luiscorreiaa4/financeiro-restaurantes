@@ -82,7 +82,7 @@ O painel é o lugar de **consulta, edição e exportação**. O lançamento do d
 
 **Dentro (MVP):** autocadastro do dono, acesso por senha ou código, seleção de conta e unidade, lista de lançamentos com filtros, edição e lixeira de 30 dias, "ver origem" (texto, áudio ou imagem), histórico de versões, dashboard, exportação XLSX/CSV, gestão de unidades, colaboradores e papéis, categorias, formas de pagamento, canais e taxas, assinatura e período de teste, painel interno, layout responsivo e PWA. Requisitos: RF01 a RF10 (parte de painel), RF22 a RF25, RF27, RF29, RF37 e RF38.
 
-**Fora do MVP (v1.1 ou Fase 2):** app nativo (Expo), DRE em PDF (RF28; a DRE na tela é MVP), o lançamento manual (RF26) já **não** está aqui: entrou no MVP pelo DD-37 (F3c). Também fora: perguntas em linguagem natural (RF30), importação de planilhas (RF35). O contador (RF36) é MVP desde 05/11/2026 (DD-03): lê e exporta, nunca grava; a lista de empresas dele é a F13.
+**Fora do MVP (v1.1 ou Fase 2):** app nativo (Expo), DRE em PDF (RF28; a DRE na tela é MVP), o lançamento manual (RF26) já **não** está aqui: entrou no MVP pelo DD-37 (F3c). Também fora: perguntas em linguagem natural (RF30). A importação de planilhas (RF35) não está fora do MVP (DD-10, DD-48). O contador (RF36) é MVP desde 05/11/2026 (DD-03): lê e exporta, nunca grava; a lista de empresas dele é a F13.
 
 **Princípio:** o painel **nunca calcula dinheiro**. Ele apresenta o que a API devolveu. Somas, taxas e líquidos vêm do banco e do `core`. A formatação (`formatBRL`) acontece só na borda.
 
