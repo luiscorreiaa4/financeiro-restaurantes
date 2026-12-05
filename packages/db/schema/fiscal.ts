@@ -1,9 +1,12 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   check,
+  date,
   foreignKey,
   index,
+  jsonb,
   pgTable,
   text,
   unique,
@@ -13,7 +16,7 @@ import { createdAt, oneOf, primaryId, tenantIsolation } from "./_shared";
 import { inboundMessages } from "./messages";
 import { tenantId, users } from "./tenants";
 
-export const FISCAL_SOURCES = ["qrcode_sefaz", "ai_reading"] as const;
+export const FISCAL_SOURCES = ["qrcode_sefaz", "ai_reading", "nfe_xml"] as const;
 
 /**
  * Nota fiscal lida por foto (RF14). A chave de acesso (44 dígitos) é única por empresa: a mesma
@@ -29,6 +32,13 @@ export const fiscalDocuments = pgTable(
     inboundMessageId: uuid("inbound_message_id").notNull(),
     source: text("source").notNull(),
     needsRecheck: boolean("needs_recheck").notNull().default(false),
+    /** Só `nfe_xml` (DD-48): dados lidos do XML; nulos nas notas por foto. */
+    issuerCnpj: text("issuer_cnpj"),
+    issuedOn: date("issued_on", { mode: "string" }),
+    totalCents: bigint("total_cents", { mode: "number" }),
+    items: jsonb("items"),
+    installments: jsonb("installments"),
+    fileKey: text("file_key"),
     createdBy: uuid("created_by")
       .notNull()
       .references(() => users.id),
@@ -44,6 +54,10 @@ export const fiscalDocuments = pgTable(
     index("fiscal_documents_tenant_created_idx").on(t.tenantId, t.createdAt),
     check("fiscal_documents_key_check", sql`${t.accessKey} ~ '^[0-9]{44}$'`),
     oneOf("fiscal_documents_source_check", "source", FISCAL_SOURCES),
+    check(
+      "fiscal_documents_nfe_xml_check",
+      sql`${t.source} <> 'nfe_xml' or (${t.issuerCnpj} is not null and ${t.issuedOn} is not null and ${t.totalCents} is not null and ${t.items} is not null and ${t.fileKey} is not null)`,
+    ),
     tenantIsolation("fiscal_documents"),
   ],
 );

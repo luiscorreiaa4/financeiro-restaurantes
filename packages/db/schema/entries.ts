@@ -28,6 +28,7 @@ export const ENTRY_FLAGS = [
   "channel_to_review",
   "possible_duplicate",
   "old_date",
+  "amount_to_review",
 ] as const;
 
 /**
