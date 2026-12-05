@@ -10,6 +10,12 @@ const EXTENSIONS: Readonly<Record<string, string>> = {
   "image/jpeg": "jpg",
   "image/png": "png",
   "image/webp": "webp",
+  "application/xml": "xml",
+  "text/xml": "xml",
+  "text/csv": "csv",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/x-ofx": "ofx",
+  "application/ofx": "ofx",
 };
 
 function extensionOf(contentType: string): string {

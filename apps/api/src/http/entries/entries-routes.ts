@@ -612,7 +612,10 @@ export const entriesRoutes: FastifyPluginAsync<{ deps: EntriesRoutesDeps }> = as
               ? catalog
               : {
                   ...catalog,
-                  suppliers: [...catalog.suppliers, { ...choice.newSupplier, aliases: [] }],
+                  suppliers: [
+                    ...catalog.suppliers,
+                    { ...choice.newSupplier, aliases: [], document: null },
+                  ],
                 };
           const prepared = preparePanelCreate({ input, catalog: catalogWithNew, today, recent });
           if (!prepared.ok) {
@@ -778,7 +781,10 @@ export const entriesRoutes: FastifyPluginAsync<{ deps: EntriesRoutesDeps }> = as
           newSuppliers.push(choice.newSupplier);
           editCatalog = {
             ...catalog,
-            suppliers: [...catalog.suppliers, { ...choice.newSupplier, aliases: [] }],
+            suppliers: [
+              ...catalog.suppliers,
+              { ...choice.newSupplier, aliases: [], document: null },
+            ],
           };
         }
       }

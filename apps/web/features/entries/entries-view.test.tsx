@@ -62,13 +62,13 @@ describe("lista de lançamentos (RF22)", () => {
     expect(nav.push).toHaveBeenCalledWith(`/lancamentos?${MONTH}&q=450%2C00`);
   });
 
-  it('"só a revisar" filtra pelos quatro sinais (RF22.R4)', async () => {
+  it('"só a revisar" filtra pelos cinco sinais (RF22.R4)', async () => {
     const user = userEvent.setup();
     show();
     await user.click(screen.getByLabelText("Só a revisar"));
     expect(nav.push).toHaveBeenCalledWith(
       `/lancamentos?${MONTH}&flags=category_to_review&flags=channel_to_review` +
-        "&flags=possible_duplicate&flags=old_date",
+        "&flags=possible_duplicate&flags=old_date&flags=amount_to_review",
     );
   });
 

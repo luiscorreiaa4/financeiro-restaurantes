@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fail, type MediaDownloader, ok } from "@app/core";
+import { fail, MEDIA_TOO_LARGE, type MediaDownloader, ok } from "@app/core";
 
 const TYPES: Readonly<Record<string, string>> = {
   ogg: "audio/ogg; codecs=opus",
@@ -12,6 +12,11 @@ const TYPES: Readonly<Record<string, string>> = {
   jpeg: "image/jpeg",
   png: "image/png",
   webp: "image/webp",
+  // Documentos do `/documento` (E14a).
+  xml: "text/xml",
+  csv: "text/csv",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ofx: "application/x-ofx",
 };
 
 export class DevMediaInProductionError extends Error {
@@ -36,7 +41,7 @@ export function createDevFileMediaDownloader(deps: {
 }): MediaDownloader {
   if (deps.nodeEnv === "production") throw new DevMediaInProductionError();
   return {
-    async download(mediaId) {
+    async download(mediaId, limits) {
       // O id vem do payload: nunca vira caminho sem passar pela listagem da pasta.
       let names: string[];
       try {
@@ -50,6 +55,9 @@ export function createDevFileMediaDownloader(deps: {
         return fail("MediaUnavailable", { detail: "arquivo_dev_ausente" });
       }
       const bytes = await readFile(join(deps.directory, name));
+      if (limits?.maxBytes !== undefined && bytes.length > limits.maxBytes) {
+        return fail("MediaUnavailable", { detail: MEDIA_TOO_LARGE });
+      }
       return ok({ bytes: new Uint8Array(bytes), contentType });
     },
   };

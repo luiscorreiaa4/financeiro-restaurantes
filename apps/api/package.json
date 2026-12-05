@@ -20,6 +20,7 @@
     "@app/whatsapp": "workspace:*",
     "better-auth": "1.7.18",
     "drizzle-orm": "^0.45.4",
+    "fast-xml-parser": "^5.12.1",
     "fastify": "^5.12.7",
     "fflate": "^0.8.3",
     "jpeg-js": "^0.4.4",

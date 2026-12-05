@@ -2,6 +2,7 @@ import {
   createAnthropicLlmClient,
   createClaudeCorrectionExtractor,
   createClaudeEntryExtractor,
+  createClaudeItemCategorizer,
   createClaudeQueryInterpreter,
   createOpenAiTranscriber,
 } from "@app/ai";
@@ -369,6 +370,8 @@ export async function composeWorker(
     store: entryStore,
     extractor: createClaudeEntryExtractor({ llm, models }),
     correctionExtractor: createClaudeCorrectionExtractor({ llm, models }),
+    // Itens do XML de NF-e (E14a): Haiku, só descrição e NCM; falha = "Outras despesas".
+    itemCategorizer: createClaudeItemCategorizer({ llm, model: env.AI_MODEL_DEFAULT }),
     clock,
     media: {
       downloader: createMediaDownloader(env),

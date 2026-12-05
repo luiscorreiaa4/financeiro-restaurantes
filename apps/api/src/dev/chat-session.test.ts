@@ -47,6 +47,14 @@ describe("parseChatInput", () => {
     });
   });
 
+  it("/documento leva o caminho do arquivo (E14a)", () => {
+    expect(parseChatInput("/documento test/fixtures/nfe-simples.xml")).toEqual({
+      kind: "document",
+      path: "test/fixtures/nfe-simples.xml",
+    });
+    expect(parseChatInput("/DOCUMENTO")).toEqual({ kind: "document", path: "" });
+  });
+
   it("/reply leva o texto que vem depois e /custo não leva nada", () => {
     expect(parseChatInput("/reply foi 400")).toEqual({ kind: "reply", text: "foi 400" });
     expect(parseChatInput("/custo")).toEqual({ kind: "cost" });
@@ -310,6 +318,29 @@ describe("ChatSession", () => {
       type: "image",
       image: { id: "dev.media.9", mime_type: "image/jpeg", caption: "nota do mercado" },
     });
+  });
+
+  it("/documento monta o payload com o nome do arquivo, sem o diretório (E14a)", async () => {
+    const { session, posted } = setup({
+      files: {
+        "C:\\notas\\nfe-simples.xml": { mediaId: "dev.media.7", mimeType: "text/xml" },
+      },
+    });
+    await session.sendDocument("C:\\notas\\nfe-simples.xml");
+    const message = JSON.parse(posted[0]?.body ?? "{}").entry[0].changes[0].value.messages[0];
+    expect(message).toMatchObject({
+      type: "document",
+      document: { id: "dev.media.7", mime_type: "text/xml", filename: "nfe-simples.xml" },
+    });
+  });
+
+  it("/documento sem caminho ou com arquivo que não existe avisa em vez de enviar", async () => {
+    const { session, posted } = setup();
+    expect(await session.sendDocument("")).toEqual([expect.stringContaining("use: /documento")]);
+    expect(await session.sendDocument("sumiu.xml")).toEqual([
+      expect.stringContaining("não achei um arquivo"),
+    ]);
+    expect(posted).toHaveLength(0);
   });
 
   it("/audio monta o payload de áudio, assinado como o webhook real, sem legenda", async () => {

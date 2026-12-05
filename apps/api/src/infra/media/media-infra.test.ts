@@ -71,6 +71,16 @@ describe("downloader de desenvolvimento", () => {
     });
   });
 
+  it("com maxBytes, arquivo maior vira too_large", async () => {
+    await writeFile(join(dir, "dev.media.2.xml"), new Uint8Array(20));
+    const downloader = createDevFileMediaDownloader({ directory: dir, nodeEnv: "test" });
+    expect(await downloader.download("dev.media.2", { maxBytes: 10 })).toEqual({
+      ok: false,
+      error: { code: "MediaUnavailable", detail: "too_large" },
+    });
+    expect(await downloader.download("dev.media.2", { maxBytes: 20 })).toMatchObject({ ok: true });
+  });
+
   it("id que não existe ou tenta sair da pasta vira MediaUnavailable", async () => {
     const downloader = createDevFileMediaDownloader({ directory: dir, nodeEnv: "test" });
     expect(await downloader.download("nao-existe")).toMatchObject({
@@ -83,6 +93,9 @@ describe("downloader de desenvolvimento", () => {
   it("extensão desconhecida não vira mídia", () => {
     expect(mediaTypeOfFile("nota.pdf")).toBeNull();
     expect(mediaTypeOfFile("NOTA.JPG")).toBe("image/jpeg");
+    expect(mediaTypeOfFile("nota.XML")).toBe("text/xml");
+    expect(mediaTypeOfFile("extrato.ofx")).toBe("application/x-ofx");
+    expect(mediaTypeOfFile("vendas.csv")).toBe("text/csv");
   });
 });
 
