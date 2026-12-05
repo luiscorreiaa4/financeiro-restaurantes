@@ -21,6 +21,7 @@ const CATALOG: CatalogSnapshot = {
   paymentMethods: [],
   salesChannels: [],
   units: [],
+  tenantCnpj: null,
 };
 
 const item = (

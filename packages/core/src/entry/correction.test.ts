@@ -41,6 +41,7 @@ const CATALOG: CatalogSnapshot = {
     { ...CHANNEL, id: "canal-ifood", name: "iFood", type: "app", feePercentBp: 2300 },
   ],
   units: [],
+  tenantCnpj: null,
 };
 
 function entry(

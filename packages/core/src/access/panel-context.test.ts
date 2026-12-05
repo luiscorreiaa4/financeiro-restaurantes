@@ -383,10 +383,12 @@ describe("allowedActions", () => {
     expect(allowedActions(actor({}))).toContain("export:full");
   });
 
-  it("lançador com painel tem só entry:* e panel:access", () => {
+  it("lançador com painel tem só entry:*, panel:access e fiscal:send_xml (P18)", () => {
     const acoes = allowedActions(actor({ role: "staff", units: [A] }));
     expect(acoes.length).toBeGreaterThan(0);
-    for (const a of acoes) expect(a === "panel:access" || a.startsWith("entry:")).toBe(true);
+    for (const a of acoes) {
+      expect(a === "panel:access" || a === "fiscal:send_xml" || a.startsWith("entry:")).toBe(true);
+    }
     expect(acoes).toContain("panel:access");
   });
 
@@ -398,6 +400,7 @@ describe("allowedActions", () => {
       "entry:delete",
       "entry:restore",
       "panel:access",
+      "fiscal:send_xml",
     ]);
   });
 
@@ -428,7 +431,7 @@ describe("allowedActions", () => {
   it("segue a ordem de ACTIONS", () => {
     const acoes = allowedActions(actor({}));
     expect(acoes).toEqual(ACTIONS.filter((a) => acoes.includes(a)));
-    expect(ACTIONS).toHaveLength(21);
+    expect(ACTIONS).toHaveLength(22);
   });
 });
 

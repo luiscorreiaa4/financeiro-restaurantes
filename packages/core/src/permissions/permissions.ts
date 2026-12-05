@@ -42,6 +42,8 @@ export const ACTIONS = [
   "export:data",
   "export:full",
   "import:data",
+  /** Enviar XML de NF-e (DD-48). `[PROVISÓRIO – P18]`: dono, gerente e lançador; contador não. */
+  "fiscal:send_xml",
   "recurring:manage",
   "user:manage",
   "user:view",
@@ -98,6 +100,7 @@ const GRANTS: Record<Role, readonly Action[]> = {
     "export:data",
     "export:full",
     "import:data",
+    "fiscal:send_xml",
     "recurring:manage",
     "user:manage",
     "user:view",
@@ -114,6 +117,7 @@ const GRANTS: Record<Role, readonly Action[]> = {
     "report:whatsapp",
     "panel:access",
     "import:data",
+    "fiscal:send_xml",
     "recurring:manage",
     "user:view",
     "catalog:view",
@@ -121,7 +125,7 @@ const GRANTS: Record<Role, readonly Action[]> = {
     "supplier:view",
   ],
   // "panel:access" só vale se o Dono liberou (`Actor.panelAccess`).
-  staff: [...ENTRY_ACTIONS, "panel:access"],
+  staff: [...ENTRY_ACTIONS, "fiscal:send_xml", "panel:access"],
   accountant: [
     "entry:view",
     "report:view",

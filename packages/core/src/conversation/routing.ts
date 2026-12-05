@@ -43,7 +43,7 @@ export type Route =
 export interface RouteInput {
   readonly resolution: SenderResolution;
   readonly message: {
-    readonly type: "text" | "audio" | "image" | "unsupported";
+    readonly type: "text" | "audio" | "image" | "document" | "unsupported";
     readonly text: string | null;
   };
   /** A mensagem citada é nossa? Nulo se não citou nada ou citou algo que não conhecemos. */
@@ -61,6 +61,9 @@ export function decideRoute(input: RouteInput): Route {
   if (resolution.kind === "unknown") return { kind: "unknown_sender" };
 
   if (message.type === "unsupported") return { kind: "unsupported" };
+  // Documento (XML de NF-e, planilha, extrato) não é resposta a pergunta nem correção: o fluxo
+  // dele valida o tipo e a permissão por conta própria (DD-48).
+  if (message.type === "document") return { kind: "extract" };
   const text = message.type === "text" ? (message.text ?? "") : null;
   if (text !== null && text.trim() === "") return { kind: "unsupported" };
 

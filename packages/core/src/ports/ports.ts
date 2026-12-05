@@ -172,8 +172,10 @@ export interface Transcriber {
 
 /** Baixa a mídia recebida (Meta: duas chamadas, a URL vale 5 min; dev: arquivo local). */
 export interface MediaDownloader {
+  /** `maxBytes`: passando do limite, devolve `MediaUnavailable` com `detail: MEDIA_TOO_LARGE` (de `media/limits`). */
   download(
     mediaId: string,
+    options?: { readonly maxBytes?: number },
   ): Promise<Result<{ bytes: Uint8Array; contentType: string }, ErrorOf<"MediaUnavailable">>>;
 }
 
@@ -247,7 +249,7 @@ export interface JobQueue {
   ): Promise<{ jobId: string | null }>;
 }
 
-export type InboundMessageType = "text" | "audio" | "image" | "unsupported";
+export type InboundMessageType = "text" | "audio" | "image" | "document" | "unsupported";
 
 export interface NewInboundMessage {
   readonly waMessageId: string;
@@ -295,6 +297,8 @@ export interface ClaimedInboundMessage {
     readonly id: string;
     readonly mimeType: string | null;
     readonly caption: string | null;
+    /** Documento: nome do arquivo enviado (`filename`); nulo em áudio e imagem. */
+    readonly fileName: string | null;
   } | null;
 }
 
@@ -398,13 +402,32 @@ export interface EntryRegistration {
   readonly userId: string;
   readonly inboundMessageId: string;
   readonly entries: readonly { readonly position: number; readonly change: EntryChange }[];
-  readonly newSuppliers: readonly { readonly id: string; readonly name: string }[];
+  /** Com `document` (CNPJ), o fornecedor nasce com origem `invoice` (nota por XML, DD-48). */
+  readonly newSuppliers: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly document?: string;
+  }[];
+  /** CNPJ a gravar em fornecedor existente da empresa; só onde ainda não há documento. */
+  readonly supplierDocuments?: readonly {
+    readonly supplierId: string;
+    readonly document: string;
+  }[];
   readonly usage: readonly AiUsageRecord[];
   /** Nota fiscal lida na foto: chave única por empresa (RF14.R2), gravada junto dos lançamentos. */
   readonly fiscalDocument?: {
     readonly id: string;
     readonly accessKey: string;
-    readonly source: "qrcode_sefaz" | "ai_reading";
+    readonly source: "qrcode_sefaz" | "ai_reading" | "nfe_xml";
+    /** Só do XML da NF-e (DD-48): itens, duplicatas e arquivo guardados no documento fiscal. */
+    readonly details?: {
+      readonly issuerCnpj: string;
+      readonly issuedOn: string;
+      readonly totalCents: number;
+      readonly items: readonly unknown[];
+      readonly installments: readonly unknown[];
+      readonly fileKey: string;
+    };
     /** Lida só pela IA enquanto a SEFAZ não foi consultada: marcada para nova conferência. */
     readonly needsRecheck: boolean;
   };
@@ -525,6 +548,20 @@ export interface QueryInterpreter {
       ErrorOf<"ExtractionInvalid" | "LlmRefused">
     >
   >;
+}
+
+/**
+ * Classifica itens de nota ou extrato por categoria (E14, DD-48). A IA só escolhe um nome da
+ * lista recebida (ou `null` quando não dá para saber); valores, datas e somas nunca passam por
+ * ela (RNF13.R3). Falha da IA: quem chama usa `null` para todos os itens.
+ */
+export interface ItemCategorizer {
+  categorize(input: {
+    kind: "expense" | "revenue";
+    items: readonly { description: string; ncm: string | null }[];
+    categories: readonly string[];
+    onUsage?: (record: AiUsageRecord) => void;
+  }): Promise<Result<readonly (string | null)[], { code: "categorization_failed" }>>;
 }
 
 /** Leituras e registro das consultas do WhatsApp (E12a). */

@@ -154,8 +154,10 @@ const CATALOG: CatalogSnapshot = {
       aliases: [],
       status: "active",
       defaultSalesChannelId: "canal-salao",
+      cnpj: null,
     },
   ],
+  tenantCnpj: null,
 };
 
 let counter = 0;

@@ -47,3 +47,6 @@ export function cbrAudioSeconds(byteLength: number, bitsPerSecond: number): numb
 
 /** Consultas pelo WhatsApp por empresa e mês (RF21.R3). `[PROVISÓRIO – P03]` */
 export const WHATSAPP_QUERIES_PER_MONTH = 300;
+
+/** `detail` do erro de download quando o arquivo passa do limite pedido (`maxBytes`). */
+export const MEDIA_TOO_LARGE = "too_large";

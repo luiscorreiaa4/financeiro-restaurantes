@@ -28,7 +28,9 @@ const CATALOG: CatalogSnapshot = {
     { id: "cat-salao", name: "Salão", kind: "revenue" },
     { id: "cat-outras-r", name: "Outras receitas", kind: "revenue" },
   ],
-  suppliers: [{ id: "forn-atacadao", name: "Atacadão", aliases: ["atacadao loja 2"] }],
+  suppliers: [
+    { id: "forn-atacadao", name: "Atacadão", aliases: ["atacadao loja 2"], document: null },
+  ],
   paymentMethods: [
     { ...PAYMENT, id: "pg-pix", name: "Pix", type: "pix" },
     {
@@ -67,8 +69,10 @@ const CATALOG: CatalogSnapshot = {
       aliases: [],
       status: "active",
       defaultSalesChannelId: "canal-salao",
+      cnpj: null,
     },
   ],
+  tenantCnpj: null,
 };
 
 const ready = (overrides: Partial<ExtractedEntry> = {}, amount = 45000): ReadyEntry => ({
