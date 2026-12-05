@@ -2,6 +2,7 @@ import type { ExtractedEntry, ExtractionResult, WhatsappQuery } from "@app/core"
 import { describe, expect, it } from "vitest";
 import { EVAL_CONTEXT } from "./context";
 import { CASE_CATEGORIES, type EvalCase, loadDataset, parseDataset } from "./dataset";
+import { loadItemDataset, parseItemDataset } from "./item-dataset";
 import { loadQueryDataset, parseQueryDataset } from "./query-dataset";
 import {
   compareToBaseline,
@@ -715,5 +716,20 @@ describe("rodada incompleta não vira baseline", () => {
         kind: "complete",
       },
     );
+  });
+});
+
+describe("dataset do classificador de itens (E14a)", () => {
+  it("tem 15 casos válidos, com abstenção e categorias do contexto", () => {
+    const dataset = loadItemDataset();
+    expect(dataset).toHaveLength(15);
+    expect(dataset.some((item) => item.expected === null)).toBe(true);
+    expect(new Set(dataset.map((item) => item.id)).size).toBe(15);
+  });
+
+  it("recusa categoria que não existe no contexto", () => {
+    expect(() =>
+      parseItemDataset('{"id":"x","description":"Algo","ncm":null,"expected":"Inventada"}'),
+    ).toThrow(/não existe/);
   });
 });

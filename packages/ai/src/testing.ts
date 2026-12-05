@@ -6,6 +6,7 @@ import {
   type ExtractionResult,
   err,
   fail,
+  type ItemCategorizer,
   ok,
   type QueryInterpreter,
   type Transcriber,
@@ -193,6 +194,25 @@ export function createFakeTranscriber(
           costUsdMicros: Math.round(input.audioSeconds * 100),
         },
       });
+    },
+  };
+}
+
+/** Classificador de itens roteirizado: lista de categorias por chamada, ou erro (E14). */
+export function createFakeItemCategorizer(
+  script: readonly (readonly (string | null)[] | { readonly error: "categorization_failed" })[],
+): ItemCategorizer & { readonly calls: Array<Parameters<ItemCategorizer["categorize"]>[0]> } {
+  const queue = [...script];
+  const calls: Array<Parameters<ItemCategorizer["categorize"]>[0]> = [];
+  return {
+    calls,
+    async categorize(input) {
+      calls.push(input);
+      const next = queue.shift();
+      if (next === undefined) throw new Error("FakeItemCategorizer sem resposta roteirizada");
+      input.onUsage?.(ZERO_USAGE);
+      if ("error" in next) return err({ code: "categorization_failed" });
+      return ok(next);
     },
   };
 }

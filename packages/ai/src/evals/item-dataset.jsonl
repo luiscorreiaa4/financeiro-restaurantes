@@ -1,0 +1,16 @@
+# Casos do classificador de itens (E14a, DD-48). expected = nome da categoria de despesa de EVAL_CONTEXT, ou null quando a IA deve se abster.
+{"id":"i01","description":"ALCATRA BOV KG","ncm":"02013000","expected":"Carnes"}
+{"id":"i02","description":"COSTELA SUINA CONG","ncm":"02032900","expected":"Carnes"}
+{"id":"i03","description":"TOMATE ITALIANO KG","ncm":"07020000","expected":"Hortifrúti"}
+{"id":"i04","description":"CEBOLA ROXA","ncm":null,"expected":"Hortifrúti"}
+{"id":"i05","description":"ARROZ TIPO 1 5KG","ncm":"10063011","expected":"Mercearia"}
+{"id":"i06","description":"OLEO DE SOJA 900ML","ncm":"15079011","expected":"Mercearia"}
+{"id":"i07","description":"DETERGENTE NEUTRO 5L","ncm":"34022000","expected":"Limpeza"}
+{"id":"i08","description":"DESINFETANTE PINHO","ncm":null,"expected":"Limpeza"}
+{"id":"i09","description":"MARMITEX ALUMINIO N8 CX100","ncm":"76151000","expected":"Embalagens e descartáveis"}
+{"id":"i10","description":"COPO DESCARTAVEL 200ML","ncm":"39241000","expected":"Embalagens e descartáveis"}
+{"id":"i11","description":"CERVEJA LATA 350ML","ncm":"22030000","expected":"Bebidas"}
+{"id":"i12","description":"REFRIGERANTE COLA 2L","ncm":"22021000","expected":"Bebidas"}
+{"id":"i13","description":"PRODUTO DIVERSO 001","ncm":null,"expected":null}
+{"id":"i14","description":"SERVICO","ncm":null,"expected":null}
+{"id":"i15","description":"KIT PROMOCIONAL","ncm":"99999999","expected":null}
