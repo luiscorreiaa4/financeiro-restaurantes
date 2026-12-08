@@ -38,14 +38,14 @@ Classes: **HAIKU** (mecânica, nomes fixados aqui), **NATIVA** (Sonnet sem subag
 ### Tarefa 1: Migration 0030 — NATIVA (sonnet)
 **Modify:** `packages/db/schema/imports.ts` (`import_rows.match_entry_id uuid` + FK composta, `match_kind` CHECK `exact|near`, `candidate_entry_ids uuid[] not null default '{}'`, `IMPORT_DECISIONS` + `reconcile`), `packages/core/src/imports/types.ts`; índice `(tenant_id, external_id)` em `import_rows`. **Create:** `packages/db/migrations/0030_e14c_reconciliation.sql`.
 **Testes:** `match_entry_id` de outra empresa falha; isolamento verde. **Luís:** `pnpm db:migrate`.
-- [ ] Sugerir commit `feat(db): conciliação nas linhas de importação (migration 0030)`.
+- [x] Sugerir commit `feat(db): conciliação nas linhas de importação (migration 0030)`.
 
 ### Tarefa 2: Leitor OFX — NATIVA (sonnet)
 **Create:** `packages/core/src/imports/ofx.ts` + teste e fixtures (OFX 1.x SGML do Banco do Brasil/Itaú-like e 2.x XML, sintéticos).
 **Interface:** `parseOfx(text: string): Result<readonly OfxTransaction[], { code: "ofx_invalid" }>`; `OfxTransaction = { fitId: string; postedOn: BusinessDate; amountCents: number; direction: "revenue" | "expense"; description: string }` (descrição = `MEMO` ou `NAME`; valor por `decimalTextToCents` com ponto e sinal; `DTPOSTED` só os 8 primeiros dígitos). Cabeçalho `CHARSET:1252` → `decodeText` já cobre.
 **Testes:** SGML sem fechamento de tag; XML; valor "-45.10" → despesa 4510; sem `STMTTRN` → lista vazia; lixo → `ofx_invalid`.
 **Comando:** `pnpm --filter @app/core exec vitest run src/imports/ofx` → verde.
-- [ ] Sugerir commit `feat(core): leitor de OFX`.
+- [x] Sugerir commit `feat(core): leitor de OFX`.
 
 ### Tarefa 3: `reconcile` — CRÍTICA (sonnet + revisor)
 **Create:** `packages/core/src/imports/reconcile.ts` + teste.
@@ -63,20 +63,20 @@ export function reconcile(lines: readonly ReconcileLine[], candidates: readonly 
 `settledOn` = `coalesce(paid_on, date)`; `comparableCents` = líquido (receita) ou valor (despesa); janela `[linha − 3, linha]`; ordem: exatos, menor diferença, data mais próxima, posição; um candidato casa uma vez; dois exatos (ou nenhum exato e dois próximos com a mesma diferença) → `ambiguous`.
 **Testes:** Review Focus 1, 2 e 3; fora da janela → none; direção trocada → none; diferença 501 → none; ordem determinística.
 **Comando:** `pnpm --filter @app/core exec vitest run src/imports/reconcile` → verde.
-- [ ] Sugerir commit `feat(core): conciliação de extrato`.
+- [x] Sugerir commit `feat(core): conciliação de extrato`.
 
 ### Tarefa 4: Análise e gravação do extrato — CRÍTICA (sonnet + revisor)
 **Modify:** `packages/db/src/import-repo.ts` (`reconcileCandidates(tenantId, actor, unitId, from, to)` com recorte e `sensitiveExpression`, sem lançamentos já conciliados por importação concluída; `previousFitIds(tenantId, unitId, fitIds)` só de importações `completed` com lançamento ativo; `apply` aplica `reconcile` com diferença como versão nova com `amount_to_review`; `entriesForUndo` devolve também os conciliados que ainda têm o sinal posto pela importação, e o desfazer tira o sinal com versão nova, canal `web`), `apps/api/src/modules/imports/analyze-import.ts` (`bank_statement`: OFX por `parseOfx`, CSV pelo mapeamento com `direction: by_sign | debit_credit`; FITID → `duplicate`; `reconcile` → `match_*` e decisões; linhas novas pelo `ItemCategorizer`, forma "Não informada"), `apply-import.ts`, `imports-routes.ts` + contrato (`PATCH rows/:position` aceita `{ decision: "reconcile", entryId }` só se `entryId` ∈ candidatos ou é o `match_entry_id`), `entry-handlers.ts` (OFX pelo WhatsApp → importação `bank_statement`).
 **Testes (integração):** Review Focus 1, 4 e 5; exata → nada criado e lançamento sem versão nova; desfazer extrato com conciliação próxima → sinal removido e a linha volta a ser candidata numa nova importação; escolha de candidato pela rota; `entryId` fora dos candidatos → 422; OFX pelo `/documento`.
 **Comando:** `pnpm --filter @app/db test:int -- import-repo` e `pnpm --filter @app/api test:int -- imports` → verde.
-- [ ] Sugerir commit `feat(api): extrato bancário com conciliação`.
+- [x] Sugerir commit `feat(api): extrato bancário com conciliação`.
 
 ### Tarefa 5: Fechamento da E14 inteira — NATIVA (sonnet)
-- [ ] `pnpm typecheck && pnpm lint && pnpm test`; conferir o "Pronto quando" da E14 (OFX, planilha e XML viram lançamentos revisáveis sem duplicar).
-- [ ] E14 "Feita" em `canal-whatsapp.md`; `escopo-por-fase.md` (RF31 manual e RF35 marcados); `CLAUDE.md`; `andamento.md` e `pendencias.md` (0030, OFX real dos bancos do piloto, P19).
-- [ ] Roteiro E14c e versão final do `docs/planos/e14-roteiro.md`.
-- [ ] Revisão do contexto do Claude: candidatos prováveis a regra (`importacao.md`: origem por `import_id`, recorte nas consultas de duplicidade e conciliação). Propor, não criar.
-- [ ] Sugerir commit `docs: fechamento da E14`.
+- [x] `pnpm typecheck && pnpm lint && pnpm test`; conferir o "Pronto quando" da E14 (OFX, planilha e XML viram lançamentos revisáveis sem duplicar).
+- [x] E14 "Feita" em `canal-whatsapp.md`; `escopo-por-fase.md` (RF31 manual e RF35 marcados); `CLAUDE.md`; `andamento.md` e `pendencias.md` (0030, OFX real dos bancos do piloto, P19).
+- [x] Roteiro E14c e versão final do `docs/planos/e14-roteiro.md`.
+- [x] Revisão do contexto do Claude: candidatos prováveis a regra (`importacao.md`: origem por `import_id`, recorte nas consultas de duplicidade e conciliação). Propor, não criar.
+- [x] Sugerir commit `docs: fechamento da E14`.
 
 **Contagem E14c:** HAIKU 0 · NATIVA 3 · CRÍTICA 2.
 
