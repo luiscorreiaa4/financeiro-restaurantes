@@ -3,6 +3,7 @@ import Fastify from "fastify";
 import { type AuthRoutesDeps, authRoutes } from "./http/auth/auth-routes";
 import { type EntriesRoutesDeps, entriesRoutes } from "./http/entries/entries-routes";
 import { type ExportsRoutesDeps, exportsRoutes } from "./http/exports/exports-routes";
+import { type ImportsRoutesDeps, importsRoutes } from "./http/imports/imports-routes";
 import { appOriginOf, originGuard } from "./http/origin-guard";
 import type { PanelDeps } from "./http/panel/panel-context";
 import { panelRoutes } from "./http/panel/panel-routes";
@@ -41,6 +42,8 @@ export interface AppDeps {
   readonly entries?: EntriesRoutesDeps;
   /** Exportação Excel/CSV (F5, RF29): `/api/exports*`. */
   readonly exports?: ExportsRoutesDeps;
+  /** Importação de planilha e XML de NF-e (E14b, RF35): `/api/imports*`. */
+  readonly imports?: ImportsRoutesDeps;
   /** Configurações do painel (F6a, RF04): `/api/settings/*`. */
   readonly settings?: UnitsRoutesDeps &
     CatalogRoutesDeps &
@@ -85,6 +88,7 @@ export function buildApp(env: Pick<Env, "LOG_LEVEL" | "APP_URL">, deps: AppDeps 
   // Relatórios do dashboard (F4, RF27): só precisam do contexto do painel, as mesmas deps.
   if (deps.entries) app.register(reportsRoutes, { deps: deps.entries });
   if (deps.exports) app.register(exportsRoutes, { deps: deps.exports });
+  if (deps.imports) app.register(importsRoutes, { deps: deps.imports });
   if (deps.settings) app.register(unitsRoutes, { deps: deps.settings });
   if (deps.settings) app.register(catalogRoutes, { deps: deps.settings });
   if (deps.settings) app.register(categoriesRoutes, { deps: deps.settings });

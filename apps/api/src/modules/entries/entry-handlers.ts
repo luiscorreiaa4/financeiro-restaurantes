@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import {
   type AiUsageRecord,
   type AudioConverter,
   accessibleUnitIds,
   buildDrafts,
   type CatalogSnapshot,
+  type ClaimedInboundMessage,
   type Clock,
   type CorrectionExtractor,
   can,
@@ -18,9 +20,12 @@ import {
   editEntry,
   formatBRL,
   groupReceiptEntries,
+  type ImportRecord,
+  type ImportRepo,
   type InboundMediaRepo,
   type ItemCategorizer,
   interpretExtraction,
+  type JobQueue,
   MEDIA_TOO_LARGE,
   type MediaDownloader,
   type MediaStore,
@@ -40,8 +45,11 @@ import {
   type Transcriber,
   type UsageLimits,
 } from "@app/core";
+import { IMPORTS_INBOUND_MESSAGE_UNIQUE, isUniqueViolation } from "@app/db";
 import type { JobLogger } from "../../infra/logger";
 import { registerNfeXml } from "../fiscal/register-nfe-xml";
+import { enqueueAnalyzeImport } from "../imports/queues";
+import { whatsappSpreadsheet } from "../imports/whatsapp-file";
 import {
   CHOICE_CANCELLED_TEXT,
   OUT_OF_SCOPE_TEXT,
@@ -67,6 +75,8 @@ import {
   EXTRACTION_FAILED_TEXT,
   IMAGE_TOO_BIG_TEXT,
   IMPORT_COMING_SOON_TEXT,
+  IMPORT_NOT_ALLOWED_TEXT,
+  importReceivedText,
   NFE_ALPHANUMERIC_KEY_TEXT,
   NFE_NOT_AUTHORIZED_TEXT,
   NFE_OUTGOING_TEXT,
@@ -113,6 +123,13 @@ export interface EntryHandlerDeps {
     readonly transcriber: Transcriber;
     readonly qrReader: QrCodeReader;
     readonly limits: UsageLimits;
+  };
+  /** Planilha pelo WhatsApp (E14b): cria o lote, enfileira a análise e manda o link do painel. */
+  readonly imports: {
+    readonly repo: Pick<ImportRepo, "create" | "findByInboundMessage">;
+    readonly queue: JobQueue;
+    /** Endereço do painel, sem barra no fim. */
+    readonly appUrl: string;
   };
   /** Consultas pelo WhatsApp (E12a): a pergunta livre que a extração reconhece segue para cá. */
   readonly queries: QueryHandlers;
@@ -642,9 +659,118 @@ ${MIXED_MESSAGE_HINT}`
     });
   }
 
+  /** Unidade atual de quem enviou o documento; responde e devolve nulo se não puder receber. */
+  async function documentUnit(
+    context: RouteContext,
+    catalog: CatalogSnapshot,
+  ): Promise<string | null> {
+    const unitId = pickUnit({
+      catalog,
+      citedUnitId: context.citedUnitId,
+      hint: null,
+      defaultUnitId: context.defaultUnitId,
+      accessibleIds: accessibleUnitIds(context.sender),
+    });
+    if (unitId === null) {
+      await context.reply(UNIT_MISSING_TEXT, "notice");
+      return null;
+    }
+    const chosenUnit = catalog.units.find((unit) => unit.id === unitId);
+    if (chosenUnit && chosenUnit.status !== "active") {
+      await context.reply(UNIT_INACTIVE_TEXT, "notice");
+      return null;
+    }
+    return unitId;
+  }
+
+  /** Baixa o documento até 10 MB; maior que isso responde a recusa e devolve nulo. */
+  async function downloadDocument(context: RouteContext, mediaId: string) {
+    // O teto vai ao downloader: arquivo maior é cortado na leitura, nunca carregado inteiro.
+    const downloaded = await deps.media.downloader.download(mediaId, {
+      maxBytes: DOCUMENT_MAX_BYTES,
+    });
+    if (!downloaded.ok && downloaded.error.detail !== MEDIA_TOO_LARGE) {
+      throw new MediaFailedError(downloaded.error.detail);
+    }
+    if (!downloaded.ok || downloaded.value.bytes.length > DOCUMENT_MAX_BYTES) {
+      await context.reply(DOCUMENT_TOO_BIG_TEXT, "notice");
+      return null;
+    }
+    return downloaded.value;
+  }
+
   /**
-   * Documento (E14a, DD-48): XML de NF-e vira lançamentos na hora; PDF pede o XML; planilha e
-   * extrato chegam nas E14b e E14c; qualquer outro anexo é recusado sem ser baixado (RF31.CA04).
+   * Planilha (E14b, RF35, DD-48): só dono e gerente, e sem permissão nada é baixado. Nada é lançado
+   * aqui: o lote nasce em análise e a confirmação é no painel (RF35.R3). A mensagem é a chave de
+   * idempotência. Nome e conteúdo do arquivo nunca vão para o log.
+   */
+  async function handleSpreadsheet(
+    context: RouteContext,
+    mediaRef: NonNullable<ClaimedInboundMessage["media"]>,
+  ): Promise<void> {
+    const { sender } = context;
+    const { tenantId } = sender;
+    const messageId = context.message.id;
+    const { repo, queue, appUrl } = deps.imports;
+    if (!can(senderToActor(sender), "import:data")) {
+      await context.reply(IMPORT_NOT_ALLOWED_TEXT, "notice");
+      return;
+    }
+
+    const answer = async (record: ImportRecord) => {
+      // Ainda em análise: o job pode não ter ido para a fila (queda ou fila fora). A chave do job
+      // é lote e versão, então reenfileirar não duplica. A falha sobe para o job ser retentado.
+      if (record.status === "analyzing") {
+        await enqueueAnalyzeImport(queue, { tenantId, importId: record.id }, record.version);
+      }
+      if (await store.hasOutbound(tenantId, messageId, "notice")) return;
+      // A unidade é a do lote, não a atual: numa retentativa a pessoa pode já ter trocado.
+      const where = place(context, await store.loadCatalog(tenantId), record.unitId);
+      const url = `${appUrl}/importacoes/${record.id}`;
+      await context.reply(importReceivedText(where, url), "notice");
+    };
+
+    const byMessage = () => repo.findByInboundMessage(tenantId, messageId);
+    const existing = await byMessage();
+    if (existing) return answer(existing);
+
+    const unitId = await documentUnit(context, await store.loadCatalog(tenantId));
+    if (unitId === null) return;
+    const file = await downloadDocument(context, mediaRef.id);
+    if (file === null) return;
+    const { fileName, contentType } = whatsappSpreadsheet(mediaRef);
+    const stored = await deps.media.store.put({ tenantId, bytes: file.bytes, contentType });
+    await deps.media.inbound.attachMedia(messageId, stored.key);
+
+    let record: ImportRecord;
+    try {
+      record = await repo.create({
+        id: deps.newId(),
+        tenantId,
+        unitId,
+        kind: "spreadsheet_entries",
+        source: "whatsapp",
+        inboundMessageId: messageId,
+        fileKey: stored.key,
+        fileName,
+        fileSha256: createHash("sha256").update(file.bytes).digest("hex"),
+        fileSize: file.bytes.length,
+        createdBy: sender.userId,
+      });
+    } catch (error) {
+      if (!isUniqueViolation(error, IMPORTS_INBOUND_MESSAGE_UNIQUE)) throw error;
+      // Corrida de dois jobs da mesma mensagem: vale o lote de quem gravou primeiro.
+      const winner = await byMessage();
+      if (!winner) throw error;
+      return answer(winner);
+    }
+    return answer(record);
+  }
+
+  /**
+   * Documento (E14a e E14b, DD-48): XML de NF-e vira lançamentos na hora; planilha vira importação;
+   * PDF pede o XML; extrato chega na E14c; qualquer outro anexo é recusado sem ser baixado
+   * (RF31.CA04).
    */
   async function handleDocument(context: RouteContext): Promise<void> {
     const { sender } = context;
@@ -657,12 +783,13 @@ ${MIXED_MESSAGE_HINT}`
       await context.reply(UNSUPPORTED_TYPE_TEXT, "notice");
       return;
     }
+    const kind = classifyDocument({ fileName: mediaRef.fileName, mimeType: mediaRef.mimeType });
+    if (kind === "spreadsheet") return handleSpreadsheet(context, mediaRef);
     const actor = senderToActor(sender);
     if (!can(actor, "fiscal:send_xml")) {
       await context.reply(SEND_XML_FORBIDDEN_TEXT, "notice");
       return;
     }
-    const kind = classifyDocument({ fileName: mediaRef.fileName, mimeType: mediaRef.mimeType });
     if (kind !== "nfe_xml") {
       const text =
         kind === "pdf"
@@ -678,40 +805,15 @@ ${MIXED_MESSAGE_HINT}`
     if (existing.length > 0) return resend(context, existing, undefined, true);
 
     const catalog = await store.loadCatalog(tenantId);
-    const unitId = pickUnit({
-      catalog,
-      citedUnitId: context.citedUnitId,
-      hint: null,
-      defaultUnitId: context.defaultUnitId,
-      accessibleIds: accessibleUnitIds(sender),
-    });
-    if (unitId === null) {
-      await context.reply(UNIT_MISSING_TEXT, "notice");
-      return;
-    }
-    const chosenUnit = catalog.units.find((unit) => unit.id === unitId);
-    if (chosenUnit && chosenUnit.status !== "active") {
-      await context.reply(UNIT_INACTIVE_TEXT, "notice");
-      return;
-    }
+    const unitId = await documentUnit(context, catalog);
+    if (unitId === null) return;
 
-    // O teto vai ao downloader: arquivo maior é cortado na leitura, nunca carregado inteiro.
-    const downloaded = await media.downloader.download(mediaRef.id, {
-      maxBytes: DOCUMENT_MAX_BYTES,
-    });
-    if (!downloaded.ok && downloaded.error.detail === MEDIA_TOO_LARGE) {
-      await context.reply(DOCUMENT_TOO_BIG_TEXT, "notice");
-      return;
-    }
-    if (!downloaded.ok) throw new MediaFailedError(downloaded.error.detail);
-    if (downloaded.value.bytes.length > DOCUMENT_MAX_BYTES) {
-      await context.reply(DOCUMENT_TOO_BIG_TEXT, "notice");
-      return;
-    }
+    const file = await downloadDocument(context, mediaRef.id);
+    if (file === null) return;
     const stored = await media.store.put({
       tenantId,
-      bytes: downloaded.value.bytes,
-      contentType: downloaded.value.contentType,
+      bytes: file.bytes,
+      contentType: file.contentType,
     });
     await media.inbound.attachMedia(messageId, stored.key);
 
@@ -721,7 +823,7 @@ ${MIXED_MESSAGE_HINT}`
         tenantId,
         actor: { userId: sender.userId, actor, unitIds: accessibleUnitIds(sender) },
         senderUnitId: unitId,
-        bytes: downloaded.value.bytes,
+        bytes: file.bytes,
         fileKey: stored.key,
         origin: { kind: "inbound", inboundMessageId: messageId },
         channel: "whatsapp",

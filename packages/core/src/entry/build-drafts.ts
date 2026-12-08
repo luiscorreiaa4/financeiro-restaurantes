@@ -12,7 +12,11 @@ import { isPossibleDuplicate, type RecentEntry } from "./duplicate";
 import type { EntryDraft } from "./entry";
 import type { EntryFlag, ReadyEntry } from "./interpret";
 
-const FALLBACK_CATEGORY = { expense: "Outras despesas", revenue: "Outras receitas" } as const;
+/** Categoria do sistema para o que não se soube classificar, por tipo. */
+export const FALLBACK_CATEGORY = {
+  expense: "Outras despesas",
+  revenue: "Outras receitas",
+} as const;
 
 const UNIT_ALIASES: Readonly<Record<string, string>> = {
   kg: "KG",
@@ -56,7 +60,8 @@ export type { RecentEntry };
 export interface BuildDraftsInput {
   readonly catalog: CatalogSnapshot;
   readonly unitId: string;
-  readonly inboundMessageId: string;
+  /** Nulo na nota enviada pelo painel (a origem é a importação). */
+  readonly inboundMessageId: string | null;
   readonly recent: readonly RecentEntry[];
   /** Gera o id (UUID v7) de fornecedor novo; injetado para o teste ser determinístico. */
   readonly newId: () => string;

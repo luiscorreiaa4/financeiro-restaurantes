@@ -18,6 +18,7 @@ import {
   ok,
   planNfeEntries,
   RECENT_WINDOW_MS,
+  type RecentEntry,
   type Result,
   readNfe,
   resolveSupplierByDocument,
@@ -50,6 +51,11 @@ export interface RegisterNfeDeps {
   readonly clock: Clock;
   /** UUID v7. */
   readonly newId: () => string;
+  /**
+   * Candidatos ao sinal de duplicidade no recorte de quem envia (painel, RF06.R3). Sem isto, os
+   * lançamentos recentes da empresa (canal).
+   */
+  readonly findRecent?: (since: Date) => Promise<readonly RecentEntry[]>;
 }
 
 /** Quem envia a nota: o usuário, o que o papel permite e as unidades a que tem acesso. */
@@ -82,9 +88,7 @@ export type RegisterNfeErrorCode =
   /** Chave com letras (CNPJ alfanumérico, NT 2025.001): ainda não aceita (F1b-17). */
   | "alphanumeric_key"
   | "unit_inactive"
-  | "category_not_allowed"
-  /** Origem `import` só existe na E14b. */
-  | "origin_not_supported";
+  | "category_not_allowed";
 
 export interface RegisterNfeError {
   readonly code: RegisterNfeErrorCode;
@@ -136,9 +140,8 @@ export async function registerNfeXml(
 > {
   const { store, clock } = deps;
   const { tenantId, actor } = input;
-  // Na E14a só existe a origem de mensagem; a de importação entra com a coluna, na E14b.
-  if (input.origin.kind !== "inbound") return fail("origin_not_supported");
-  const inboundMessageId = input.origin.inboundMessageId;
+  const { origin } = input;
+  const inboundMessageId = origin.kind === "inbound" ? origin.inboundMessageId : null;
 
   const tree = parseXml(input.bytes);
   if (!tree.ok) return fail(tree.error.code);
@@ -197,10 +200,10 @@ export async function registerNfeXml(
   const ready = planNfeEntries({ nfe, categoryNames, catalog });
   const supplier = resolveSupplierByDocument(catalog, nfe.issuer);
   const document = comparableCnpj(nfe.issuer.cnpj) ?? nfe.issuer.cnpj;
-  const recent = await store.findRecentEntries(
-    tenantId,
-    new Date(clock.now().getTime() - RECENT_WINDOW_MS),
-  );
+  const since = new Date(clock.now().getTime() - RECENT_WINDOW_MS);
+  const recent = deps.findRecent
+    ? await deps.findRecent(since)
+    : await store.findRecentEntries(tenantId, since);
   const plan = buildDrafts(ready, {
     catalog,
     unitId,
@@ -248,6 +251,7 @@ export async function registerNfeXml(
       tenantId,
       userId: actor.userId,
       inboundMessageId,
+      ...(origin.kind === "import" ? { importId: origin.importId } : {}),
       entries: changes,
       newSuppliers:
         supplier.kind === "new"

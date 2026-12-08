@@ -13,3 +13,54 @@ Antes: `pnpm db:migrate` (migration 0028), depois `pnpm dev`, `pnpm dev:worker` 
 7. `/documento apps/api/test/fixtures/nfe/evil-doctype.xml`. Esperado: recusa de XML inválido; nada lançado.
 8. Cadastre outro CNPJ na empresa (painel) e repita o passo 1 com outra chave. Esperado: recusa por destinatário diferente.
 9. Com um lançador: o envio funciona; com arquivo `.exe` (crie um qualquer): "tipo não suportado", sem abrir.
+
+## E14b: planilha, confirmação e desfazer
+
+Antes: `pnpm db:migrate` (migrations 0028 e 0029), `pnpm db:seed:dev`, depois `pnpm dev`, `pnpm dev:worker` e `pnpm dev:chat` em terminais separados. A análise chama a IA (precisa da chave da Anthropic no `.env`).
+
+1. No chat, como o dono do Restaurante Demo: `/documento apps/api/test/fixtures/imports/planilha-exemplo.csv`. Esperado: resposta com a unidade e o link `.../importacoes/<id>` (a tela é da F13, o link ainda dá "não encontrado").
+2. Como atendente (`/como 11987650003`), mande o mesmo arquivo. Esperado: recusa (importação é do dono e do gerente).
+3. Abra `http://localhost:3000`, entre como o dono de exemplo (e-mail e senha em `packages/db/src/dev-seed.ts`) na empresa Restaurante Demo, abra o console do navegador (F12) e cole:
+
+```js
+const me = await (await fetch("/api/me")).json();
+const h = { "x-context": `${me.context.tenantId}.${me.context.unitId}`, "content-type": "application/json" };
+const { items } = await (await fetch("/api/imports", { headers: h })).json();
+const id = items[0].id;
+const detail = await (await fetch(`/api/imports/${id}`, { headers: h })).json();
+console.log(detail.item.status, detail.totals, detail.rows, detail.problems);
+```
+
+   Esperado: `awaiting_confirmation`, 3 linhas boas, 1 problema `invalid_date` (31/11) e os totais de novembro.
+4. Confirme:
+
+```js
+await (await fetch(`/api/imports/${id}/confirm`, { method: "POST", headers: h, body: JSON.stringify({ expectedVersion: detail.item.version }) })).json();
+```
+
+   Esperado: em segundos o lote fica `completed` e os 3 lançamentos aparecem em `/lancamentos` (período de novembro de 2026).
+5. Mande o mesmo arquivo de novo e repita o passo 3. Esperado: as 3 linhas como `duplicate` com `decision: "skip"` e `previousSameFile` preenchido.
+6. Desfaça o primeiro lote (troque `id` pelo dele, é o segundo de `items`):
+
+```js
+await (await fetch(`/api/imports/${items[1].id}/undo`, { method: "POST", headers: h })).json();
+```
+
+   Esperado: `undone`, `removed: 3`; os lançamentos vão para a lixeira e saem do dashboard.
+7. XML pelo painel (mesmo console, precisa de um arquivo escolhido à mão):
+
+```js
+const input = Object.assign(document.createElement("input"), { type: "file" });
+input.onchange = async () => {
+  const unit = me.context.unitId === "all" ? me.context.unitIds[0] : me.context.unitId;
+  const r = await fetch(`/api/imports?kind=nfe_xml&unitId=${unit}&fileName=nota.xml`, {
+    method: "POST",
+    headers: { ...h, "content-type": "application/octet-stream", "x-client-request-id": crypto.randomUUID() },
+    body: input.files[0],
+  });
+  console.log(r.status, await r.json());
+};
+input.click();
+```
+
+   Escolha `apps/api/test/fixtures/nfe/nfe-simples.xml`. Esperado: 201 e lote `completed` (ou 422 `nfe_duplicate` se a nota já foi lançada no roteiro da E14a).

@@ -16,6 +16,7 @@ import {
   createChoiceStore,
   createDatabase,
   createEntryStore,
+  createImportRepo,
   createInboundIngestRepo,
   createInboundMediaRepo,
   createInboundProcessingRepo,
@@ -126,6 +127,11 @@ function world(extractions: Parameters<typeof createFakeEntryExtractor>[0] = [])
   const qrReader: QrCodeReader = { read: () => null };
   const entryStore = createEntryStore(appDb);
   const entryHandlers = createEntryHandlers({
+    imports: {
+      repo: createImportRepo(createDatabase(db.app)),
+      queue: { enqueue: async () => ({ jobId: null }) },
+      appUrl: "http://painel.test",
+    },
     store: entryStore,
     extractor: createFakeEntryExtractor(extractions),
     correctionExtractor: createFakeCorrectionExtractor([]),

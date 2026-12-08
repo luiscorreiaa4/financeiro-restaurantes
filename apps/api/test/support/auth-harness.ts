@@ -6,6 +6,7 @@ import {
   createDatabase,
   createEntryStore,
   createFeeReapplyRepo,
+  createImportRepo,
   createMemberDirectory,
   createMembersRepo,
   createOwnedUnitsStore,
@@ -27,6 +28,7 @@ import { createSystemClock } from "../../src/infra/clock";
 import { createMemoryEmailSender } from "../../src/infra/email/memory-email-sender";
 import { createExportLinkSigner } from "../../src/infra/exports/export-link";
 import { createInMemoryExportStore } from "../../src/infra/exports/local-export-store";
+import { createInMemoryMediaStore } from "../../src/infra/media/local-media-store";
 import { createCheckEntry, createCheckSession } from "../../src/modules/auth/check-session";
 import { createProfileService } from "../../src/modules/profile/profile-service";
 import {
@@ -65,6 +67,8 @@ export interface ExportsTestKit {
 
 export interface AuthHarness {
   exports: ExportsTestKit;
+  /** Arquivos das importações; os jobs vão para `exports.jobs`, a mesma fila falsa. */
+  media: ReturnType<typeof createInMemoryMediaStore>;
   db: TestDatabase;
   authPool: ReturnType<typeof createPool>;
   appPool: ReturnType<typeof createPool>;
@@ -139,7 +143,8 @@ export async function startAuthHarness(): Promise<AuthHarness> {
     jobs: [],
     failNext: false,
   };
-  /** Fila falsa (exportações e reaplicação de taxa): guarda os jobs e falha sob comando. */
+  const media = createInMemoryMediaStore();
+  /** Fila falsa (exportações, reaplicação de taxa e importações): guarda os jobs e falha sob comando. */
   const fakeQueue = {
     async enqueue(queue: string, payload: Readonly<Record<string, unknown>>) {
       if (exportsKit.failNext) {
@@ -208,6 +213,17 @@ export async function startAuthHarness(): Promise<AuthHarness> {
         store: exportsKit.store,
         linkSigner: exportsKit.signer,
         queue: fakeQueue,
+        newId: uuidv7,
+      },
+      imports: {
+        ...panel,
+        clock,
+        imports: createImportRepo(panel.appDb),
+        media,
+        queue: fakeQueue,
+        store: createEntryStore(panel.appDb),
+        // Sem categorizador: os itens vão para "Outras despesas".
+        itemCategorizer: null,
         newId: uuidv7,
       },
       logStream: { write: (line) => logLines.push(line) },
@@ -332,6 +348,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
 
   return {
     exports: exportsKit,
+    media,
     setMergeLimit: (limit) => {
       limits.mergeLimit = limit;
     },

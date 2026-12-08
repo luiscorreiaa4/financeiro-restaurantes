@@ -2676,3 +2676,77 @@ describe("nome exibido por empresa (RF05.R2, F6b)", () => {
     expect(vers[0]?.changedBy.name).toBe("Aninha da Filial");
   });
 });
+
+describe("nota por XML enviada pelo painel: origem na importação (E14b, RF25)", () => {
+  const KEY = "9".repeat(44);
+  let first: string;
+  let second: string;
+  let sheetEntry: string;
+
+  async function batch(kind: string): Promise<string> {
+    const id = uuidv7();
+    await db.admin.query(
+      `insert into imports (id, tenant_id, unit_id, kind, status, source, file_key, file_name,
+         file_sha256, file_size, created_by)
+       values ($1, $2, $3, $4, 'completed', 'web', 'k', 'f', 'sha', 1, $5)`,
+      [id, a.tenantId, a.unitId, kind, a.userId],
+    );
+    return id;
+  }
+
+  async function imported(importId: string, position: number, categoryId?: string) {
+    const id = await insertEntry({
+      tenant: a,
+      occurredOn: "2026-10-12",
+      amountCents: 1234,
+      position,
+      channel: "import",
+      ...(categoryId ? { categoryId } : {}),
+    });
+    await db.admin.query("update entries set import_id = $2 where id = $1", [id, importId]);
+    return id;
+  }
+
+  beforeAll(async () => {
+    const nfe = await batch("nfe_xml");
+    first = await imported(nfe, 0);
+    second = await imported(nfe, 1);
+    await db.admin.query(
+      `insert into fiscal_documents (id, tenant_id, access_key, import_id, source, created_by)
+       values ($1, $2, $3, $4, 'ai_reading', $5)`,
+      [uuidv7(), a.tenantId, KEY, nfe, a.userId],
+    );
+    const sheet = await batch("spreadsheet_entries");
+    sheetEntry = await imported(sheet, 0);
+    await imported(sheet, 1, payrollCategoryId);
+  });
+
+  it("a busca pela chave de 44 dígitos acha os lançamentos da nota", async () => {
+    const found = await list(a.tenantId, OWNER, queryFor(FIXTURE, { q: KEY }));
+    expect(found.rows.map((item) => item.id).sort()).toEqual([first, second].sort());
+    const other = await list(b.tenantId, OWNER, queryFor(FIXTURE, { q: KEY }));
+    expect(other.rows).toEqual([]);
+  });
+
+  it("a origem traz a chave, sem mensagem", async () => {
+    expect(await source(a.tenantId, first)).toMatchObject({
+      channel: "import",
+      kind: "none",
+      accessKey: KEY,
+      siblingsSensitive: false,
+    });
+    expect(await source(a.tenantId, sheetEntry)).toMatchObject({
+      accessKey: null,
+      // Planilha não tem texto nem nota a esconder: o irmão de folha não restringe nada.
+      siblingsSensitive: false,
+    });
+  });
+
+  it("irmão da mesma nota em categoria sensível marca a origem (falha fechado)", async () => {
+    await db.admin.query("update entries set category_id = $2 where id = $1", [
+      second,
+      payrollCategoryId,
+    ]);
+    expect((await source(a.tenantId, first))?.siblingsSensitive).toBe(true);
+  });
+});

@@ -13,6 +13,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { createdAt, oneOf, primaryId, tenantIsolation } from "./_shared";
+import { imports } from "./imports";
 import { inboundMessages } from "./messages";
 import { tenantId, users } from "./tenants";
 
@@ -29,7 +30,9 @@ export const fiscalDocuments = pgTable(
     id: primaryId(),
     tenantId: tenantId(),
     accessKey: text("access_key").notNull(),
-    inboundMessageId: uuid("inbound_message_id").notNull(),
+    /** Origem: a mensagem do canal ou a importação pelo painel, exatamente uma. */
+    inboundMessageId: uuid("inbound_message_id"),
+    importId: uuid("import_id"),
     source: text("source").notNull(),
     needsRecheck: boolean("needs_recheck").notNull().default(false),
     /** Só `nfe_xml` (DD-48): dados lidos do XML; nulos nas notas por foto. */
@@ -51,6 +54,15 @@ export const fiscalDocuments = pgTable(
       columns: [t.tenantId, t.inboundMessageId],
       foreignColumns: [inboundMessages.tenantId, inboundMessages.id],
     }),
+    foreignKey({
+      name: "fiscal_documents_import_fk",
+      columns: [t.tenantId, t.importId],
+      foreignColumns: [imports.tenantId, imports.id],
+    }),
+    check(
+      "fiscal_documents_origin_check",
+      sql`num_nonnulls(${t.inboundMessageId}, ${t.importId}) = 1`,
+    ),
     index("fiscal_documents_tenant_created_idx").on(t.tenantId, t.createdAt),
     check("fiscal_documents_key_check", sql`${t.accessKey} ~ '^[0-9]{44}$'`),
     oneOf("fiscal_documents_source_check", "source", FISCAL_SOURCES),

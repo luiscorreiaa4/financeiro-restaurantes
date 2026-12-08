@@ -1,5 +1,7 @@
 import {
   type AiUsageRecord,
+  type ColumnMapper,
+  type ColumnMapping,
   type CorrectionExtractor,
   type CorrectionResult,
   type EntryExtractor,
@@ -212,6 +214,25 @@ export function createFakeItemCategorizer(
       if (next === undefined) throw new Error("FakeItemCategorizer sem resposta roteirizada");
       input.onUsage?.(ZERO_USAGE);
       if ("error" in next) return err({ code: "categorization_failed" });
+      return ok(next);
+    },
+  };
+}
+
+/** Sugeridor de mapeamento roteirizado: um mapeamento por chamada, ou erro (E14b). */
+export function createFakeColumnMapper(
+  script: readonly (ColumnMapping | { readonly error: "mapping_failed" })[],
+): ColumnMapper & { readonly calls: Array<Parameters<ColumnMapper["suggest"]>[0]> } {
+  const queue = [...script];
+  const calls: Array<Parameters<ColumnMapper["suggest"]>[0]> = [];
+  return {
+    calls,
+    async suggest(input) {
+      calls.push(input);
+      const next = queue.shift();
+      if (next === undefined) throw new Error("FakeColumnMapper sem resposta roteirizada");
+      input.onUsage?.(ZERO_USAGE);
+      if ("error" in next) return err({ code: "mapping_failed" });
       return ok(next);
     },
   };

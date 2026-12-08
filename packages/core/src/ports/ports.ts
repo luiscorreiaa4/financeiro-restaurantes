@@ -13,11 +13,25 @@ import type {
   CorrectionResult,
   Entry,
   EntryChange,
+  EntryFlag,
   ExtractionResult,
   RecentEntry,
 } from "../entry";
 import type { DomainError, Result } from "../errors";
+import type { RowErrorCode } from "../imports/interpret-row";
+import type { ColumnMapping, ImportPreview } from "../imports/mapping";
+import type { ImportRowForApply } from "../imports/prepare-entry";
+import type {
+  ImportDecision,
+  ImportDirection,
+  ImportKind,
+  ImportMappingSource,
+  ImportRowStatus,
+  ImportSource,
+  ImportStatus,
+} from "../imports/types";
 import type { EntryScope } from "../permissions/entry-scope";
+import type { Actor } from "../permissions/permissions";
 import type {
   EntryKindFilter,
   ItemPriceResult,
@@ -396,11 +410,17 @@ export interface TenantConversationRepo {
   hasPendingQuestion(input: { tenantId: string; userId: string; now: Date }): Promise<boolean>;
 }
 
-/** Gravação de lançamentos por mensagem (E7). Sempre dentro de `withTenant` no adaptador. */
+/** Gravação de lançamentos por mensagem (E7) ou por nota do painel (E14b). Sempre dentro de `withTenant` no adaptador. */
 export interface EntryRegistration {
   readonly tenantId: string;
   readonly userId: string;
-  readonly inboundMessageId: string;
+  /** Origem: a mensagem do canal ou a importação (`importId`), exatamente uma. */
+  readonly inboundMessageId: string | null;
+  /**
+   * Lote de XML enviado pelo painel: precisa estar em `importing` e sem lançamento. Passa a ter a
+   * unidade dos lançamentos (a nota pode ser de outra unidade, pelo CNPJ). Não abre pergunta.
+   */
+  readonly importId?: string;
   readonly entries: readonly { readonly position: number; readonly change: EntryChange }[];
   /** Com `document` (CNPJ), o fornecedor nasce com origem `invoice` (nota por XML, DD-48). */
   readonly newSuppliers: readonly {
@@ -564,6 +584,20 @@ export interface ItemCategorizer {
   }): Promise<Result<readonly (string | null)[], { code: "categorization_failed" }>>;
 }
 
+/**
+ * Sugere qual coluna do arquivo é cada campo (RF35.R2). A IA só mapeia colunas: valores e datas
+ * são convertidos pelo sistema. `header` e `sample` são o cabeçalho e as primeiras linhas;
+ * `headerRow` volta zerado e quem chama põe a linha certa.
+ */
+export interface ColumnMapper {
+  suggest(input: {
+    kind: ImportKind;
+    header: readonly string[];
+    sample: readonly (readonly string[])[];
+    onUsage?: (record: AiUsageRecord) => void;
+  }): Promise<Result<ColumnMapping, { code: "mapping_failed" }>>;
+}
+
 /** Leituras e registro das consultas do WhatsApp (E12a). */
 export interface WhatsappQueryStore {
   periodSums(
@@ -605,4 +639,309 @@ export interface WhatsappQueryStore {
     inboundMessageId: string;
     queryKind: WhatsappQueryKind;
   }): Promise<void>;
+}
+
+/** Quem consulta uma importação: o usuário e o que ele pode. */
+export interface ImportViewer {
+  readonly userId: string;
+  readonly actor: Actor;
+}
+
+/** Lote inteiro, para o worker e para a rota decidirem. Não vai para o navegador como está. */
+export interface ImportRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly unitId: string;
+  readonly kind: ImportKind;
+  readonly status: ImportStatus;
+  readonly source: ImportSource;
+  readonly inboundMessageId: string | null;
+  readonly clientRequestId: string | null;
+  readonly fileKey: string;
+  readonly fileName: string;
+  readonly fileSha256: string;
+  readonly fileSize: number;
+  readonly mapping: ColumnMapping | null;
+  readonly mappingSource: ImportMappingSource | null;
+  /** Cabeçalho e amostra do arquivo; leva conteúdo, então só para quem vê as linhas. */
+  readonly preview: ImportPreview | null;
+  readonly rowCount: number;
+  readonly importedCount: number;
+  readonly duplicateCount: number;
+  readonly errorCount: number;
+  readonly errorCode: string | null;
+  readonly version: number;
+  readonly createdBy: string;
+  /** Instantes em ISO. */
+  readonly createdAt: string;
+  readonly confirmedBy: string | null;
+  readonly confirmedAt: string | null;
+  readonly completedAt: string | null;
+  readonly undoneBy: string | null;
+  readonly undoneAt: string | null;
+}
+
+/** O que a tela recebe do lote. `mapping` vem nulo para quem não vê as linhas. */
+export interface ImportSummary
+  extends Omit<
+    ImportRecord,
+    "tenantId" | "inboundMessageId" | "clientRequestId" | "fileKey" | "fileSha256" | "preview"
+  > {
+  readonly unitName: string;
+  readonly createdByName: string;
+}
+
+export interface ImportView {
+  readonly summary: ImportSummary;
+  /** Falso = só contagens: nada de linhas, totais, células nem mapeamento (`canSeeImportRows`). */
+  readonly canSeeRows: boolean;
+}
+
+export interface NewImport {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly unitId: string;
+  readonly kind: ImportKind;
+  /** Padrão `analyzing`; o XML pelo painel nasce em `importing` (DD-48). */
+  readonly status?: "analyzing" | "importing";
+  readonly source: ImportSource;
+  readonly inboundMessageId?: string | null;
+  readonly clientRequestId?: string | null;
+  readonly fileKey: string;
+  readonly fileName: string;
+  readonly fileSha256: string;
+  readonly fileSize: number;
+  readonly createdBy: string;
+}
+
+/** Linha a guardar na análise. Linha com erro leva só o texto original e o código. */
+export type ImportRowDraft =
+  | (ImportRowForApply & {
+      readonly cells: readonly string[];
+      readonly decision: ImportDecision;
+      readonly externalId?: string | null;
+    })
+  | {
+      readonly position: number;
+      readonly cells: readonly string[];
+      readonly status: "error";
+      readonly errorCode: RowErrorCode;
+    };
+
+export interface ImportAnalysis {
+  /** `version` lida no `claimForAnalysis`: worker atrasado não regrava. */
+  readonly expectedVersion: number;
+  readonly mapping: ColumnMapping | null;
+  readonly mappingSource: ImportMappingSource | null;
+  readonly rows: readonly ImportRowDraft[];
+  readonly counts: {
+    readonly rowCount: number;
+    readonly duplicateCount: number;
+    readonly errorCount: number;
+  };
+  /** Código curto (ex.: `mapping_needed`), nunca conteúdo do arquivo. */
+  readonly errorCode: string | null;
+  readonly preview: ImportPreview | null;
+}
+
+export interface ImportRowRecord {
+  readonly position: number;
+  readonly cells: readonly string[];
+  readonly occurredOn: BusinessDate | null;
+  readonly description: string;
+  readonly amountCents: number | null;
+  readonly direction: ImportDirection | null;
+  readonly categoryId: string | null;
+  readonly categoryName: string | null;
+  readonly paymentMethodId: string | null;
+  readonly paymentMethodName: string | null;
+  readonly salesChannelId: string | null;
+  readonly salesChannelName: string | null;
+  readonly supplierName: string | null;
+  readonly orders: number | null;
+  readonly paidOn: BusinessDate | null;
+  readonly externalId: string | null;
+  readonly status: ImportRowStatus;
+  readonly errorCode: RowErrorCode | null;
+  readonly decision: ImportDecision;
+  readonly flags: readonly EntryFlag[];
+}
+
+export interface ImportMonthTotal {
+  /** `AAAA-MM` da competência. */
+  readonly month: string;
+  readonly direction: ImportDirection;
+  readonly count: number;
+  readonly totalCents: number;
+}
+
+/** Duplicata que a pessoa deixou de fora, só com o que se compara. */
+export type ImportSkippedDuplicate = Pick<
+  ImportRowForApply,
+  "position" | "occurredOn" | "amountCents" | "description"
+> & { readonly status: "duplicate" };
+
+export type ImportWriteResult =
+  | { readonly ok: true; readonly version: number }
+  | { readonly ok: false; readonly reason: "not_found" | "stale_version" | "invalid_state" };
+
+export type ImportDecisionResult =
+  | { readonly ok: true; readonly version: number }
+  | { readonly ok: false; readonly reason: "not_found" | "invalid_state" | "row_has_error" };
+
+export type ImportApplyResult =
+  /** Falso: o lote não estava em `importing` (outro worker já gravou); nada foi feito. */
+  | { readonly applied: false }
+  | { readonly applied: true; readonly importedCount: number; readonly errorCount: number };
+
+/**
+ * Lotes de importação (RF35). O adaptador roda cada método numa transação com o tenant.
+ *
+ * Só `findForActor`, `list` e `existingForDuplicates` aplicam o recorte de quem consulta. Os
+ * demais recebem o lote já autorizado: a rota chama `findForActor` antes (e exige `canSeeRows`
+ * para linhas, totais, decisão, mapeamento e confirmação).
+ */
+export interface ImportRepo {
+  /**
+   * Repetição pela chave de tentativa ou pela mensagem propaga o 23505 com o nome do índice
+   * (`imports_client_request_unique`, `imports_inbound_message_unique`).
+   */
+  create(input: NewImport): Promise<ImportRecord>;
+  findByClientRequest(
+    tenantId: string,
+    userId: string,
+    clientRequestId: string,
+  ): Promise<ImportRecord | null>;
+  findByInboundMessage(tenantId: string, inboundMessageId: string): Promise<ImportRecord | null>;
+  /**
+   * Lote inteiro (chave do arquivo e sha). SEM recorte de unidade nem de folha: só depois de
+   * `findForActor` ter devolvido este lote para o ator.
+   */
+  findRecord(tenantId: string, importId: string): Promise<ImportRecord | null>;
+  /** Lançamentos gravados pelo lote, inclusive os da lixeira. */
+  countEntries(tenantId: string, importId: string): Promise<number>;
+  /** Nulo: não existe, é de outra empresa ou de unidade fora do acesso. */
+  findForActor(
+    tenantId: string,
+    importId: string,
+    viewer: ImportViewer,
+  ): Promise<ImportView | null>;
+  /** Do mais novo para o mais velho. `cursor` é o `nextCursor` anterior. */
+  list(
+    tenantId: string,
+    viewer: ImportViewer,
+    cursor?: string | null,
+    limit?: number,
+  ): Promise<{ items: ImportView[]; nextCursor: string | null }>;
+  /** O lote, se ainda está em `analyzing`; senão nulo (o job não tem o que fazer). */
+  claimForAnalysis(tenantId: string, importId: string): Promise<ImportRecord | null>;
+  /**
+   * O lote em `importing` e as linhas a gravar; senão nulo. `skippedDuplicates` não são gravadas:
+   * servem à conferência de duplicidade (`lateDuplicates`).
+   */
+  claimForApply(
+    tenantId: string,
+    importId: string,
+  ): Promise<{
+    record: ImportRecord;
+    rows: ImportRowForApply[];
+    skippedDuplicates: ImportSkippedDuplicate[];
+  } | null>;
+  /** Substitui as linhas e passa a `awaiting_confirmation`; falso se o lote já andou. */
+  saveAnalysis(tenantId: string, importId: string, analysis: ImportAnalysis): Promise<boolean>;
+  /**
+   * Mapeamento da pessoa: volta a `analyzing` (quem chama enfileira a análise). Só planilha e
+   * relatório de vendas; os outros tipos dão `invalid_state`.
+   */
+  setMapping(
+    tenantId: string,
+    importId: string,
+    change: {
+      readonly mapping: ColumnMapping;
+      readonly kind?: "spreadsheet_entries" | "sales_report";
+    },
+    expectedVersion: number,
+  ): Promise<ImportWriteResult>;
+  setDecision(
+    tenantId: string,
+    importId: string,
+    position: number,
+    decision: ImportDecision,
+  ): Promise<ImportDecisionResult>;
+  /** Passa a `importing` (quem chama enfileira a gravação). Sem mapeamento: `invalid_state`. */
+  confirm(
+    tenantId: string,
+    importId: string,
+    expectedVersion: number,
+    userId: string,
+  ): Promise<ImportWriteResult>;
+  /** Só as linhas com `decision = import`, somadas no banco. */
+  monthlyTotals(tenantId: string, importId: string): Promise<ImportMonthTotal[]>;
+  rows(
+    tenantId: string,
+    importId: string,
+    page: {
+      readonly status?: ImportRowStatus;
+      /** Última posição já entregue. */
+      readonly cursor?: number | null;
+      readonly limit: number;
+    },
+  ): Promise<{ rows: ImportRowRecord[]; nextCursor: number | null }>;
+  /** Lançamentos ativos da unidade no período, só os que o ator vê (RF35.Obs2), sem teto. */
+  existingForDuplicates(
+    tenantId: string,
+    viewer: ImportViewer,
+    unitId: string,
+    from: BusinessDate,
+    to: BusinessDate,
+    /** Os lançamentos deste lote não contam (retentativa da gravação). */
+    excludeImportId?: string,
+  ): Promise<{ occurredOn: BusinessDate; amountCents: number; description: string }[]>;
+  /**
+   * Outro lote do mesmo arquivo, em qualquer unidade da empresa: concluído (e não desfeito), ou
+   * ainda por confirmar ou gravando. Para o aviso, lido na hora. O concluído vence. Não mostre o
+   * id sem conferir com `findForActor`.
+   */
+  previousSameFile(
+    tenantId: string,
+    sha256: string,
+    excludeImportId?: string,
+  ): Promise<{
+    id: string;
+    unitId: string;
+    status: "completed" | "awaiting_confirmation" | "importing";
+    completedAt: string | null;
+  } | null>;
+  /**
+   * Grava fornecedores, lançamentos e versões e conclui o lote, tudo numa transação com o lote
+   * travado. Posição já gravada, pulada ou com erro é ignorada. `rowErrors` são as linhas que o
+   * domínio recusou na gravação. Toda posição a gravar tem de vir em `changes` ou em
+   * `rowErrors`; faltando alguma, lança erro e nada é gravado. Para o XML (sem linhas), chamar com listas vazias conclui o lote
+   * contando os lançamentos que já têm `import_id`.
+   */
+  apply(
+    tenantId: string,
+    importId: string,
+    changes: readonly { readonly position: number; readonly change: EntryChange }[],
+    newSuppliers: readonly { readonly id: string; readonly name: string }[],
+    rowErrors?: readonly { readonly position: number; readonly errorCode: RowErrorCode }[],
+  ): Promise<ImportApplyResult>;
+  /** Lançamentos ativos da importação; `categoryIsSensitive` falha fechado. */
+  entriesForUndo(
+    tenantId: string,
+    importId: string,
+  ): Promise<{ entry: Entry; categoryIsSensitive: boolean }[]>;
+  /** `completed` para `undone`. Chame depois de mandar os lançamentos para a lixeira. */
+  markUndone(tenantId: string, importId: string, userId: string): Promise<boolean>;
+  /**
+   * Só se o lote está em `from`, a situação do job que falhou. `code` é curto, nunca conteúdo do
+   * arquivo.
+   */
+  markFailed(
+    tenantId: string,
+    importId: string,
+    code: string,
+    from: "analyzing" | "importing",
+    expectedVersion?: number,
+  ): Promise<boolean>;
 }
