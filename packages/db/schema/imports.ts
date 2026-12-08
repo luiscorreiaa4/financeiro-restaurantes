@@ -3,12 +3,14 @@ import {
   IMPORT_DIRECTIONS,
   IMPORT_KINDS,
   IMPORT_MAPPING_SOURCES,
+  IMPORT_MATCH_KINDS,
   IMPORT_ROW_STATUSES,
   IMPORT_SOURCES,
   IMPORT_STATUSES,
 } from "@app/core";
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   foreignKey,
   index,
   integer,
@@ -23,6 +25,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { cents, createdAt, oneOf, primaryId, tenantIsolation } from "./_shared";
 import { categories, paymentMethods, salesChannels } from "./catalog";
+import { entries } from "./entries";
 import { inboundMessages } from "./messages";
 import { tenantId, units, users } from "./tenants";
 
@@ -128,6 +131,13 @@ export const importRows = pgTable(
     errorCode: text("error_code"),
     decision: text("decision").notNull(),
     flags: text("flags").array().notNull().default(sql`'{}'::text[]`),
+    /** Conciliação (E14c): o lançamento que a linha já é, e como casou. */
+    matchEntryId: uuid("match_entry_id"),
+    matchKind: text("match_kind"),
+    /** Quando há mais de um candidato, a pessoa escolhe (RF35.Obs5). */
+    candidateEntryIds: uuid("candidate_entry_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    /** A gravação pôs VALOR_A_REVISAR no lançamento casado: desfazer só tira o que ela pôs. */
+    matchFlagged: boolean("match_flagged").notNull().default(false),
   },
   (t) => [
     unique("import_rows_import_position_unique").on(t.importId, t.position),
@@ -146,10 +156,24 @@ export const importRows = pgTable(
       columns: [t.tenantId, t.salesChannelId],
       foreignColumns: [salesChannels.tenantId, salesChannels.id],
     }),
+    foreignKey({
+      name: "import_rows_match_entry_fk",
+      columns: [t.tenantId, t.matchEntryId],
+      foreignColumns: [entries.tenantId, entries.id],
+    }),
     index("import_rows_tenant_import_idx").on(t.tenantId, t.importId, t.position),
+    // Quem já está conciliado com o lançamento.
+    index("import_rows_tenant_match_idx")
+      .on(t.tenantId, t.matchEntryId)
+      .where(sql`${t.matchEntryId} is not null`),
+    // Duplicidade pelo FITID do OFX.
+    index("import_rows_tenant_external_idx")
+      .on(t.tenantId, t.externalId)
+      .where(sql`${t.externalId} is not null`),
     oneOf("import_rows_direction_check", "direction", IMPORT_DIRECTIONS),
     oneOf("import_rows_status_check", "status", IMPORT_ROW_STATUSES),
     oneOf("import_rows_decision_check", "decision", IMPORT_DECISIONS),
+    oneOf("import_rows_match_kind_check", "match_kind", IMPORT_MATCH_KINDS),
     tenantIsolation("import_rows"),
   ],
 );

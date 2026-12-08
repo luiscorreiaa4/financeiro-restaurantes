@@ -32,8 +32,13 @@ export type ImportDirection = (typeof IMPORT_DIRECTIONS)[number];
 export const IMPORT_ROW_STATUSES = ["ok", "duplicate", "error"] as const;
 export type ImportRowStatus = (typeof IMPORT_ROW_STATUSES)[number];
 
-export const IMPORT_DECISIONS = ["import", "skip"] as const;
+/** `reconcile`: a linha do extrato é um lançamento que já existe, e nada é criado (RF35.Obs5). */
+export const IMPORT_DECISIONS = ["import", "skip", "reconcile"] as const;
 export type ImportDecision = (typeof IMPORT_DECISIONS)[number];
+
+/** Como a linha casou com o lançamento: mesmo valor, ou diferença dentro do limite (P19). */
+export const IMPORT_MATCH_KINDS = ["exact", "near"] as const;
+export type ImportMatchKind = (typeof IMPORT_MATCH_KINDS)[number];
 
 /** Máximo de linhas de dados por importação. */
 export const IMPORT_MAX_ROWS = 5000; // [PROVISÓRIO – P19]

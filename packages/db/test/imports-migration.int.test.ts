@@ -187,7 +187,8 @@ describe("tabelas de importação", () => {
 
   it.each([
     ["status", "novo"],
-    ["decision", "reconcile"],
+    ["decision", "merge"],
+    ["match_kind", "far"],
     ["direction", "transfer"],
   ])("recusa linha com %s fora da lista", async (column, value) => {
     await expect(row(a, { position: 70, [column]: value })).rejects.toMatchObject({
@@ -238,6 +239,53 @@ describe("tabelas de importação", () => {
         error: "42501",
       });
     });
+  });
+});
+
+describe("conciliação nas linhas de importação (migration 0030, RF35.Obs5)", () => {
+  it("guarda o lançamento casado, os candidatos e a decisão de conciliar", async () => {
+    await entry(a, { id: uuidv7(), import_id: a.importId, position: 90 });
+    const { rows } = await db.admin.query(
+      "select id from entries where tenant_id = $1 and position = 90",
+      [a.tenantId],
+    );
+    await expect(
+      row(a, {
+        position: 91,
+        decision: "reconcile",
+        match_entry_id: rows[0].id,
+        match_kind: "near",
+        candidate_entry_ids: [rows[0].id],
+      }),
+    ).resolves.toMatchObject({ rowCount: 1 });
+  });
+
+  it("linha sem conciliação nasce sem candidatos e sem sinal posto", async () => {
+    await row(a, { position: 92 });
+    const { rows } = await db.admin.query(
+      "select candidate_entry_ids, match_flagged from import_rows where import_id = $1 and position = 92",
+      [a.importId],
+    );
+    expect(rows[0]).toEqual({ candidate_entry_ids: [], match_flagged: false });
+  });
+
+  it("recusa linha casada com lançamento de outra empresa", async () => {
+    const id = uuidv7();
+    await entry(b, { id, import_id: b.importId, position: 93 });
+    await expect(row(a, { position: 93, match_entry_id: id })).rejects.toMatchObject({
+      code: FK_VIOLATION,
+      constraint: "import_rows_match_entry_fk",
+    });
+  });
+});
+
+describe("índice do lançamento casado (migration 0030)", () => {
+  it("é parcial por empresa e lançamento", async () => {
+    const { rows } = await db.admin.query(
+      "select indexdef from pg_indexes where indexname = 'import_rows_tenant_match_idx'",
+    );
+    expect(rows[0]?.indexdef).toContain("(tenant_id, match_entry_id)");
+    expect(rows[0]?.indexdef).toContain("WHERE (match_entry_id IS NOT NULL)");
   });
 });
 
