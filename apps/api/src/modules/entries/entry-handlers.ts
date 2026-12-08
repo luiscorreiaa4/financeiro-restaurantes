@@ -49,7 +49,7 @@ import { IMPORTS_INBOUND_MESSAGE_UNIQUE, isUniqueViolation } from "@app/db";
 import type { JobLogger } from "../../infra/logger";
 import { registerNfeXml } from "../fiscal/register-nfe-xml";
 import { enqueueAnalyzeImport } from "../imports/queues";
-import { whatsappSpreadsheet } from "../imports/whatsapp-file";
+import { whatsappImportFile } from "../imports/whatsapp-file";
 import {
   CHOICE_CANCELLED_TEXT,
   OUT_OF_SCOPE_TEXT,
@@ -74,7 +74,6 @@ import {
   duplicateReceiptText,
   EXTRACTION_FAILED_TEXT,
   IMAGE_TOO_BIG_TEXT,
-  IMPORT_COMING_SOON_TEXT,
   IMPORT_NOT_ALLOWED_TEXT,
   importReceivedText,
   NFE_ALPHANUMERIC_KEY_TEXT,
@@ -700,11 +699,11 @@ ${MIXED_MESSAGE_HINT}`
   }
 
   /**
-   * Planilha (E14b, RF35, DD-48): só dono e gerente, e sem permissão nada é baixado. Nada é lançado
-   * aqui: o lote nasce em análise e a confirmação é no painel (RF35.R3). A mensagem é a chave de
+   * Planilha ou extrato OFX (RF35, DD-48): só dono e gerente, e sem permissão nada é baixado.
+   * Nada é lançado aqui: o lote nasce em análise e a confirmação é no painel (RF35.R3). A mensagem é a chave de
    * idempotência. Nome e conteúdo do arquivo nunca vão para o log.
    */
-  async function handleSpreadsheet(
+  async function handleImportFile(
     context: RouteContext,
     mediaRef: NonNullable<ClaimedInboundMessage["media"]>,
   ): Promise<void> {
@@ -727,7 +726,7 @@ ${MIXED_MESSAGE_HINT}`
       // A unidade é a do lote, não a atual: numa retentativa a pessoa pode já ter trocado.
       const where = place(context, await store.loadCatalog(tenantId), record.unitId);
       const url = `${appUrl}/importacoes/${record.id}`;
-      await context.reply(importReceivedText(where, url), "notice");
+      await context.reply(importReceivedText(where, url, record.kind), "notice");
     };
 
     const byMessage = () => repo.findByInboundMessage(tenantId, messageId);
@@ -738,7 +737,7 @@ ${MIXED_MESSAGE_HINT}`
     if (unitId === null) return;
     const file = await downloadDocument(context, mediaRef.id);
     if (file === null) return;
-    const { fileName, contentType } = whatsappSpreadsheet(mediaRef);
+    const { kind, fileName, contentType } = whatsappImportFile(mediaRef);
     const stored = await deps.media.store.put({ tenantId, bytes: file.bytes, contentType });
     await deps.media.inbound.attachMedia(messageId, stored.key);
 
@@ -748,7 +747,7 @@ ${MIXED_MESSAGE_HINT}`
         id: deps.newId(),
         tenantId,
         unitId,
-        kind: "spreadsheet_entries",
+        kind,
         source: "whatsapp",
         inboundMessageId: messageId,
         fileKey: stored.key,
@@ -768,9 +767,8 @@ ${MIXED_MESSAGE_HINT}`
   }
 
   /**
-   * Documento (E14a e E14b, DD-48): XML de NF-e vira lançamentos na hora; planilha vira importação;
-   * PDF pede o XML; extrato chega na E14c; qualquer outro anexo é recusado sem ser baixado
-   * (RF31.CA04).
+   * Documento (E14, DD-48): XML de NF-e vira lançamentos na hora; planilha e extrato OFX viram
+   * importação; PDF pede o XML; qualquer outro anexo é recusado sem ser baixado (RF31.CA04).
    */
   async function handleDocument(context: RouteContext): Promise<void> {
     const { sender } = context;
@@ -784,20 +782,14 @@ ${MIXED_MESSAGE_HINT}`
       return;
     }
     const kind = classifyDocument({ fileName: mediaRef.fileName, mimeType: mediaRef.mimeType });
-    if (kind === "spreadsheet") return handleSpreadsheet(context, mediaRef);
+    if (kind === "spreadsheet" || kind === "ofx") return handleImportFile(context, mediaRef);
     const actor = senderToActor(sender);
     if (!can(actor, "fiscal:send_xml")) {
       await context.reply(SEND_XML_FORBIDDEN_TEXT, "notice");
       return;
     }
     if (kind !== "nfe_xml") {
-      const text =
-        kind === "pdf"
-          ? PDF_SEND_XML_TEXT
-          : kind === "other"
-            ? UNSUPPORTED_TYPE_TEXT
-            : IMPORT_COMING_SOON_TEXT;
-      await context.reply(text, "notice");
+      await context.reply(kind === "pdf" ? PDF_SEND_XML_TEXT : UNSUPPORTED_TYPE_TEXT, "notice");
       return;
     }
     // Retry depois de gravar: só reenvia o que faltou, sem baixar nem categorizar de novo.

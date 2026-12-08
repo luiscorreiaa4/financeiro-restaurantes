@@ -30,7 +30,9 @@ export type RowErrorCode =
   | "fee_exceeds_amount"
   | "sales_channel_required"
   /** Categoria sensível que quem importa não pode lançar (RF06.R3); posta pela análise ou gravação. */
-  | "category_not_allowed";
+  | "category_not_allowed"
+  /** Extrato: o lançamento casado deixou de valer entre a prévia e a gravação (RF35.Obs5). */
+  | "match_lost";
 
 export type InterpretedRow =
   | {

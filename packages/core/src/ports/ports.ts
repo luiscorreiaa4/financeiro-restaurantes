@@ -21,11 +21,13 @@ import type { DomainError, Result } from "../errors";
 import type { RowErrorCode } from "../imports/interpret-row";
 import type { ColumnMapping, ImportPreview } from "../imports/mapping";
 import type { ImportRowForApply } from "../imports/prepare-entry";
+import type { ReconcileCandidate } from "../imports/reconcile";
 import type {
   ImportDecision,
   ImportDirection,
   ImportKind,
   ImportMappingSource,
+  ImportMatchKind,
   ImportRowStatus,
   ImportSource,
   ImportStatus,
@@ -720,6 +722,10 @@ export type ImportRowDraft =
       readonly cells: readonly string[];
       readonly decision: ImportDecision;
       readonly externalId?: string | null;
+      /** Conciliação do extrato (RF35.Obs5): o casado, como casou, ou os candidatos. */
+      readonly matchEntryId?: string | null;
+      readonly matchKind?: ImportMatchKind | null;
+      readonly candidateEntryIds?: readonly string[];
     })
   | {
       readonly position: number;
@@ -765,6 +771,9 @@ export interface ImportRowRecord {
   readonly errorCode: RowErrorCode | null;
   readonly decision: ImportDecision;
   readonly flags: readonly EntryFlag[];
+  readonly matchEntryId: string | null;
+  readonly matchKind: ImportMatchKind | null;
+  readonly candidateEntryIds: readonly string[];
 }
 
 export interface ImportMonthTotal {
@@ -785,9 +794,28 @@ export type ImportWriteResult =
   | { readonly ok: true; readonly version: number }
   | { readonly ok: false; readonly reason: "not_found" | "stale_version" | "invalid_state" };
 
+/** Decisão da pessoa sobre uma linha; `entryId` só vale para `reconcile`. */
+export interface ImportRowChoice {
+  readonly decision: ImportDecision;
+  readonly entryId?: string;
+}
+
 export type ImportDecisionResult =
   | { readonly ok: true; readonly version: number }
-  | { readonly ok: false; readonly reason: "not_found" | "invalid_state" | "row_has_error" };
+  | {
+      readonly ok: false;
+      readonly reason:
+        | "not_found"
+        | "invalid_state"
+        | "row_has_error"
+        /** Não é o casado nem candidato da linha, ou o ator já não pode conciliá-lo. */
+        | "invalid_entry"
+        /**
+         * Já está conciliado com outra linha (do lote ou de importação concluída), ou foi criado
+         * por um extrato (um para um).
+         */
+        | "entry_taken";
+    };
 
 export type ImportApplyResult =
   /** Falso: o lote não estava em `importing` (outro worker já gravou); nada foi feito. */
@@ -797,7 +825,8 @@ export type ImportApplyResult =
 /**
  * Lotes de importação (RF35). O adaptador roda cada método numa transação com o tenant.
  *
- * Só `findForActor`, `list` e `existingForDuplicates` aplicam o recorte de quem consulta. Os
+ * Só `findForActor`, `list`, `existingForDuplicates`, `reconcileCandidates`, `previousFitIds`,
+ * `setDecision` (com `reconcile`) e `apply` (na conciliação) aplicam o recorte de quem consulta. Os
  * demais recebem o lote já autorizado: a rota chama `findForActor` antes (e exige `canSeeRows`
  * para linhas, totais, decisão, mapeamento e confirmação).
  */
@@ -850,15 +879,16 @@ export interface ImportRepo {
   /** Substitui as linhas e passa a `awaiting_confirmation`; falso se o lote já andou. */
   saveAnalysis(tenantId: string, importId: string, analysis: ImportAnalysis): Promise<boolean>;
   /**
-   * Mapeamento da pessoa: volta a `analyzing` (quem chama enfileira a análise). Só planilha e
-   * relatório de vendas; os outros tipos dão `invalid_state`.
+   * Mapeamento da pessoa: volta a `analyzing` (quem chama enfileira a análise). Planilha,
+   * relatório de vendas e extrato CSV (DD-50); XML e extrato OFX (sem colunas) dão
+   * `invalid_state`.
    */
   setMapping(
     tenantId: string,
     importId: string,
     change: {
       readonly mapping: ColumnMapping;
-      readonly kind?: "spreadsheet_entries" | "sales_report";
+      readonly kind?: "spreadsheet_entries" | "sales_report" | "bank_statement";
     },
     expectedVersion: number,
   ): Promise<ImportWriteResult>;
@@ -866,9 +896,13 @@ export interface ImportRepo {
     tenantId: string,
     importId: string,
     position: number,
-    decision: ImportDecision,
+    choice: ImportRowChoice,
+    viewer: ImportViewer,
   ): Promise<ImportDecisionResult>;
-  /** Passa a `importing` (quem chama enfileira a gravação). Sem mapeamento: `invalid_state`. */
+  /**
+   * Passa a `importing` (quem chama enfileira a gravação). Sem mapeamento: `invalid_state`,
+   * menos o extrato OFX.
+   */
   confirm(
     tenantId: string,
     importId: string,
@@ -896,7 +930,31 @@ export interface ImportRepo {
     to: BusinessDate,
     /** Os lançamentos deste lote não contam (retentativa da gravação). */
     excludeImportId?: string,
-  ): Promise<{ occurredOn: BusinessDate; amountCents: number; description: string }[]>;
+  ): Promise<
+    { entryId: string; occurredOn: BusinessDate; amountCents: number; description: string }[]
+  >;
+  /**
+   * Lançamentos da unidade, no recorte do ator, que a linha do extrato pode ser (RF35.Obs5):
+   * ativos, com pagamento (ou competência) no período, ainda não conciliados e não criados por
+   * outro extrato. Receita compara pelo líquido, despesa pelo valor.
+   */
+  reconcileCandidates(
+    tenantId: string,
+    viewer: ImportViewer,
+    unitId: string,
+    from: BusinessDate,
+    to: BusinessDate,
+  ): Promise<ReconcileCandidate[]>;
+  /**
+   * FITIDs da lista já presentes em importação concluída da unidade, com o lançamento (criado ou
+   * conciliado) ainda ativo e visível para o ator (a folha não é revelada a quem não a vê).
+   */
+  previousFitIds(
+    tenantId: string,
+    viewer: ImportViewer,
+    unitId: string,
+    fitIds: readonly string[],
+  ): Promise<Set<string>>;
   /**
    * Outro lote do mesmo arquivo, em qualquer unidade da empresa: concluído (e não desfeito), ou
    * ainda por confirmar ou gravando. Para o aviso, lido na hora. O concluído vence. Não mostre o
@@ -918,6 +976,10 @@ export interface ImportRepo {
    * domínio recusou na gravação. Toda posição a gravar tem de vir em `changes` ou em
    * `rowErrors`; faltando alguma, lança erro e nada é gravado. Para o XML (sem linhas), chamar com listas vazias conclui o lote
    * contando os lançamentos que já têm `import_id`.
+   *
+   * Linhas conciliadas são conferidas de novo, com o lançamento travado: a que já não vale é
+   * solta (`skip`, sem casamento) e a próxima com diferença põe VALOR_A_REVISAR. Havendo linha
+   * conciliada, `reconciliation` (quem confirma) é obrigatório.
    */
   apply(
     tenantId: string,
@@ -925,12 +987,17 @@ export interface ImportRepo {
     changes: readonly { readonly position: number; readonly change: EntryChange }[],
     newSuppliers: readonly { readonly id: string; readonly name: string }[],
     rowErrors?: readonly { readonly position: number; readonly errorCode: RowErrorCode }[],
+    reconciliation?: { readonly viewer: ImportViewer; readonly at: Date },
   ): Promise<ImportApplyResult>;
-  /** Lançamentos ativos da importação; `categoryIsSensitive` falha fechado. */
+  /**
+   * Os lançamentos ativos criados pelo lote (`reconciled: false`, para a lixeira) e os
+   * conciliados em que o lote pôs VALOR_A_REVISAR e o sinal continua (`reconciled: true`: só se
+   * tira o sinal, nunca se exclui). `categoryIsSensitive` falha fechado.
+   */
   entriesForUndo(
     tenantId: string,
     importId: string,
-  ): Promise<{ entry: Entry; categoryIsSensitive: boolean }[]>;
+  ): Promise<{ entry: Entry; categoryIsSensitive: boolean; reconciled: boolean }[]>;
   /** `completed` para `undone`. Chame depois de mandar os lançamentos para a lixeira. */
   markUndone(tenantId: string, importId: string, userId: string): Promise<boolean>;
   /**

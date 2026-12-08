@@ -313,3 +313,45 @@ describe("FeeReapplyRepo: estado e leitura", () => {
     expect(reloaded.entries.map((e) => e.id)).toEqual([e1]);
   });
 });
+
+describe("reaplicação de taxa e receita do extrato (DD-50)", () => {
+  it("receita criada de extrato bancário fica fora; a de planilha continua dentro", async () => {
+    const pm = await addMethod(a, "Pix do extrato", 100);
+    const importOf = async (kind: string) => {
+      const id = uuidv7();
+      await db.admin.query(
+        `insert into imports (id, tenant_id, unit_id, kind, status, source, file_key, file_name,
+           file_sha256, file_size, created_by)
+         values ($1, $2, $3, $4, 'completed', 'web', 'k', 'x', 'h', 1, $5)`,
+        [id, a.tenantId, a.unitId, kind, a.userId],
+      );
+      return id;
+    };
+    const revenue = async (importId: string | null) => {
+      const id = uuidv7();
+      await db.admin.query(
+        `insert into entries (id, tenant_id, unit_id, type, occurred_on, paid_on, description,
+           amount_cents, net_cents, payment_method_id, sales_channel_id, created_by, import_id,
+           position)
+         values ($1, $2, $3, 'revenue', '2026-10-10', '2026-10-10', 'Venda', 1000, 1000, $4, $5,
+           $6, $7, $8)`,
+        [id, a.tenantId, a.unitId, pm, a.salesChannelId, a.userId, importId, importId ? 1 : 0],
+      );
+      return id;
+    };
+    const fromBank = await revenue(await importOf("bank_statement"));
+    const fromSheet = await revenue(await importOf("spreadsheet_entries"));
+    const typed = await revenue(null);
+
+    const scope = {
+      targetKind: "payment_method" as const,
+      targetId: pm,
+      from: "2026-10-01",
+      to: "2026-10-31",
+    };
+    const batch = await repo().loadBatch(a.tenantId, scope, null, 50);
+    expect(batch.entries.map((entry) => entry.id).sort()).toEqual([fromSheet, typed].sort());
+    const reread = await repo().loadEntries(a.tenantId, scope, [fromBank, typed]);
+    expect(reread.entries.map((entry) => entry.id)).toEqual([typed]);
+  });
+});

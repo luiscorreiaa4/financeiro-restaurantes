@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lateDuplicates, markDuplicates } from "./duplicates";
+import { lateDuplicates, markDuplicates, matchDuplicates } from "./duplicates";
 
 const line = { occurredOn: "2026-11-01", amountCents: 1000, description: "Gás" };
 
@@ -40,5 +40,25 @@ describe("duplicidade conferida na gravação", () => {
   it("a linha que já era duplicata absorve o existente dela, em qualquer posição", () => {
     expect(lateDuplicates([ok(1), duplicate(2)], [line]).size).toBe(0);
     expect([...lateDuplicates([ok(1), duplicate(2)], [line, line])]).toEqual([1]);
+  });
+});
+
+describe("qual lançamento cada linha consumiu", () => {
+  const row = (position: number, status: "ok" | "duplicate" = "ok") => ({
+    position,
+    ...line,
+    status,
+  });
+  const entry = (entryId: string) => ({ entryId, ...line });
+  const consumed = (rows: ReturnType<typeof row>[], existing: ReturnType<typeof entry>[]) =>
+    [...matchDuplicates(rows, existing)].map(([position, found]) => [position, found.entryId]);
+
+  it("cada existente vai para uma linha só", () => {
+    expect(consumed([row(1), row(2)], [entry("a")])).toEqual([[1, "a"]]);
+  });
+
+  it("a linha que já era duplicata fica com o primeiro existente e não entra no resultado", () => {
+    expect(consumed([row(1), row(2, "duplicate")], [entry("a"), entry("b")])).toEqual([[1, "b"]]);
+    expect(consumed([row(1), row(2, "duplicate")], [entry("a")])).toEqual([]);
   });
 });

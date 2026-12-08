@@ -180,7 +180,10 @@ async function loadCatalog(tx: Transaction): Promise<FeeReapplicationCatalog> {
   };
 }
 
-/** Recorte da reaplicação: receita não excluída do alvo, no período (data do lançamento). */
+/**
+ * Recorte da reaplicação: receita não excluída do alvo, no período (data do lançamento). A criada
+ * de extrato bancário fica fora: o valor do banco já é o líquido (DD-50).
+ */
 const inScope = (tenantId: string, scope: FeeReapplicationScope) =>
   and(
     eq(entries.tenantId, tenantId),
@@ -191,6 +194,8 @@ const inScope = (tenantId: string, scope: FeeReapplicationScope) =>
     scope.targetKind === "payment_method"
       ? eq(entries.paymentMethodId, scope.targetId)
       : eq(entries.salesChannelId, scope.targetId),
+    sql`not exists (select 1 from imports i
+      where i.id = ${entries.importId} and i.kind = 'bank_statement')`,
   );
 
 const activeOf = (tx: Transaction, kind: FeeTargetKind, id: string) =>

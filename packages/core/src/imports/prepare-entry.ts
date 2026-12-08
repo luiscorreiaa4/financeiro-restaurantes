@@ -3,7 +3,7 @@ import { type CatalogSnapshot, normalizeName, resolveFeeRule } from "../entry/ca
 import type { EntryDraft } from "../entry/entry";
 import type { EntryFlag } from "../entry/interpret";
 import { NO_FEE } from "../money";
-import type { ImportDirection, ImportRowStatus } from "./types";
+import type { ImportDirection, ImportKind, ImportRowStatus } from "./types";
 
 /** Linha guardada em `import_rows` que vai ser gravada (linha com erro nunca chega aqui). */
 export interface ImportRowForApply {
@@ -40,13 +40,20 @@ export function supplierIndex(catalog: CatalogSnapshot): Map<string, string> {
 
 /**
  * Rascunho do lançamento importado, com a mesma regra de taxa do painel (`createEntry` calcula
- * taxa e líquido). Duplicada que a pessoa mandou importar ganha POSSIVEL_DUPLICIDADE; importação
+ * taxa e líquido). Receita de extrato bancário entra sem taxa: o valor do extrato já é o líquido
+ * (RF35.Obs9, DD-50). Duplicada que a pessoa mandou importar ganha POSSIVEL_DUPLICIDADE; importação
  * não marca DATA_ANTIGA (RF35.Obs7). Fornecedor novo: quem chama o cria antes e o põe no
  * `catalog`; nome que não está lá (nem em `supplierIds`, o índice pronto) fica sem fornecedor.
  */
 export function prepareImportEntry(
   row: ImportRowForApply,
-  ctx: { catalog: CatalogSnapshot; unitId: string; supplierIds?: ReadonlyMap<string, string> },
+  ctx: {
+    catalog: CatalogSnapshot;
+    unitId: string;
+    supplierIds?: ReadonlyMap<string, string>;
+    /** Tipo do lote. */
+    kind?: ImportKind;
+  },
 ): EntryDraft {
   const { catalog } = ctx;
   const isRevenue = row.direction === "revenue";
@@ -54,9 +61,10 @@ export function prepareImportEntry(
   const channel = isRevenue
     ? catalog.salesChannels.find((item) => item.id === row.salesChannelId)
     : undefined;
-  const fee = isRevenue
-    ? resolveFeeRule({ paymentMethod: paymentMethod ?? null, salesChannel: channel ?? null })
-    : NO_FEE;
+  const fee =
+    isRevenue && ctx.kind !== "bank_statement"
+      ? resolveFeeRule({ paymentMethod: paymentMethod ?? null, salesChannel: channel ?? null })
+      : NO_FEE;
 
   const flags = new Set(row.flags);
   if (row.status === "duplicate") flags.add("possible_duplicate");

@@ -53,6 +53,34 @@ export const expenseCsv = (count: number) =>
     ...Array.from({ length: count }, (_, i) => `01/11/2026;Compra ${i + 1};${i + 1},50`),
   ]);
 
+export interface OfxLine {
+  fit?: string;
+  /** AAAAMMDD. */
+  date: string;
+  /** Como no arquivo: com sinal e ponto decimal. */
+  amount: string;
+  memo: string;
+}
+
+/** OFX 1.x (SGML) sintético. */
+export const ofx = (lines: readonly OfxLine[]) =>
+  new TextEncoder().encode(
+    [
+      "OFXHEADER:100",
+      "",
+      "<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><BANKTRANLIST>",
+      ...lines.flatMap((line) => [
+        "<STMTTRN>",
+        `<DTPOSTED>${line.date}`,
+        `<TRNAMT>${line.amount}`,
+        ...(line.fit ? [`<FITID>${line.fit}`] : []),
+        `<MEMO>${line.memo}`,
+        "</STMTTRN>",
+      ]),
+      "</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>",
+    ].join("\r\n"),
+  );
+
 /** XLSX mínimo; `{ n }` vira célula numérica, texto vira `inlineStr`. */
 export function xlsx(rows: readonly (readonly (string | { n: string })[])[]): Uint8Array {
   const cell = (value: string | { n: string }, ref: string) =>

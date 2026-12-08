@@ -9,25 +9,28 @@ interface Comparable {
 const keyOf = (item: Comparable) =>
   JSON.stringify([item.occurredOn, item.amountCents, normalizeName(item.description)]);
 
-/** Cada existente absorve uma linha só, na ordem recebida. */
-function absorb(
+/**
+ * Cada existente absorve uma linha só: as linhas na ordem recebida, os existentes iguais também.
+ * Devolve o existente que cada posição consumiu.
+ */
+function absorb<E extends Comparable>(
   rows: readonly (Comparable & { readonly position: number })[],
-  existing: readonly Comparable[],
-): ReadonlySet<number> {
-  const available = new Map<string, number>();
-  for (const entry of existing) {
+  existing: readonly E[],
+): Map<number, E> {
+  const available = new Map<string, E[]>();
+  // Ao contrário, para `pop` entregar na ordem recebida.
+  for (const entry of [...existing].reverse()) {
     const key = keyOf(entry);
-    available.set(key, (available.get(key) ?? 0) + 1);
+    const same = available.get(key);
+    if (same) same.push(entry);
+    else available.set(key, [entry]);
   }
-  const duplicates = new Set<number>();
+  const consumed = new Map<number, E>();
   for (const row of rows) {
-    const key = keyOf(row);
-    const left = available.get(key) ?? 0;
-    if (left === 0) continue;
-    available.set(key, left - 1);
-    duplicates.add(row.position);
+    const found = available.get(keyOf(row))?.pop();
+    if (found) consumed.set(row.position, found);
   }
-  return duplicates;
+  return consumed;
 }
 
 /**
@@ -39,29 +42,35 @@ export function markDuplicates(
   rows: readonly (Comparable & { readonly position: number })[],
   existing: readonly Comparable[],
 ): ReadonlySet<number> {
-  return absorb(
-    [...rows].sort((a, b) => a.position - b.position),
-    existing,
+  const ordered = [...rows].sort((a, b) => a.position - b.position);
+  return new Set(absorb(ordered, existing).keys());
+}
+
+/**
+ * Linhas ainda não dadas como duplicatas que coincidem com um lançamento, com o existente que cada
+ * uma consumiu. As que já eram duplicatas (forçadas, puladas ou repetidas pelo FITID) ficam com o
+ * existente delas primeiro e não aparecem no resultado.
+ */
+export function matchDuplicates<E extends Comparable>(
+  rows: readonly (Comparable & { readonly position: number; readonly status: string })[],
+  existing: readonly E[],
+): ReadonlyMap<number, E> {
+  const wasDuplicate = (row: { status: string }) => Number(row.status === "duplicate");
+  const ordered = [...rows].sort(
+    (a, b) => wasDuplicate(b) - wasDuplicate(a) || a.position - b.position,
   );
+  const consumed = absorb(ordered, existing);
+  for (const row of ordered) if (wasDuplicate(row)) consumed.delete(row.position);
+  return consumed;
 }
 
 /**
  * Na gravação: linhas que a prévia dava como novas e que agora coincidem com um lançamento (outro
- * lote do mesmo arquivo, por exemplo). As que já eram duplicatas, forçadas ou puladas, ficam com o
- * existente delas primeiro.
+ * lote do mesmo arquivo, por exemplo).
  */
 export function lateDuplicates(
   rows: readonly (Comparable & { readonly position: number; readonly status: string })[],
   existing: readonly Comparable[],
 ): ReadonlySet<number> {
-  const wasDuplicate = (row: { status: string }) => Number(row.status === "duplicate");
-  const ordered = [...rows].sort(
-    (a, b) => wasDuplicate(b) - wasDuplicate(a) || a.position - b.position,
-  );
-  const matched = absorb(ordered, existing);
-  return new Set(
-    ordered
-      .filter((row) => !wasDuplicate(row) && matched.has(row.position))
-      .map((row) => row.position),
-  );
+  return new Set(matchDuplicates(rows, existing).keys());
 }

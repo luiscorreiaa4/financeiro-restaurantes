@@ -6,9 +6,11 @@ import {
   type Entry,
   type EntryDraft,
   editEntry,
+  flagEntry,
   reassignSupplier,
   restoreEntry,
   softDeleteEntry,
+  unflagEntry,
 } from "./entry";
 
 const m = (cents: number): Money => {
@@ -322,5 +324,51 @@ describe("reassignSupplier (mesclagem de fornecedor, RF10)", () => {
       ok: false,
       error: { code: "NothingToChange" },
     });
+  });
+});
+
+describe("flagEntry e unflagEntry", () => {
+  const context: ChangeContext = { actorId: OTHER_USER_ID, channel: "import", at: t2 };
+
+  it("põe o sinal sem mexer nos outros e gera versão de edição", () => {
+    const entry = created({ flags: ["old_date"] });
+    const result = flagEntry(entry, "amount_to_review", context);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.entry).toMatchObject({
+      flags: ["old_date", "amount_to_review"],
+      version: 2,
+      updatedAt: t2,
+      amountCents: entry.amountCents,
+    });
+    expect(result.value.version).toMatchObject({
+      action: "update",
+      version: 2,
+      before: entry,
+      changedBy: OTHER_USER_ID,
+      channel: "import",
+    });
+  });
+
+  it("tira só o sinal pedido", () => {
+    const entry = created({ flags: ["old_date", "amount_to_review"] });
+    const result = unflagEntry(entry, "amount_to_review", context);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.entry).toMatchObject({ flags: ["old_date"], version: 2 });
+    expect(result.value.version).toMatchObject({ action: "update", channel: "import" });
+  });
+
+  it("não gera versão quando já tem (ou não tem) o sinal", () => {
+    const refused = { ok: false, error: { code: "NothingToChange" } };
+    const entry = created({ flags: ["amount_to_review"] });
+    expect(flagEntry(entry, "amount_to_review", context)).toMatchObject(refused);
+    expect(unflagEntry(created(), "amount_to_review", context)).toMatchObject(refused);
+  });
+
+  it("recusa lançamento excluído", () => {
+    const deleted = softDeleteEntry(created({ flags: ["old_date"] }), context);
+    if (!deleted.ok) throw new Error(deleted.error.code);
+    const refused = { ok: false, error: { code: "EntryDeleted" } };
+    expect(flagEntry(deleted.value.entry, "amount_to_review", context)).toMatchObject(refused);
+    expect(unflagEntry(deleted.value.entry, "old_date", context)).toMatchObject(refused);
   });
 });

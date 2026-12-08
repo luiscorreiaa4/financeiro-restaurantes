@@ -5,6 +5,7 @@ import {
   type Clock,
   type ColumnMapper,
   type ColumnMapping,
+  decodeText,
   type EntryStore,
   FALLBACK_CATEGORY,
   fallbackCategoryId,
@@ -16,12 +17,18 @@ import {
   type ImportRepo,
   type ImportRowDraft,
   type ImportRowForApply,
+  type ImportViewer,
   type InterpretedRow,
   type ItemCategorizer,
   interpretImportRows,
   type MediaStore,
-  markDuplicates,
+  matchDuplicates,
   normalizeName,
+  OFX_COLUMN_MAPPING,
+  ofxCells,
+  parseOfx,
+  RECONCILE_WINDOW_DAYS,
+  reconcile,
   supplierIndex,
 } from "@app/core";
 import type { PanelAccessStore } from "@app/db";
@@ -37,8 +44,6 @@ import {
   importJobSchema,
 } from "./queues";
 import { firstFilledRow, isBlank, readGrid, redactCells } from "./read-grid";
-
-const SPREADSHEET_KINDS: readonly string[] = ["spreadsheet_entries", "sales_report"];
 
 export interface AnalyzeImportDeps {
   readonly imports: ImportRepo;
@@ -135,6 +140,94 @@ async function categorize(
   };
 }
 
+/** Uma linha de dados do arquivo, seja qual for o formato. */
+interface SourceRow {
+  /** O que a interpretação lê. */
+  readonly cells: readonly string[];
+  /** O que o lote guarda. */
+  readonly stored: readonly string[];
+  /** A linha do arquivo (planilha) ou a ordem da transação (OFX). */
+  readonly position: number;
+  readonly numeric?: ReadonlySet<number> | undefined;
+  /** FITID do OFX. */
+  readonly externalId: string | null;
+}
+
+/** A coluna do valor em `ofxCells`: decimal com ponto, que não é número de cartão. */
+const OFX_NUMERIC: ReadonlySet<number> = new Set([1]);
+
+/**
+ * Extrato OFX, pela extensão ou pelo conteúdo; nulo quando é CSV ou XLSX do banco, que segue o
+ * caminho de planilha.
+ */
+function readStatement(
+  bytes: Uint8Array,
+  fileName: string,
+): { data: SourceRow[] } | { errorCode: ImportErrorCode } | null {
+  // O banco recusa o NUL, como na grade das planilhas.
+  const source = decodeText(bytes).replaceAll("\u0000", "");
+  if (!fileName.trim().toLowerCase().endsWith(".ofx") && !/<OFX>/i.test(source)) return null;
+  const parsed = parseOfx(source);
+  if (!parsed.ok) return { errorCode: parsed.error.code };
+  if (parsed.value.length === 0) return { errorCode: "empty_file" };
+  if (parsed.value.length > IMPORT_MAX_ROWS) return { errorCode: "too_many_rows" };
+  return {
+    data: parsed.value.map((transaction, index) => {
+      const cells = ofxCells(transaction);
+      return {
+        cells,
+        stored: redactCells(cells, OFX_NUMERIC),
+        position: index + 1,
+        externalId: transaction.fitId || null,
+      };
+    }),
+  };
+}
+
+type ReadyRow = Extract<ImportRowDraft, { status: "ok" | "duplicate" }>;
+
+const daysEarlier = (date: string, days: number) =>
+  new Date(Date.parse(date) - days * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * Conciliação das linhas novas do extrato (RF35.Obs5), só com os lançamentos que quem enviou
+ * enxerga e que nenhuma outra linha consumiu como duplicata (um lançamento cobre uma linha). Exata e ambígua começam fora da gravação; a próxima vai conciliada.
+ */
+async function reconcileStatement(
+  imports: Pick<ImportRepo, "reconcileCandidates">,
+  where: { tenantId: string; unitId: string; viewer: ImportViewer },
+  rows: readonly ImportRowDraft[],
+  consumed: ReadonlySet<string>,
+): Promise<readonly ImportRowDraft[]> {
+  const open = rows.filter((row): row is ReadyRow => row.status === "ok");
+  const dates = open.map((row) => row.occurredOn).sort();
+  const first = dates[0];
+  const last = dates.at(-1);
+  if (!first || !last) return rows;
+  const candidates = await imports.reconcileCandidates(
+    where.tenantId,
+    where.viewer,
+    where.unitId,
+    daysEarlier(first, RECONCILE_WINDOW_DAYS),
+    last,
+  );
+  const free = candidates.filter((candidate) => !consumed.has(candidate.entryId));
+  const results = new Map(reconcile(open, free).map((item) => [item.position, item]));
+  return rows.map((row): ImportRowDraft => {
+    const match = row.status === "ok" ? results.get(row.position) : undefined;
+    if (row.status !== "ok" || !match || match.kind === "none") return row;
+    if (match.kind === "ambiguous") {
+      return { ...row, candidateEntryIds: match.candidateIds, decision: "skip" };
+    }
+    return {
+      ...row,
+      matchEntryId: match.entryId,
+      matchKind: match.kind,
+      decision: match.kind === "exact" ? "skip" : "reconcile",
+    };
+  });
+}
+
 /**
  * Worker `analyze-import` (E14b, RF35): lê o arquivo e monta a prévia. Não grava lançamento
  * (RF35.R3). A IA só sugere colunas e categorias; datas e valores saem do arquivo. O lote é a
@@ -150,7 +243,6 @@ export function createAnalyzeImport(
     const { tenantId, unitId } = record;
     const fail = (code: ImportErrorCode) => failImport(deps, record, "analyzing", code);
 
-    if (!SPREADSHEET_KINDS.includes(record.kind)) return fail("unsupported_kind");
     const actor: Actor | null = await loadImportActor(deps.access, {
       tenantId,
       unitId,
@@ -160,66 +252,96 @@ export function createAnalyzeImport(
 
     const file = await deps.media.get(record.fileKey);
     if (!file) return fail("file_not_found");
-    const grid = readGrid(file.bytes, record.fileName);
-    if ("errorCode" in grid) return fail(grid.errorCode);
 
-    // O mapeamento da pessoa vale como está, inclusive a linha do cabeçalho.
-    const userMapping = record.mappingSource === "user" ? record.mapping : null;
-    const headerRow = userMapping?.headerRow ?? firstFilledRow(grid);
-    // Linha toda vazia não é dado nem erro; a posição é a do arquivo, contada antes de tirá-la.
-    const data =
-      headerRow < 0
-        ? []
-        : grid.rows
-            .map((cells, index) => ({
-              cells,
-              position: index + 1,
-              numeric: grid.numericColumns?.[index],
-            }))
-            .slice(headerRow + 1)
-            .filter((row) => !isBlank(row.cells));
-    if (data.length === 0 && !userMapping) return fail("empty_file");
-    if (data.length > IMPORT_MAX_ROWS) return fail("too_many_rows");
-
-    // Cabeçalho e amostra sem CPF nem cartão: é o que a IA recebe e o que a tela mostra.
-    const headerCells = grid.rows[headerRow];
-    const header = redactCells(headerCells ?? []);
-    const sample = data
-      .slice(0, IMPORT_PREVIEW_LIMITS.sampleRows)
-      .map((row) => redactCells(row.cells, row.numeric));
-    const preview = headerCells ? previewOf(headerRow, header, sample) : null;
-
-    const save = (
-      mapping: ColumnMapping | null,
-      rows: readonly ImportRowDraft[],
-      errorCode: ImportErrorCode | null,
-    ) =>
-      deps.imports.saveAnalysis(tenantId, record.id, {
+    const save = (analysis: {
+      rowCount: number;
+      preview: ImportPreview | null;
+      mapping: ColumnMapping | null;
+      mappingSource: "ai" | "user" | null;
+      rows: readonly ImportRowDraft[];
+      errorCode: ImportErrorCode | null;
+    }) => {
+      const { rowCount, rows, ...rest } = analysis;
+      return deps.imports.saveAnalysis(tenantId, record.id, {
+        ...rest,
         expectedVersion: record.version,
-        mapping,
-        mappingSource: mapping ? (userMapping ? "user" : "ai") : null,
         rows,
         counts: {
-          rowCount: data.length,
+          rowCount,
           duplicateCount: rows.filter((row) => row.status === "duplicate").length,
           errorCount: rows.filter((row) => row.status === "error").length,
         },
-        errorCode,
-        preview,
       });
+    };
 
-    let mapping = userMapping;
-    if (!mapping) {
-      const suggested = await deps.columnMapper.suggest({
-        kind: record.kind,
-        header,
-        sample,
-        onUsage,
-      });
-      if (!suggested.ok) {
-        return (await save(null, [], "mapping_needed")) ? "done" : "skipped";
+    let data: readonly SourceRow[];
+    let mapping: ColumnMapping;
+    // O OFX não tem colunas: o mapeamento é fixo e não fica no lote.
+    let saved: { mapping: ColumnMapping | null; mappingSource: "ai" | "user" | null };
+    let preview: ImportPreview | null = null;
+
+    const statement =
+      record.kind === "bank_statement" ? readStatement(file.bytes, record.fileName) : null;
+    if (statement) {
+      if ("errorCode" in statement) return fail(statement.errorCode);
+      data = statement.data;
+      mapping = OFX_COLUMN_MAPPING;
+      saved = { mapping: null, mappingSource: null };
+    } else {
+      const grid = readGrid(file.bytes, record.fileName);
+      if ("errorCode" in grid) return fail(grid.errorCode);
+
+      // O mapeamento da pessoa vale como está, inclusive a linha do cabeçalho.
+      const userMapping = record.mappingSource === "user" ? record.mapping : null;
+      const headerRow = userMapping?.headerRow ?? firstFilledRow(grid);
+      // Linha toda vazia não é dado nem erro; a posição é a do arquivo, contada antes de tirá-la.
+      data =
+        headerRow < 0
+          ? []
+          : grid.rows
+              .map((cells, index) => ({
+                cells,
+                stored: cells,
+                position: index + 1,
+                numeric: grid.numericColumns?.[index],
+                externalId: null,
+              }))
+              .slice(headerRow + 1)
+              .filter((row) => !isBlank(row.cells));
+      if (data.length === 0 && !userMapping) return fail("empty_file");
+      if (data.length > IMPORT_MAX_ROWS) return fail("too_many_rows");
+
+      // Cabeçalho e amostra sem CPF nem cartão: é o que a IA recebe e o que a tela mostra.
+      const headerCells = grid.rows[headerRow];
+      const header = redactCells(headerCells ?? []);
+      const sample = data
+        .slice(0, IMPORT_PREVIEW_LIMITS.sampleRows)
+        .map((row) => redactCells(row.cells, row.numeric));
+      preview = headerCells ? previewOf(headerRow, header, sample) : null;
+
+      if (userMapping) {
+        mapping = userMapping;
+      } else {
+        const suggested = await deps.columnMapper.suggest({
+          kind: record.kind,
+          header,
+          sample,
+          onUsage,
+        });
+        if (!suggested.ok) {
+          const done = await save({
+            rowCount: data.length,
+            preview,
+            mapping: null,
+            mappingSource: null,
+            rows: [],
+            errorCode: "mapping_needed",
+          });
+          return done ? "done" : "skipped";
+        }
+        mapping = { ...suggested.value, headerRow };
       }
-      mapping = { ...suggested.value, headerRow };
+      saved = { mapping, mappingSource: userMapping ? "user" : "ai" };
     }
 
     const catalog = await deps.store.loadCatalog(tenantId);
@@ -234,7 +356,9 @@ export function createAnalyzeImport(
         unitDefaultChannelId: unit.defaultSalesChannelId,
         today: deps.clock.today(unit.timezone),
       },
-      grid.numericColumns ? data.map((row) => row.numeric ?? new Set<number>()) : undefined,
+      data.some((row) => row.numeric)
+        ? data.map((row) => row.numeric ?? new Set<number>())
+        : undefined,
     );
 
     const categoryOf = await categorize(
@@ -249,8 +373,8 @@ export function createAnalyzeImport(
     const drafts: ImportRowDraft[] = interpreted.map((row, index) => {
       const source = data[index];
       if (!source) throw new Error("linha interpretada sem origem");
-      const { position } = source;
-      const cells = [...source.cells];
+      const { position, externalId } = source;
+      const cells = [...source.stored];
       if (row.status === "error") {
         return { position, cells, status: "error", errorCode: row.errorCode };
       }
@@ -259,7 +383,7 @@ export function createAnalyzeImport(
       // Categoria escrita que não casou: a sugestão fica, mas a pessoa precisa conferir.
       const column = mapping.columns.category;
       const unmatched =
-        row.categoryId === null && column !== null && (cells[column] ?? "").trim() !== "";
+        row.categoryId === null && column !== null && (source.cells[column] ?? "").trim() !== "";
       const ready: ImportRowForApply = {
         ...fields,
         categoryId: category.categoryId,
@@ -273,6 +397,7 @@ export function createAnalyzeImport(
       const built = buildImportEntry(ready, {
         catalog,
         supplierIds,
+        kind: record.kind,
         tenantId,
         unitId,
         userId: record.createdBy,
@@ -283,34 +408,63 @@ export function createAnalyzeImport(
       if ("errorCode" in built) {
         return { position, cells, status: "error", errorCode: built.errorCode };
       }
-      return { ...ready, cells, decision: "import" };
+      return { ...ready, cells, externalId, decision: "import" };
     });
 
-    const candidates = drafts.filter((row) => row.status !== "error");
-    const dates = candidates.map((row) => row.occurredOn).sort();
+    // Transação que uma importação concluída da unidade já trouxe (FITID).
+    const viewer: ImportViewer = { userId: record.createdBy, actor };
+    const known = await deps.imports.previousFitIds(
+      tenantId,
+      viewer,
+      unitId,
+      data.flatMap((row) => (row.externalId ? [row.externalId] : [])),
+    );
+    const ready = drafts
+      .filter((row): row is ReadyRow => row.status !== "error")
+      .map(
+        (row): ReadyRow =>
+          row.externalId && known.has(row.externalId) ? { ...row, status: "duplicate" } : row,
+      );
+    const dates = ready.map((row) => row.occurredOn).sort();
     const from = dates[0];
     const to = dates.at(-1);
     // Duplicidade no recorte de quem enviou: salário que ele não vê não é revelado (RF06.R3).
-    const duplicates =
+    // As repetidas pelo FITID ficam primeiro com o lançamento delas.
+    const same =
       from && to
-        ? markDuplicates(
-            candidates,
-            await deps.imports.existingForDuplicates(
-              tenantId,
-              { userId: record.createdBy, actor },
-              unitId,
-              from,
-              to,
-            ),
+        ? matchDuplicates(
+            ready,
+            await deps.imports.existingForDuplicates(tenantId, viewer, unitId, from, to),
           )
-        : new Set<number>();
-    const rows = drafts.map(
+        : new Map<number, { entryId: string }>();
+    const duplicates = new Set([
+      ...same.keys(),
+      ...ready.filter((row) => row.status === "duplicate").map((row) => row.position),
+    ]);
+    const marked = drafts.map(
       (row): ImportRowDraft =>
         row.status !== "error" && duplicates.has(row.position)
           ? { ...row, status: "duplicate", decision: "skip" }
           : row,
     );
-    return (await save(mapping, rows, null)) ? "done" : "skipped";
+    const rows =
+      record.kind === "bank_statement"
+        ? await reconcileStatement(
+            deps.imports,
+            { tenantId, unitId, viewer },
+            marked,
+            // O da repetida pelo FITID não entra aqui: o repositório já o tira dos candidatos.
+            new Set([...same.values()].map((found) => found.entryId)),
+          )
+        : marked;
+    const done = await save({
+      rowCount: data.length,
+      preview,
+      ...saved,
+      rows,
+      errorCode: null,
+    });
+    return done ? "done" : "skipped";
   }
 
   return async (payload, attempt) => {

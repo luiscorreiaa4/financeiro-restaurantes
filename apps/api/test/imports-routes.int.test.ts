@@ -481,7 +481,6 @@ describe("upload", () => {
         "invalid_request",
       ],
       [send(who.owner, uploadUrl("outro", unit1), "a"), 400, "invalid_request"],
-      [send(who.owner, uploadUrl("bank_statement", unit1), "a"), 422, "kind_not_supported"],
       [send(who.owner, good, ""), 422, "empty_file"],
       [send(who.owner, good, new Uint8Array(DOCUMENT_MAX_BYTES + 1)), 413, "file_too_large"],
       [call(who.owner, "POST", good, { a: 1 }), 400, "invalid_request"],
@@ -1049,5 +1048,124 @@ describe("repetição e recorte (revisão)", () => {
       itemOf(second).id,
     ]);
     expect(rows.every((row) => row.flags.includes("possible_duplicate"))).toBe(true);
+  });
+});
+
+describe("extrato bancário (E14c, RF35.Obs5)", () => {
+  /** Transações de despesa em 20/11/2026: `[FITID, valor]`. */
+  const statement = (lines: readonly (readonly [string, string])[]) =>
+    [
+      "<OFX><BANKTRANLIST>",
+      ...lines.map(
+        ([fit, amount]) =>
+          `<STMTTRN><DTPOSTED>20261120<TRNAMT>-${amount}<FITID>${fit}<MEMO>PAGTO ${fit}</STMTTRN>`,
+      ),
+      "</BANKTRANLIST></OFX>",
+    ].join("\r\n");
+  const ofxUrl = () => uploadUrl("bank_statement", unit1, "extrato.ofx");
+
+  async function analyzedStatement(content: string) {
+    const response = await send(who.owner, ofxUrl(), content);
+    expect(response.statusCode, response.body).toBe(202);
+    const { id } = itemOf(response);
+    await workers().analyze({ tenantId: tenantA, importId: id });
+    return id;
+  }
+
+  const decide = (user: Who, id: string, position: number, body: unknown) =>
+    call(user, "PATCH", `/api/imports/${id}/rows/${position}`, body);
+
+  it("OFX é guardado como OFX, mostra os candidatos e a pessoa escolhe um", async () => {
+    const existing = await preview(
+      who.owner,
+      unit1,
+      csv(["20/11/2026;Gelo;71,13;", "20/11/2026;Carvão;71,13;"]),
+    );
+    await confirmAndApply(who.owner, existing);
+    const { rows: created } = await admin("select id from entries where import_id = $1", [
+      existing,
+    ]);
+    const ids = created.map((row) => row.id as string).sort();
+
+    const id = await analyzedStatement(
+      statement([
+        ["RT1", "71.13"],
+        ["RT2", "71.13"],
+      ]),
+    );
+    const stored = await admin("select file_key from imports where id = $1", [id]);
+    expect(h.media.files.get(stored.rows[0].file_key)?.contentType).toBe("application/x-ofx");
+
+    const found = await detail(who.owner, id);
+    expect(found.item).toMatchObject({ kind: "bank_statement", mapping: null });
+    expect(found.file).toBeNull();
+    expect(found.rows[0]).toMatchObject({ matchEntryId: null, matchKind: null, decision: "skip" });
+    expect([...(found.rows[0]?.candidateEntryIds ?? [])].sort()).toEqual(ids);
+    const page = importRowsResponseSchema.parse(
+      (await call(who.owner, "GET", `/api/imports/${id}/rows`)).json(),
+    );
+    expect(page.rows[0]?.candidateEntryIds).toHaveLength(2);
+
+    // OFX não tem colunas a remapear.
+    const remap = await call(who.owner, "PATCH", `/api/imports/${id}/mapping`, {
+      mapping: MAPPING,
+      expectedVersion: found.item.version,
+    });
+    expect([remap.statusCode, remap.json()]).toEqual([409, { code: "invalid_state" }]);
+
+    const choose = { decision: "reconcile", entryId: ids[0] };
+    for (const body of [{ decision: "reconcile" }, { decision: "skip", entryId: ids[0] }]) {
+      expect((await decide(who.owner, id, 1, body)).statusCode).toBe(400);
+    }
+    const outside = await decide(who.owner, id, 1, { decision: "reconcile", entryId: uuidv7() });
+    expect([outside.statusCode, outside.json()]).toEqual([422, { code: "invalid_entry" }]);
+
+    // Lançador e a outra empresa continuam barrados.
+    expect((await decide(who.staff, id, 1, choose)).statusCode).toBe(403);
+    expect((await call(who.staff, "GET", `/api/imports/${id}`)).statusCode).toBe(403);
+    expect((await decide(ownerB, id, 1, choose)).statusCode).toBe(404);
+    expect((await call(ownerB, "GET", `/api/imports/${id}/rows`)).statusCode).toBe(404);
+
+    expect((await decide(who.owner, id, 1, choose)).statusCode).toBe(200);
+    const taken = await decide(who.owner, id, 2, choose);
+    expect([taken.statusCode, taken.json()]).toEqual([409, { code: "entry_taken" }]);
+
+    const chosen = (await detail(who.owner, id)).rows[0];
+    expect(chosen).toMatchObject({
+      matchEntryId: ids[0],
+      matchKind: "exact",
+      decision: "reconcile",
+    });
+    await confirmAndApply(who.owner, id);
+    expect(await statusOf(id)).toMatchObject({ status: "completed" });
+    expect(await countOf("select 1 from entries where import_id = $1", [id])).toBe(0);
+  });
+
+  it("CSV do banco é aceito e o mapeamento dele pode ser ajustado", async () => {
+    const response = await send(
+      who.owner,
+      uploadUrl("bank_statement", unit1, "extrato.csv"),
+      csv(["20/11/2026;Tarifa do banco;3,17;"]),
+    );
+    expect(response.statusCode, response.body).toBe(202);
+    const { id } = itemOf(response);
+    await workers().analyze({ tenantId: tenantA, importId: id });
+    const found = await detail(who.owner, id);
+    expect(found.item).toMatchObject({ status: "awaiting_confirmation", kind: "bank_statement" });
+    expect(found.file?.header).toEqual(["Data", "Descrição", "Valor", "Categoria"]);
+    const remap = await call(who.owner, "PATCH", `/api/imports/${id}/mapping`, {
+      mapping: MAPPING,
+      kind: "bank_statement",
+      expectedVersion: found.item.version,
+    });
+    expect(remap.statusCode, remap.body).toBe(202);
+  });
+
+  it("OFX inválido: o lote falha com o código do OFX", async () => {
+    const id = await analyzedStatement("não é um extrato");
+    expect((await detail(who.owner, id)).item).toMatchObject({
+      status: "failed",
+      errorCode: "ofx_invalid",
+    });
   });
 });

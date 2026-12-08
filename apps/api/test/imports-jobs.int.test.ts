@@ -13,6 +13,8 @@ import {
   type ImportTenant,
   importsWorld,
   MAPPING,
+  type OfxLine,
+  ofx,
   seedImportTenant,
   withColumns,
   xlsx,
@@ -587,7 +589,7 @@ describe("análise e gravação (RF35)", () => {
 });
 
 describe("falhas do lote", () => {
-  it("arquivo sumido, XLSX quebrado, vazio, grande demais e extrato: código curto", async () => {
+  it("arquivo sumido, XLSX quebrado, vazio e grande demais: código curto", async () => {
     const t = await seedImportTenant(db);
     const w = importsWorld(db);
     const analyzed = async (id: string) => {
@@ -606,8 +608,6 @@ describe("falhas do lote", () => {
     expect(await analyzed(empty.id)).toMatchObject(failed("empty_file"));
     const big = await w.upload(t, expenseCsv(5001));
     expect(await analyzed(big.id)).toMatchObject(failed("too_many_rows"));
-    const bank = await w.upload(t, expenseCsv(1), { kind: "bank_statement" });
-    expect(await analyzed(bank.id)).toMatchObject(failed("unsupported_kind"));
     expect(w.mapper.calls).toHaveLength(0);
   });
 
@@ -745,5 +745,362 @@ describe("desfazer (RF35.Obs1)", () => {
     expect(
       await w.undo({ tenantId: t.tenantId, importId: plain.id, viewer: managerViewer(t) }),
     ).toEqual({ ok: true, value: { removed: 1 } });
+  });
+});
+
+type World = ReturnType<typeof importsWorld>;
+
+/** Envia um extrato e roda a análise. */
+async function statement(w: World, t: ImportTenant, lines: readonly OfxLine[], userId = t.ownerId) {
+  const record = await w.upload(t, ofx(lines), {
+    kind: "bank_statement",
+    fileName: "extrato.ofx",
+    userId,
+  });
+  const job = { tenantId: t.tenantId, importId: record.id };
+  await w.analyze(job);
+  return { record, job, rows: await rowsOf(t, record.id) };
+}
+
+async function commit(w: World, t: ImportTenant, job: { tenantId: string; importId: string }) {
+  await w.confirm(t, job.importId);
+  await w.apply(job);
+}
+
+const gas = () => csv(["Data;Descrição;Valor", "01/11/2026;Gás;10,00"]);
+
+const line = (fit: string, amount: string, memo = "PAGTO", date = "20261101"): OfxLine => ({
+  fit,
+  date,
+  amount,
+  memo,
+});
+
+const lastVersion = async (entryId: string) =>
+  (
+    await db.admin.query(
+      "select action, channel, version from entry_versions where entry_id = $1 order by version desc limit 1",
+      [entryId],
+    )
+  ).rows[0];
+
+describe("extrato bancário: leitura do OFX (RF35)", () => {
+  it("vira linhas sem mapeamento nem prévia de colunas, sem CPF e sem chamar o sugeridor", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db);
+    const { record, rows } = await statement(w, t, [
+      { fit: "A1", date: "20261103120000[-3:BRT]", amount: "-45.10", memo: "PIX 123.456.789-09" },
+      { date: "20261104", amount: "1250.00", memo: "REPASSE" },
+    ]);
+    expect(await w.read(t, record.id)).toMatchObject({
+      status: "awaiting_confirmation",
+      row_count: 2,
+      mapping: null,
+      mapping_source: null,
+      error_code: null,
+    });
+    expect(await previewOf(record.id)).toBeNull();
+    expect(w.mapper.calls).toHaveLength(0);
+    expect(rows.map((r) => [r.position, r.external_id, r.direction, r.amount_cents])).toEqual([
+      [1, "A1", "expense", "4510"],
+      [2, null, "revenue", "125000"],
+    ]);
+    expect(rows[0].cells).toEqual(["2026-11-03", "-45.10", "PIX"]);
+    expect(rows.map((r) => r.decision)).toEqual(["import", "import"]);
+    expect(w.logs.join("")).not.toMatch(/REPASSE|PIX|45\.10|extrato\.ofx/);
+  });
+
+  it("OFX ilegível, sem transação ou grande demais: código curto; o conteúdo basta sem extensão", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db);
+    const analyzed = async (bytes: Uint8Array, fileName = "extrato.ofx") => {
+      const record = await w.upload(t, bytes, { kind: "bank_statement", fileName });
+      await w.analyze({ tenantId: t.tenantId, importId: record.id });
+      return w.read(t, record.id);
+    };
+    const failed = (code: string) => ({ status: "failed", error_code: code });
+
+    expect(await analyzed(csv(["qualquer coisa"]))).toMatchObject(failed("ofx_invalid"));
+    const unreadable = ofx([{ date: "20261101", amount: "um real", memo: "X" }]);
+    expect(await analyzed(unreadable)).toMatchObject(failed("ofx_invalid"));
+    expect(await analyzed(ofx([]))).toMatchObject(failed("empty_file"));
+    const many = Array.from({ length: 5001 }, (_, i) => line(String(i), "-1.00"));
+    expect(await analyzed(ofx(many))).toMatchObject(failed("too_many_rows"));
+    expect(await analyzed(ofx([line("1", "-1.00")]), "extrato")).toMatchObject({
+      status: "awaiting_confirmation",
+      row_count: 1,
+    });
+  });
+});
+
+describe("extrato bancário: conciliação (RF35.Obs5)", () => {
+  it("1 centavo do líquido da venda é conciliação próxima: nada é criado e a venda pede revisão", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db, {
+      mappings: [withColumns({ salesChannel: 3 }, { direction: "all_revenue" })],
+    });
+    await w.runAll(t, csv(["Data;Descrição;Valor;Canal", "01/11/2026;Vendas;100,00;iFood"]));
+    const [sale] = await entriesOf(t);
+    expect(sale.net_cents).toBe("7700");
+
+    const { record, job, rows } = await statement(w, t, [line("N1", "77.01", "REPASSE")]);
+    expect(rows[0]).toMatchObject({
+      match_entry_id: sale.id,
+      match_kind: "near",
+      decision: "reconcile",
+      candidate_entry_ids: [],
+    });
+    await commit(w, t, job);
+
+    expect(await w.read(t, record.id)).toMatchObject({ status: "completed", imported_count: 0 });
+    const entries = await entriesOf(t);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].flags).toContain("amount_to_review");
+    expect(await lastVersion(sale.id)).toMatchObject({ action: "update", channel: "import" });
+  });
+
+  it("valor igual dentro de 3 dias: nada é criado e o lançamento não ganha versão", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db);
+    await w.runAll(t, gas());
+    const [existing] = await entriesOf(t);
+    const before = await lastVersion(existing.id);
+
+    const { record, job, rows } = await statement(w, t, [
+      line("E1", "-10.00", "PAGTO", "20261104"),
+      // Fora da janela: vira lançamento novo.
+      line("E2", "-10.00", "OUTRA", "20261105"),
+    ]);
+    expect(rows.map((r) => [r.match_kind, r.match_entry_id, r.decision])).toEqual([
+      ["exact", existing.id, "skip"],
+      [null, null, "import"],
+    ]);
+    await commit(w, t, job);
+
+    expect(await w.read(t, record.id)).toMatchObject({ status: "completed", imported_count: 1 });
+    expect(await entriesOf(t)).toHaveLength(2);
+    expect(await lastVersion(existing.id)).toEqual(before);
+  });
+
+  it("dois candidatos iguais: não escolhe sozinho", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db);
+    await w.runAll(
+      t,
+      csv(["Data;Descrição;Valor", "01/11/2026;Gás;10,00", "01/11/2026;Gelo;10,00"]),
+    );
+    const ids = (await entriesOf(t)).map((e) => e.id).sort();
+    const { rows } = await statement(w, t, [line("M1", "-10.00")]);
+    expect(rows[0]).toMatchObject({ match_entry_id: null, match_kind: null, decision: "skip" });
+    expect([...rows[0].candidate_entry_ids].sort()).toEqual(ids);
+  });
+
+  it("folha invisível ao gerente sem VER_FOLHA não é casada nem candidata", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db, { mappings: [withColumns({ category: 3 })] });
+    await w.runAll(t, csv(["Data;Descrição;Valor;Categoria", "01/11/2026;Maria;2000,00;Salários"]));
+
+    const seen = await statement(w, t, [line("S1", "-2000.00")], t.managerId);
+    expect(seen.rows[0]).toMatchObject({
+      match_entry_id: null,
+      match_kind: null,
+      candidate_entry_ids: [],
+      decision: "import",
+    });
+    const owned = await statement(w, t, [line("S2", "-2000.00")]);
+    expect(owned.rows[0]).toMatchObject({ match_kind: "exact", decision: "skip" });
+  });
+
+  it("o lançamento que absorveu uma duplicata não cobre também outra linha", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db);
+    await w.runAll(t, csv(["Data;Descrição;Valor", "01/11/2026;PIX FORNECEDOR;50,00"]));
+    const { rows } = await statement(w, t, [
+      line("D1", "-50.00", "PIX FORNECEDOR"),
+      line("D2", "-50.00", "PIX MERCADO"),
+    ]);
+    expect(rows.map((r) => [r.status, r.decision, r.match_entry_id])).toEqual([
+      ["duplicate", "skip", null],
+      ["ok", "import", null],
+    ]);
+  });
+
+  it("a repetida pelo FITID não gasta um segundo lançamento igual", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db);
+    await w.runAll(t, gas());
+    const [manual] = await entriesOf(t);
+    const first = await statement(w, t, [line("G1", "-50.00", "BANCO")]);
+    await commit(w, t, first.job);
+    // O mais antigo passa a ser igual, em tudo, ao que o extrato criou.
+    await db.admin.query(
+      "update entries set description = 'BANCO', amount_cents = 5000, net_cents = 5000 where id = $1",
+      [manual.id],
+    );
+    // A repetida pelo FITID já tem o lançamento dela: o outro segue livre para a linha nova.
+    const { rows } = await statement(w, t, [
+      line("G1", "-50.00", "BANCO"),
+      line("G2", "-50.00", "PIX"),
+    ]);
+    expect(rows.map((r) => [r.status, r.match_entry_id])).toEqual([
+      ["duplicate", null],
+      ["ok", manual.id],
+    ]);
+  });
+
+  it("planilha não concilia", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db, { mappings: [MAPPING, MAPPING] });
+    await w.runAll(t, gas());
+    const record = await w.upload(t, csv(["Data;Descrição;Valor", "01/11/2026;Outra;10,00"]));
+    await w.analyze({ tenantId: t.tenantId, importId: record.id });
+    expect((await rowsOf(t, record.id))[0]).toMatchObject({
+      match_entry_id: null,
+      decision: "import",
+    });
+  });
+
+  it("CSV do banco usa o mapeamento de colunas e concilia", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db, { mappings: [MAPPING, MAPPING] });
+    await w.runAll(t, gas());
+    const [existing] = await entriesOf(t);
+    const record = await w.upload(t, csv(["Data;Histórico;Valor", "02/11/2026;PAGTO;10,00"]), {
+      kind: "bank_statement",
+      fileName: "extrato.csv",
+    });
+    const job = { tenantId: t.tenantId, importId: record.id };
+    await w.analyze(job);
+    expect(await w.read(t, record.id)).toMatchObject({ mapping_source: "ai", mapping: MAPPING });
+    expect((await rowsOf(t, record.id))[0]).toMatchObject({
+      match_entry_id: existing.id,
+      match_kind: "exact",
+    });
+    await commit(w, t, job);
+    expect(await entriesOf(t)).toHaveLength(1);
+  });
+
+  it("receita nova do extrato entra sem taxa, mesmo num canal com taxa (DD-50)", async () => {
+    const t = await seedImportTenant(db);
+    await db.admin.query("update units set default_sales_channel_id = $1 where id = $2", [
+      t.appChannelId,
+      t.unitId,
+    ]);
+    const w = importsWorld(db);
+    const { job } = await statement(w, t, [line("R1", "100.00", "REPASSE")]);
+    await commit(w, t, job);
+    expect((await entriesOf(t))[0]).toMatchObject({
+      type: "revenue",
+      sales_channel_id: t.appChannelId,
+      amount_cents: "10000",
+      fee_cents: "0",
+      net_cents: "10000",
+    });
+  });
+});
+
+describe("extrato bancário: duplicidade e desfazer", () => {
+  it("o mesmo OFX de novo é todo duplicado pelo FITID; desfeito o primeiro, nada é duplicado", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db);
+    await w.runAll(t, gas());
+    const first = await statement(w, t, [line("F1", "-10.00"), line("F2", "-33.00")]);
+    await commit(w, t, first.job);
+    expect(await entriesOf(t)).toHaveLength(2);
+
+    // Memo diferente: só o FITID identifica.
+    const again = [line("F1", "-10.00", "OUTRO"), line("F2", "-33.00", "TEXTO")];
+    const second = await statement(w, t, again);
+    expect(second.rows.map((r) => [r.status, r.decision, r.match_entry_id])).toEqual([
+      ["duplicate", "skip", null],
+      ["duplicate", "skip", null],
+    ]);
+    expect(await w.read(t, second.record.id)).toMatchObject({ duplicate_count: 2 });
+
+    await w.undo({ tenantId: t.tenantId, importId: first.record.id, viewer: ownerViewer(t) });
+    const third = await statement(w, t, again);
+    expect(third.rows.map((r) => r.status)).toEqual(["ok", "ok"]);
+  });
+
+  it("a linha repetida pelo FITID fica com o lançamento dela; a igual com outro FITID é nova", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db);
+    const first = await statement(w, t, [line("A", "-5.00", "TARIFA")]);
+    await commit(w, t, first.job);
+    const second = await statement(w, t, [
+      line("B", "-5.00", "TARIFA"),
+      line("A", "-5.00", "TARIFA"),
+    ]);
+    expect(second.rows.map((r) => [r.external_id, r.status, r.decision])).toEqual([
+      ["B", "ok", "import"],
+      ["A", "duplicate", "skip"],
+    ]);
+  });
+
+  it("FITID de lançamento de folha só repete para quem a vê", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db);
+    const first = await statement(w, t, [line("H1", "-2000.00", "PAGTO")]);
+    await commit(w, t, first.job);
+    await db.admin.query("update entries set category_id = $1 where tenant_id = $2", [
+      await systemCategory("Salários"),
+      t.tenantId,
+    ]);
+    const seen = await statement(w, t, [line("H1", "-2000.00", "PAGTO")], t.managerId);
+    expect(seen.rows[0]).toMatchObject({ status: "ok", decision: "import" });
+    const owned = await statement(w, t, [line("H1", "-2000.00", "PAGTO")]);
+    expect(owned.rows[0]).toMatchObject({ status: "duplicate", decision: "skip" });
+  });
+
+  it("desfazer tira VALOR_A_REVISAR sem excluir, e o lançamento volta a ser candidato", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db);
+    await w.runAll(t, gas());
+    const [existing] = await entriesOf(t);
+    const first = await statement(w, t, [line("U1", "-10.01"), line("U2", "-33.00")]);
+    await commit(w, t, first.job);
+    const current = async () => (await entriesOf(t)).find((e) => e.id === existing.id);
+    expect((await current())?.flags).toContain("amount_to_review");
+
+    const input = { tenantId: t.tenantId, importId: first.record.id, viewer: ownerViewer(t) };
+    expect(await w.undo(input)).toEqual({ ok: true, value: { removed: 1 } });
+    expect(await current()).toMatchObject({ deleted_at: null, flags: existing.flags });
+    expect(await lastVersion(existing.id)).toMatchObject({ action: "update", channel: "web" });
+    expect(await w.read(t, first.record.id)).toMatchObject({ status: "undone" });
+
+    const second = await statement(w, t, [line("U1", "-10.01")]);
+    expect(second.rows[0]).toMatchObject({
+      match_entry_id: existing.id,
+      match_kind: "near",
+      decision: "reconcile",
+    });
+  });
+
+  it("desfazer um lote só de conciliação próxima não exclui nada", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db);
+    await w.runAll(t, gas());
+    const bank = await statement(w, t, [line("Z1", "-10.01")]);
+    await commit(w, t, bank.job);
+    expect(
+      await w.undo({ tenantId: t.tenantId, importId: bank.record.id, viewer: ownerViewer(t) }),
+    ).toEqual({ ok: true, value: { removed: 0 } });
+    expect((await entriesOf(t))[0].deleted_at).toBeNull();
+  });
+
+  it("gerente sem VER_FOLHA não desfaz extrato cujo conciliado virou folha", async () => {
+    const t = await seedImportTenant(db);
+    const w = importsWorld(db);
+    await w.runAll(t, gas());
+    const bank = await statement(w, t, [line("P1", "-10.01")]);
+    await commit(w, t, bank.job);
+    await db.admin.query("update entries set category_id = $1 where tenant_id = $2", [
+      await systemCategory("Salários"),
+      t.tenantId,
+    ]);
+    expect(
+      await w.undo({ tenantId: t.tenantId, importId: bank.record.id, viewer: managerViewer(t) }),
+    ).toEqual({ ok: false, error: { code: "import_has_restricted" } });
+    expect((await entriesOf(t))[0].flags).toContain("amount_to_review");
   });
 });
