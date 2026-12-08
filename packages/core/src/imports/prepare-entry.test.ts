@@ -96,6 +96,21 @@ describe("preparo do lançamento importado", () => {
     });
   });
 
+  it("receita de extrato entra sem taxa: o valor do extrato já é o líquido (DD-50)", () => {
+    for (const salesChannelId of ["salao", "ifood"]) {
+      const row = { ...sale, salesChannelId };
+      const draft = prepareImportEntry(row, { ...ctx, kind: "bank_statement" });
+      expect(draft).toMatchObject({ feePercentBp: 0, feeFixedCents: 0, salesChannelId });
+    }
+    // Os outros tipos seguem com a taxa do cadastro.
+    for (const kind of ["spreadsheet_entries", "sales_report"] as const) {
+      expect(prepareImportEntry(sale, { ...ctx, kind })).toMatchObject({
+        feePercentBp: 320,
+        feeFixedCents: 40,
+      });
+    }
+  });
+
   it("duplicada que a pessoa mandou importar ganha o sinal", () => {
     const draft = prepareImportEntry(
       { ...sale, status: "duplicate", flags: ["channel_to_review"], paidOn: "2019-03-12" },

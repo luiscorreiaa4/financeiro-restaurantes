@@ -10,6 +10,7 @@ import {
   type Result,
   softDeleteEntry,
   UNDO_WINDOW_DAYS,
+  unflagEntry,
 } from "@app/core";
 
 const REASON = "Importação desfeita";
@@ -34,8 +35,9 @@ export interface UndoImportDeps {
 }
 
 /**
- * Desfazer (RF35.Obs1): até 30 dias da conclusão, todos os lançamentos do lote vão para a lixeira,
- * mesmo os já editados; canal `web`. Tudo ou nada. A situação da conta (RF37) é conferida pelo
+ * Desfazer (RF35.Obs1): até 30 dias da conclusão, todos os lançamentos criados pelo lote vão para
+ * a lixeira, mesmo os já editados; o conciliado com diferença (RF35.Obs5) já existia antes e só
+ * perde VALOR_A_REVISAR. Canal `web`, tudo ou nada. A situação da conta (RF37) é conferida pelo
  * guard da rota.
  */
 export function createUndoImport(deps: UndoImportDeps) {
@@ -68,20 +70,19 @@ export function createUndoImport(deps: UndoImportDeps) {
         can(viewer.actor, "entry:delete", { unitId: entry.unitId, categoryIsSensitive }),
       );
       if (!allowed) return fail("import_has_restricted");
-      const changes: EntryChange[] = found.map(({ entry }) => {
-        const deleted = softDeleteEntry(
-          entry,
-          { actorId: viewer.userId, channel: "web", at: now },
-          { reason: REASON },
-        );
-        if (!deleted.ok) throw new Error(`exclusão recusada pelo domínio: ${deleted.error.code}`);
-        return deleted.value;
+      const context = { actorId: viewer.userId, channel: "web" as const, at: now };
+      const changes: EntryChange[] = found.map(({ entry, reconciled }) => {
+        const change = reconciled
+          ? unflagEntry(entry, "amount_to_review", context)
+          : softDeleteEntry(entry, context, { reason: REASON });
+        if (!change.ok) throw new Error(`desfazer recusado pelo domínio: ${change.error.code}`);
+        return change.value;
       });
       if (
         changes.length === 0 ||
         (await deps.store.applyChanges(tenantId, changes, { forbidSensitive }))
       ) {
-        removed = changes.length;
+        removed = found.filter(({ reconciled }) => !reconciled).length;
         break;
       }
       if (round > 0) return fail("conflict");

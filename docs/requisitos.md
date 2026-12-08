@@ -2,7 +2,8 @@
 
 > **Papel deste documento:** diz **o quê** o produto faz e quais são as regras de negócio. É a **fonte única** das regras. O porquê das escolhas fica em [`decisoes.md`](decisoes.md); o como (técnica) em [`arquitetura.md`](arquitetura.md); a ordem de execução nos planos de desenvolvimento.
 
-- **Versão:** 1.26 (07/12/2026). Importação de planilha (E14b): RF35.Obs8 (leitura de valores e datas, linhas com erro, quem vê e confirma, mesmo arquivo em outro lote), DD-49.
+- **Versão:** 1.27 (08/12/2026). Extrato e conciliação (E14c): RF35.Obs5 (vários candidatos) e Obs9 (receita do extrato sem taxa, troca de tipo para extrato), DD-50.
+- **Versão anterior:** 1.26 (07/12/2026). Importação de planilha (E14b): RF35.Obs8 (leitura de valores e datas, linhas com erro, quem vê e confirma, mesmo arquivo em outro lote), DD-49.
 - **Versão anterior:** 1.25 (04/12/2026). Importações e XML de NF-e (E14): VALOR_A_REVISAR em RF12.R13 e RF22.R4, RF35 (conciliação, limite de 5.000 linhas, documento pelo WhatsApp, NOTA_FISCAL_XML), nota da E14 no RF31 (P18), "Enviar XML de NF-e" na matriz 2.3, P19 e a linha de captura por e-mail na decisão da seção 1, DD-48.
 - **Versão anterior:** 1.24 (02/12/2026). Consultas pelo WhatsApp (E12b): RF20.Obs7 (as quatro consultas "por" com e sem item, EVOLUCAO e casamento de nomes) e Obs8 (PRECO_INSUMO pela descrição, preço médio ponderado), DD-46.
 - **Data:** 05/11/2026
@@ -108,6 +109,7 @@ Seções gerais: [1 Introdução](#1-introdução) · [2 Visão geral](#2-visão
 | 1.22 | 26/11/2026 | PWA e responsividade (F7): Obs1 em RNF09 (alvo de toque de 44 px em tela de toque) e Obs1 em RNF10 (o que o service worker guarda), DD-44. | Luís |
 | 1.24 | 02/12/2026 | Consultas pelo WhatsApp (E12b): RF20.Obs7 e Obs8, DD-46. | Luís |
 | 1.25 | 04/12/2026 | Importações e XML de NF-e (E14): RF12.R13 e RF22.R4 (VALOR_A_REVISAR), RF35 (conciliação, limite de linhas, documento pelo WhatsApp, NOTA_FISCAL_XML), RF31 (nota da E14, P18), matriz 2.3 (Enviar XML de NF-e), P19 e a decisão de captura por e-mail (seção 1), DD-48. | Luís |
+| 1.27 | 08/12/2026 | Extrato e conciliação (E14c): RF35.Obs5 e Obs9, DD-50. | Luís |
 
 # 1. Introdução
 
@@ -2251,10 +2253,11 @@ Requisito responsável por trazer dados que o restaurante já tem: planilhas ant
 - **Obs2:** Duplicidade: linhas iguais (data, valor, descrição) a lançamentos já existentes são sinalizadas e, por padrão, ignoradas. Em extratos, créditos e débitos podem corresponder a lançamentos já feitos pelo WhatsApp; o sistema propõe a conciliação em vez de duplicar.
 - **Obs3:** Permissão: Dono e Gerente.
 - **Obs4:** Formatos de PDV e aplicativos suportados serão definidos com base nos sistemas mais usados pelos clientes (pendência do sócio contador).
-- **Obs5 (DD-14, DD-48, P19):** Conciliação exata (mesmo valor) ou próxima (diferença até R$ 5,00), um para um, na mesma direção e com janela de 3 dias `[PROVISÓRIO – P19]`. Na conciliação com diferença, o lançamento existente recebe o sinal VALOR_A_REVISAR (RF12.R13). Quando há mais de um candidato, o sistema não escolhe sozinho.
+- **Obs5 (DD-14, DD-48, P19):** Conciliação exata (mesmo valor) ou próxima (diferença até R$ 5,00), um para um, na mesma direção e com janela de 3 dias `[PROVISÓRIO – P19]`. Na conciliação com diferença, o lançamento existente recebe o sinal VALOR_A_REVISAR (RF12.R13). Quando há mais de um candidato, o sistema não escolhe sozinho: dois exatos, ou nenhum exato e dois ou mais próximos, ficam para a pessoa escolher; um único exato vence os próximos (DD-50).
 - **Obs6 (DD-48, P19):** Limite de 5.000 linhas por importação `[PROVISÓRIO – P19]`.
 - **Obs7 (DD-48):** Documento de planilha, CSV ou OFX enviado pelo WhatsApp por dono ou gerente cria a importação em AGUARDANDO_CONFIRMACAO e responde com o link do painel; nada é gravado antes da confirmação (R3). Importação não marca DATA_ANTIGA, porque trazer histórico é o propósito.
 - **Obs8 (DD-49):** Célula numérica de XLSX é lida com ponto decimal. Aparecem com erro na prévia: a linha que não pode ser gravada (taxa maior que o valor, sem canal de venda ativo), a de sinal em minoria numa coluna só de despesas (empate: as negativas) e a com data anterior a 2000 ou além do limite futuro do RF26.R2. Categoria escrita e não reconhecida entra com CATEGORIA_A_REVISAR. Quem não vê as linhas (não criou o lote e não vê folha, ou criou e perdeu esse acesso num lote com linha sensível) não confirma nem altera. Mesmo arquivo em outro lote: aviso na prévia e POSSIVEL_DUPLICIDADE na linha que já existir ao gravar.
+- **Obs9 (DD-50):** Receita criada de linha de extrato bancário entra sem taxa (o valor do extrato é o líquido) e fica fora da reaplicação de taxa a um período passado. Importação de planilha pode ter o tipo trocado para EXTRATO_BANCARIO, e o mapeamento de extrato CSV pode ser ajustado. Linha conciliada que deixa de valer entre a prévia e a gravação (lançamento excluído, alterado ou já conciliado) aparece com erro no lote, nunca é descartada em silêncio.
 
 **Alteração:**
 

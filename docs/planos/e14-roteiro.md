@@ -64,3 +64,31 @@ input.click();
 ```
 
    Escolha `apps/api/test/fixtures/nfe/nfe-simples.xml`. Esperado: 201 e lote `completed` (ou 422 `nfe_duplicate` se a nota já foi lançada no roteiro da E14a).
+
+## E14c: extrato bancário e conciliação
+
+Antes: `pnpm db:migrate` (até a migration 0030), `pnpm db:seed:dev`, depois `pnpm dev`, `pnpm dev:worker` e `pnpm dev:chat` em terminais separados. A categoria das linhas novas é escolhida pela IA (chave da Anthropic no `.env`).
+
+1. No painel, como o dono do Restaurante Demo, em `/lancamentos/novo`, lance duas **despesas** com data 03/12/2026: R$ 45,11 ("Gás") e R$ 120,00 ("Fornecedor").
+2. No chat, como o dono: `/documento apps/api/test/fixtures/imports/extrato-exemplo.ofx`. Esperado: resposta de que recebeu o extrato, com o link `.../importacoes/<id>`.
+3. No console do navegador (mesmo `me` e `h` do passo 3 da E14b):
+
+```js
+const { items } = await (await fetch("/api/imports", { headers: h })).json();
+const id = items[0].id;
+const detail = await (await fetch(`/api/imports/${id}`, { headers: h })).json();
+console.table(detail.rows.map(({ position, amountCents, status, decision, matchKind }) => ({ position, amountCents, status, decision, matchKind })));
+```
+
+   Esperado: linha 1 (45,10) `near` e `reconcile`; linha 2 (120,00) `exact` e `skip`; linha 3 (300,00) `import`.
+4. Confirme (mesmo comando de confirmação da E14b). Esperado: só **uma** receita nova de R$ 300,00 em `/lancamentos`, com líquido igual a R$ 300,00 (sem taxa); a despesa de R$ 45,11 com o sinal "Valor a revisar"; a de R$ 120,00 sem mudança.
+5. Mande o mesmo OFX de novo e repita o passo 3. Esperado: as 3 linhas como `duplicate` e `skip`.
+6. Desfaça o primeiro lote (`items[1].id`). Esperado: `removed: 1`; a receita de R$ 300,00 na lixeira; a despesa de R$ 45,11 continua em `/lancamentos`, sem o sinal.
+7. Mande o OFX uma terceira vez. Esperado: as linhas voltam a casar como no passo 3 (nada como `duplicate`).
+8. Candidatos: lance duas despesas de R$ 120,00 em 03/12 e reenvie um extrato novo. Esperado: a linha de R$ 120,00 com `candidateEntryIds` e `decision: "skip"`. Escolha um:
+
+```js
+await (await fetch(`/api/imports/${id}/rows/2`, { method: "PATCH", headers: h, body: JSON.stringify({ decision: "reconcile", entryId: detail.rows[1].candidateEntryIds[0] }) })).json();
+```
+
+9. Se você tiver um OFX real do banco do piloto, envie pelo painel (`kind=bank_statement`, como no passo 7 da E14b) e confira datas, valores e sinais contra o extrato em PDF. Não coloque o arquivo no repositório.

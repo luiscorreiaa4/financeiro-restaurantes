@@ -3,6 +3,7 @@ import { canTransition } from "./status";
 import {
   IMPORT_DECISIONS,
   IMPORT_KINDS,
+  IMPORT_MATCH_KINDS,
   IMPORT_MAX_ROWS,
   IMPORT_ROW_STATUSES,
   IMPORT_STATUSES,
@@ -44,7 +45,8 @@ describe("situações da importação (RF35)", () => {
       "undone",
     ]);
     expect(IMPORT_ROW_STATUSES).toEqual(["ok", "duplicate", "error"]);
-    expect(IMPORT_DECISIONS).toEqual(["import", "skip"]);
+    expect(IMPORT_DECISIONS).toEqual(["import", "skip", "reconcile"]);
+    expect(IMPORT_MATCH_KINDS).toEqual(["exact", "near"]);
     expect(IMPORT_MAX_ROWS).toBe(5000);
     expect(UNDO_WINDOW_DAYS).toBe(30);
   });

@@ -768,6 +768,13 @@ export const IMPORT_ROUTE_MATRIX: readonly ImportRouteCase[] = [
     expected: importRow(202, 202, 202, 403, 403),
   },
   {
+    name: "POST /api/imports (extrato)",
+    method: "POST",
+    url: upload("bank_statement"),
+    file: "<OFX></OFX>",
+    expected: importRow(202, 202, 202, 403, 403),
+  },
+  {
     // Arquivo que não é nota: quem pode enviar chega à recusa do conteúdo (422).
     name: "POST /api/imports (XML)",
     method: "POST",

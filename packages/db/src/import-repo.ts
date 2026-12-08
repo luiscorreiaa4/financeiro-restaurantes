@@ -5,10 +5,12 @@ import {
   canSeeImportRows,
   type EntryFlag,
   entryScopeFor,
+  flagEntry,
   type ImportDecision,
   type ImportDirection,
   type ImportKind,
   type ImportMappingSource,
+  type ImportMatchKind,
   ImportPreviewSchema,
   type ImportRecord,
   type ImportRepo,
@@ -20,6 +22,8 @@ import {
   type ImportStatus,
   type ImportView,
   type ImportViewer,
+  RECONCILE_NEAR_MAX_CENTS,
+  type ReconcileCandidate,
   type RowErrorCode,
 } from "@app/core";
 import {
@@ -67,7 +71,7 @@ const CHUNK = 500;
 const PAGE_SIZE = 20;
 const PAGE_MAX = 100;
 /** Tipos em que a pessoa mapeia colunas. */
-const REMAPPABLE: readonly string[] = ["spreadsheet_entries", "sales_report"];
+const REMAPPABLE: readonly string[] = ["spreadsheet_entries", "sales_report", "bank_statement"];
 
 const pageSize = (limit: number) => Math.min(Math.max(1, Math.trunc(limit)), PAGE_MAX);
 
@@ -148,8 +152,50 @@ function toRecord(row: Row): ImportRecord {
 }
 
 /**
- * O lote traz folha: uma linha lida, ou um lançamento que ele gravou (pode ter sido reclassificado
- * depois). Categoria preenchida que não se resolve conta (`sensitiveExpression`).
+ * Linha conciliada (RF35.Obs5): escolhida como `reconcile`, ou exata deixada como `skip`. É a
+ * única definição; o apelido é texto fixo do código.
+ */
+const reconciledRow = (r: string) =>
+  `(${r}.match_entry_id is not null and (${r}.decision = 'reconcile'
+     or (${r}.decision = 'skip' and ${r}.match_kind = 'exact')))`;
+
+/**
+ * O lançamento (apelido `e`) já é uma linha de importação concluída: conciliado com uma, ou criado
+ * por um extrato.
+ */
+const TAKEN_BY_COMPLETED = `(exists (
+    select 1 from import_rows r join imports i on i.id = r.import_id
+     where r.match_entry_id = e.id and i.status = 'completed' and ${reconciledRow("r")})
+  or exists (
+    select 1 from imports i
+     where i.id = e.import_id and i.kind = 'bank_statement' and i.status = 'completed'))`;
+
+/** Extrato lido sem colunas (OFX): não há o que mapear. */
+const isOfx = (batch: Row) =>
+  batch.kind === "bank_statement" && batch.mapping === null && batch.errorCode === null;
+
+/** Valor que se compara com a linha do extrato: o líquido na receita, o valor na despesa. */
+const comparableCents = (entry: { type: string; amountCents: number; netCents: number }) =>
+  entry.type === "revenue" ? entry.netCents : entry.amountCents;
+
+/** Lançamentos ativos da unidade no recorte do ator (apelidos `e` e `c`); nulo sem recorte. */
+function visibleEntry(viewer: ImportViewer, unitId: string): SQL | null {
+  const scope = entryScopeFor({
+    actor: viewer.actor,
+    userId: viewer.userId,
+    activeUnitId: unitId,
+  });
+  if (!scope.ok) return null;
+  return sql.join(
+    [sql`e.deleted_at is null`, ...scopeConditions(scope.value, "visible")],
+    sql` and `,
+  );
+}
+
+/**
+ * O lote traz folha: uma linha lida, um lançamento que ele gravou (pode ter sido reclassificado
+ * depois), ou um lançamento casado ou candidato de uma linha. Categoria preenchida que não se
+ * resolve conta (`sensitiveExpression`), e id de lançamento que não se resolve também.
  */
 const HAS_SENSITIVE_ROWS = sql.raw(`(
   exists (select 1 from import_rows r left join categories c on c.id = r.category_id
@@ -158,6 +204,13 @@ const HAS_SENSITIVE_ROWS = sql.raw(`(
   or exists (select 1 from entries e left join categories c on c.id = e.category_id
               where e.tenant_id = imports.tenant_id and e.import_id = imports.id
                 and ${sensitiveExpression("e", "c")})
+  or exists (select 1 from import_rows r
+              cross join lateral unnest(array_append(r.candidate_entry_ids, r.match_entry_id)) m(id)
+              left join entries e on e.tenant_id = r.tenant_id and e.id = m.id
+              left join categories c on c.id = e.category_id
+              where r.tenant_id = imports.tenant_id and r.import_id = imports.id
+                and m.id is not null
+                and (e.id is null or ${sensitiveExpression("e", "c")}))
 )`);
 
 function toView(
@@ -259,7 +312,126 @@ function rowValues(tenantId: string, importId: string, row: ImportRowDraft) {
     paidOn: row.paidOn,
     externalId: row.externalId ?? null,
     flags: [...row.flags],
+    matchEntryId: row.matchEntryId ?? null,
+    matchKind: row.matchKind ?? null,
+    candidateEntryIds: [...(row.candidateEntryIds ?? [])],
   };
+}
+
+/**
+ * Confere de novo as linhas conciliadas do lote travado (RF35.Obs5): solta as que já não valem e
+ * põe VALOR_A_REVISAR nos lançamentos casados com diferença, com a versão.
+ */
+async function reconcileRows(
+  tx: Transaction,
+  batch: Row,
+  context: { readonly viewer: ImportViewer; readonly at: Date } | undefined,
+): Promise<void> {
+  const lines = await tx
+    .select({
+      position: importRows.position,
+      entryId: sql<string>`${importRows.matchEntryId}`,
+      decision: importRows.decision,
+      amountCents: importRows.amountCents,
+      direction: importRows.direction,
+    })
+    .from(importRows)
+    .where(and(eq(importRows.importId, batch.id), sql.raw(reconciledRow('"import_rows"'))))
+    .orderBy(asc(importRows.position));
+  if (lines.length === 0) return;
+  if (!context) throw new Error("importRepo.apply: linha conciliada sem quem confirma");
+
+  const ids = [...new Set(lines.map((line) => line.entryId))];
+  // Trava antes de conferir (em ordem de id, para dois lotes não se travarem em cruz): quem
+  // chega depois espera e já enxerga o que o outro concluiu. `no key update` não disputa com a
+  // checagem de chave estrangeira de quem só referencia o lançamento (outra análise).
+  const locked = await tx
+    .select()
+    .from(entries)
+    .where(inArray(entries.id, ids))
+    .orderBy(asc(entries.id))
+    .for("no key update");
+  const byId = new Map(locked.map((row) => [row.id, row]));
+
+  const condition = visibleEntry(context.viewer, batch.unitId);
+  const e = alias(entries, "e");
+  const c = alias(categories, "c");
+  const visible = condition
+    ? await tx
+        .select({ id: e.id })
+        .from(e)
+        .leftJoin(c, eq(c.id, e.categoryId))
+        .where(and(inArray(e.id, ids), condition))
+    : [];
+  const allowed = new Set(visible.map((row) => row.id));
+
+  const others = await tx
+    .select({ entryId: sql<string>`${importRows.matchEntryId}` })
+    .from(importRows)
+    .innerJoin(imports, eq(imports.id, importRows.importId))
+    .where(
+      and(
+        eq(imports.status, "completed"),
+        ne(imports.id, batch.id),
+        inArray(importRows.matchEntryId, ids),
+        sql.raw(reconciledRow('"import_rows"')),
+      ),
+    );
+  const taken = new Set(others.map((row) => row.entryId));
+
+  const released: number[] = [];
+  const flagged: number[] = [];
+  for (const line of lines) {
+    const row = allowed.has(line.entryId) ? byId.get(line.entryId) : undefined;
+    const equal = row !== undefined && comparableCents(row) === line.amountCents;
+    if (
+      !row ||
+      taken.has(line.entryId) ||
+      row.type !== line.direction ||
+      (line.decision === "skip" && !equal) ||
+      Math.abs(comparableCents(row) - Number(line.amountCents)) > RECONCILE_NEAR_MAX_CENTS
+    ) {
+      released.push(line.position);
+      continue;
+    }
+    taken.add(line.entryId);
+    if (equal) continue;
+    const result = flagEntry(toEntry(row), "amount_to_review", {
+      actorId: context.viewer.userId,
+      channel: "import",
+      at: context.at,
+    });
+    // Já tinha o sinal: não é deste lote, e o desfazer não o tira.
+    if (!result.ok) continue;
+    const { entry } = result.value;
+    const updated = await tx
+      .update(entries)
+      .set({ flags: [...entry.flags], version: entry.version, updatedAt: entry.updatedAt })
+      .where(and(eq(entries.id, entry.id), eq(entries.version, row.version)))
+      .returning({ id: entries.id });
+    if (updated.length !== 1) throw new Error("importRepo.apply: o lançamento mudou na gravação");
+    await tx.insert(entryVersions).values(versionValues(result.value));
+    flagged.push(line.position);
+  }
+
+  const atPositions = (positions: number[]) =>
+    and(eq(importRows.importId, batch.id), inArray(importRows.position, positions));
+  if (released.length > 0) {
+    await tx
+      .update(importRows)
+      // Com erro, nunca em silêncio: uma transação do extrato não pode sumir do lote.
+      .set({
+        status: "error",
+        errorCode: "match_lost" satisfies RowErrorCode,
+        matchEntryId: null,
+        matchKind: null,
+        decision: "skip",
+      })
+      .where(atPositions(released));
+  }
+  if (flagged.length > 0) {
+    await tx.update(importRows).set({ matchFlagged: true }).where(atPositions(flagged));
+  }
 }
 
 const countRows = (importId: string, status: ImportRowStatus) =>
@@ -449,7 +621,8 @@ export function createImportRepo(db: Database): ImportRepo {
         if (
           batch.status !== "awaiting_confirmation" ||
           !REMAPPABLE.includes(batch.kind) ||
-          !REMAPPABLE.includes(change.kind ?? batch.kind)
+          !REMAPPABLE.includes(change.kind ?? batch.kind) ||
+          isOfx(batch)
         ) {
           return { ok: false, reason: "invalid_state" };
         }
@@ -465,19 +638,67 @@ export function createImportRepo(db: Database): ImportRepo {
       });
     },
 
-    async setDecision(tenantId, importId, position, decision: ImportDecision) {
+    async setDecision(tenantId, importId, position, { decision, entryId }, viewer) {
       if (!UUID.test(importId)) return { ok: false, reason: "not_found" };
       return inTenant(tenantId, async (tx) => {
         const batch = await lock(tx, importId);
         if (!batch) return { ok: false, reason: "not_found" };
         if (batch.status !== "awaiting_confirmation") return { ok: false, reason: "invalid_state" };
         const where = and(eq(importRows.importId, importId), eq(importRows.position, position));
-        const [row] = await tx.select({ status: importRows.status }).from(importRows).where(where);
+        const [row] = await tx.select().from(importRows).where(where);
         if (!row) return { ok: false, reason: "not_found" };
-        if (decision === "import" && row.status === "error") {
+        if (decision !== "skip" && row.status === "error") {
           return { ok: false, reason: "row_has_error" };
         }
-        await tx.update(importRows).set({ decision }).where(where);
+        if (decision !== "reconcile") {
+          // A escolha entre candidatos é da pessoa e some com ela: alternar decisões nunca
+          // deixa duas linhas conciliadas com o mesmo lançamento.
+          const forget =
+            row.candidateEntryIds.length > 0 ? { matchEntryId: null, matchKind: null } : {};
+          await tx
+            .update(importRows)
+            .set({ decision, ...forget })
+            .where(where);
+          return { ok: true, version: await advance(tx, batch, {}) };
+        }
+
+        const offered =
+          entryId !== undefined &&
+          (entryId === row.matchEntryId || row.candidateEntryIds.includes(entryId));
+        const condition = visibleEntry(viewer, batch.unitId);
+        if (!offered || !condition) return { ok: false, reason: "invalid_entry" };
+        const e = alias(entries, "e");
+        const c = alias(categories, "c");
+        const [entry] = await tx
+          .select({
+            type: e.type,
+            amountCents: e.amountCents,
+            netCents: e.netCents,
+            taken: sql<boolean>`${sql.raw(TAKEN_BY_COMPLETED)}`,
+          })
+          .from(e)
+          .leftJoin(c, eq(c.id, e.categoryId))
+          .where(and(eq(e.id, entryId), condition));
+        if (!entry || entry.type !== row.direction) return { ok: false, reason: "invalid_entry" };
+        const [other] = await tx
+          .select({ position: importRows.position })
+          .from(importRows)
+          .where(
+            and(
+              eq(importRows.importId, importId),
+              ne(importRows.position, position),
+              eq(importRows.matchEntryId, entryId),
+              sql.raw(reconciledRow('"import_rows"')),
+            ),
+          )
+          .limit(1);
+        if (entry.taken || other) return { ok: false, reason: "entry_taken" };
+        const matchKind: ImportMatchKind =
+          comparableCents(entry) === row.amountCents ? "exact" : "near";
+        await tx
+          .update(importRows)
+          .set({ decision, matchEntryId: entryId, matchKind })
+          .where(where);
         return { ok: true, version: await advance(tx, batch, {}) };
       });
     },
@@ -487,7 +708,7 @@ export function createImportRepo(db: Database): ImportRepo {
       return inTenant(tenantId, async (tx) => {
         const batch = await lock(tx, importId);
         if (!batch) return { ok: false, reason: "not_found" };
-        if (batch.status !== "awaiting_confirmation" || batch.mapping === null) {
+        if (batch.status !== "awaiting_confirmation" || (batch.mapping === null && !isOfx(batch))) {
           return { ok: false, reason: "invalid_state" };
         }
         if (batch.version !== expectedVersion) return { ok: false, reason: "stale_version" };
@@ -561,7 +782,13 @@ export function createImportRepo(db: Database): ImportRepo {
       const slice = found.slice(0, size);
       return {
         rows: slice.map(({ row, ...names }) => {
-          const { id: _id, tenantId: _tenant, importId: _import, ...fields } = row;
+          const {
+            id: _id,
+            tenantId: _tenant,
+            importId: _import,
+            matchFlagged: _flagged,
+            ...fields
+          } = row;
           return {
             ...fields,
             ...names,
@@ -570,6 +797,7 @@ export function createImportRepo(db: Database): ImportRepo {
             errorCode: row.errorCode as RowErrorCode | null,
             decision: row.decision as ImportDecision,
             flags: row.flags as EntryFlag[],
+            matchKind: row.matchKind as ImportMatchKind | null,
           };
         }),
         nextCursor: found.length > size ? (slice.at(-1)?.row.position ?? null) : null,
@@ -596,6 +824,7 @@ export function createImportRepo(db: Database): ImportRepo {
       return inTenant(tenantId, (tx) =>
         tx
           .select({
+            entryId: e.id,
             occurredOn: e.occurredOn,
             amountCents: e.amountCents,
             description: e.description,
@@ -614,8 +843,75 @@ export function createImportRepo(db: Database): ImportRepo {
               ],
               sql` and `,
             ),
+          )
+          // Ordem fixa: qual dos iguais cada linha consome não depende do banco.
+          .orderBy(asc(e.id)),
+      );
+    },
+
+    async reconcileCandidates(tenantId, viewer, unitId, from: BusinessDate, to: BusinessDate) {
+      const condition = visibleEntry(viewer, unitId);
+      if (!condition) return [];
+      const e = alias(entries, "e");
+      const c = alias(categories, "c");
+      const settledOn = sql<string>`coalesce(e.paid_on, e.occurred_on)::text`;
+      const rows = await inTenant(tenantId, (tx) =>
+        tx
+          .select({
+            entryId: e.id,
+            settledOn,
+            type: e.type,
+            amountCents: e.amountCents,
+            netCents: e.netCents,
+          })
+          .from(e)
+          .leftJoin(c, eq(c.id, e.categoryId))
+          .where(
+            and(
+              condition,
+              sql`coalesce(e.paid_on, e.occurred_on) between ${from}::date and ${to}::date`,
+              sql.raw(`not ${TAKEN_BY_COMPLETED}`),
+            ),
           ),
       );
+      return rows.map(
+        (row): ReconcileCandidate => ({
+          entryId: row.entryId,
+          settledOn: row.settledOn,
+          comparableCents: comparableCents(row),
+          direction: row.type as ImportDirection,
+        }),
+      );
+    },
+
+    async previousFitIds(tenantId, viewer, unitId, fitIds) {
+      const condition = visibleEntry(viewer, unitId);
+      if (fitIds.length === 0 || !condition) return new Set();
+      // Os apelidos "e" e "c" são os que `visibleEntry` espera.
+      const visible = (link: string) =>
+        sql`exists (select 1 from entries e left join categories c on c.id = e.category_id
+          where ${sql.raw(link)} and ${condition})`;
+      const rows = await sanitized("previousFitIds", () =>
+        inTenant(tenantId, (tx) =>
+          tx
+            .selectDistinct({ externalId: sql<string>`${importRows.externalId}` })
+            .from(importRows)
+            .innerJoin(imports, eq(imports.id, importRows.importId))
+            .where(
+              and(
+                eq(imports.status, "completed"),
+                eq(imports.unitId, unitId),
+                inArray(importRows.externalId, [...fitIds]),
+                sql`(${visible(
+                  'e.import_id = "import_rows".import_id and e.position = "import_rows".position',
+                )} or (${sql.raw(reconciledRow('"import_rows"'))} and ${visible(
+                  'e.id = "import_rows".match_entry_id',
+                )}))`,
+              ),
+            ),
+        ),
+      );
+      return new Set(rows.map((row) => row.externalId));
     },
 
     async previousSameFile(tenantId, sha256, excludeImportId) {
@@ -652,7 +948,7 @@ export function createImportRepo(db: Database): ImportRepo {
         : null;
     },
 
-    async apply(tenantId, importId, changes, newSuppliers, rowErrors = []) {
+    async apply(tenantId, importId, changes, newSuppliers, rowErrors = [], reconciliation) {
       return sanitized("apply", () =>
         inTenant(tenantId, async (tx) => {
           const batch = await lock(tx, importId);
@@ -718,11 +1014,20 @@ export function createImportRepo(db: Database): ImportRepo {
               .map((item) => item.position);
             await tx
               .update(importRows)
-              .set({ status: "error", errorCode: code, decision: "skip" })
+              // Sem o casamento: linha com erro nunca conta como conciliada.
+              .set({
+                status: "error",
+                errorCode: code,
+                decision: "skip",
+                matchEntryId: null,
+                matchKind: null,
+              })
               .where(
                 and(eq(importRows.importId, importId), inArray(importRows.position, positions)),
               );
           }
+
+          await reconcileRows(tx, batch, reconciliation);
 
           const [counts] = await tx
             .update(imports)
@@ -747,18 +1052,35 @@ export function createImportRepo(db: Database): ImportRepo {
       if (!UUID.test(importId)) return [];
       const e = alias(entries, "e");
       const c = alias(categories, "c");
-      const rows = await inTenant(tenantId, (tx) =>
-        tx
-          .select({ row: e, sensitive: sql<boolean>`${sql.raw(sensitiveExpression("e", "c"))}` })
+      const sensitive = sql<boolean>`${sql.raw(sensitiveExpression("e", "c"))}`;
+      const [created, matched] = await inTenant(tenantId, async (tx) => [
+        await tx
+          .select({ row: e, sensitive })
           .from(e)
           .leftJoin(c, eq(c.id, e.categoryId))
           .where(and(eq(e.importId, importId), isNull(e.deletedAt)))
           .orderBy(asc(e.position)),
-      );
-      return rows.map(({ row, sensitive }) => ({
-        entry: toEntry(row),
-        categoryIsSensitive: sensitive,
-      }));
+        await tx
+          .select({ row: e, sensitive })
+          .from(importRows)
+          .innerJoin(e, eq(e.id, importRows.matchEntryId))
+          .leftJoin(c, eq(c.id, e.categoryId))
+          .where(
+            and(
+              eq(importRows.importId, importId),
+              eq(importRows.matchFlagged, true),
+              isNull(e.deletedAt),
+              sql`'amount_to_review' = any(e.flags)`,
+            ),
+          )
+          .orderBy(asc(importRows.position)),
+      ]);
+      const toUndo = (reconciled: boolean) => (found: (typeof created)[number]) => ({
+        entry: toEntry(found.row),
+        categoryIsSensitive: found.sensitive,
+        reconciled,
+      });
+      return [...created.map(toUndo(false)), ...matched.map(toUndo(true))];
     },
 
     async markUndone(tenantId, importId, userId) {

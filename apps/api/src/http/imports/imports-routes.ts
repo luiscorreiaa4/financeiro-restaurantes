@@ -70,6 +70,7 @@ const positionSchema = z.coerce.number().int().min(0).max(1_000_000);
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   xml: "application/xml",
+  ofx: "application/x-ofx",
 };
 
 const UNDO_STATUS: Readonly<Record<UndoImportErrorCode, number>> = {
@@ -148,6 +149,9 @@ const toRow = (row: ImportRowRecord): ImportRowItem =>
     errorCode: row.errorCode,
     decision: row.decision,
     flags: row.flags,
+    matchEntryId: row.matchEntryId,
+    matchKind: row.matchKind,
+    candidateEntryIds: row.candidateEntryIds,
   });
 
 /**
@@ -324,8 +328,6 @@ export const importsRoutes: FastifyPluginAsync<{ deps: ImportsRoutesDeps }> = as
       const { tenantId, viewer } = caller;
       const { units } = viewer.actor;
       if (units !== "all" && !units.includes(unitId)) return notFound(reply);
-      // O extrato (conciliação) chega na E14c.
-      if (kind === "bank_statement") return refuse(reply, 422, "kind_not_supported");
 
       const byKey = () => deps.imports.findByClientRequest(tenantId, viewer.userId, key.data);
       const existing = await byKey();
@@ -500,10 +502,17 @@ export const importsRoutes: FastifyPluginAsync<{ deps: ImportsRoutesDeps }> = as
       caller.tenantId,
       view.summary.id,
       position.data,
-      body.data.decision,
+      body.data,
+      caller.viewer,
     );
     if (!result.ok) {
-      const status = { not_found: 404, invalid_state: 409, row_has_error: 422 }[result.reason];
+      const status = {
+        not_found: 404,
+        invalid_state: 409,
+        row_has_error: 422,
+        invalid_entry: 422,
+        entry_taken: 409,
+      }[result.reason];
       return refuse(reply, status, result.reason);
     }
     return importResponseSchema.parse({ item: await reread(caller, view.summary.id) });

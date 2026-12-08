@@ -315,6 +315,39 @@ export function markEntryReviewed(
   return ok({ entry: next, version: toVersion("update", entry, next, context) });
 }
 
+/** Põe um sinal de revisão (ex.: VALOR_A_REVISAR na conciliação, RF35.Obs5); os demais ficam. */
+export function flagEntry(
+  entry: Entry,
+  flag: EntryFlag,
+  context: ChangeContext,
+): Result<EntryChange, EntryError> {
+  if (entry.deletedAt !== null) return fail("EntryDeleted");
+  if (entry.flags.includes(flag)) return fail("NothingToChange");
+  return ok(withFlags(entry, [...entry.flags, flag], context));
+}
+
+/** Tira um sinal de revisão; os demais ficam. */
+export function unflagEntry(
+  entry: Entry,
+  flag: EntryFlag,
+  context: ChangeContext,
+): Result<EntryChange, EntryError> {
+  if (entry.deletedAt !== null) return fail("EntryDeleted");
+  if (!entry.flags.includes(flag)) return fail("NothingToChange");
+  return ok(
+    withFlags(
+      entry,
+      entry.flags.filter((item) => item !== flag),
+      context,
+    ),
+  );
+}
+
+function withFlags(entry: Entry, flags: readonly EntryFlag[], context: ChangeContext): EntryChange {
+  const next: Entry = { ...entry, flags, updatedAt: context.at, version: entry.version + 1 };
+  return { entry: next, version: toVersion("update", entry, next, context) };
+}
+
 function pickFields(entry: Entry): EntryFields {
   return {
     unitId: entry.unitId,

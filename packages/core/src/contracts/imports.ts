@@ -8,6 +8,7 @@ import {
   IMPORT_DIRECTIONS,
   IMPORT_KINDS,
   IMPORT_MAPPING_SOURCES,
+  IMPORT_MATCH_KINDS,
   IMPORT_ROW_STATUSES,
   IMPORT_SOURCES,
   IMPORT_STATUSES,
@@ -30,6 +31,7 @@ export const IMPORT_ROW_ERROR_CODES = [
   "fee_exceeds_amount",
   "sales_channel_required",
   "category_not_allowed",
+  "match_lost",
 ] as const satisfies readonly RowErrorCode[];
 
 /** Recusas do XML de NF-e (as do arquivo, as do destinatário e as da gravação). */
@@ -58,11 +60,11 @@ export const NFE_IMPORT_ERROR_CODES = [
  */
 export const IMPORT_ERROR_CODES = [
   "mapping_needed",
-  "unsupported_kind",
   "not_allowed",
   "file_not_found",
   "xlsx_invalid",
   "xlsx_too_large",
+  "ofx_invalid",
   "empty_file",
   "too_many_rows",
   "job_failed",
@@ -79,8 +81,12 @@ void [_rowErrors, _nfeRead];
 
 export type ImportErrorCode = (typeof IMPORT_ERROR_CODES)[number];
 
-/** Tipos em que a pessoa mapeia colunas. */
-export const IMPORT_MAPPABLE_KINDS = ["spreadsheet_entries", "sales_report"] as const;
+/** Tipos em que a pessoa mapeia colunas (o extrato só quando é CSV; o OFX não tem colunas). */
+export const IMPORT_MAPPABLE_KINDS = [
+  "spreadsheet_entries",
+  "sales_report",
+  "bank_statement",
+] as const;
 
 export const IMPORT_FILE_NAME_MAX = 200;
 /** Linhas por página em `GET /api/imports/:id/rows`. */
@@ -122,7 +128,13 @@ export const importMappingBodySchema = z
   })
   .strict();
 
-export const importDecisionBodySchema = z.object({ decision: z.enum(IMPORT_DECISIONS) }).strict();
+/** `entryId`: o lançamento escolhido, só (e sempre) com `reconcile` (RF35.Obs5). */
+export const importDecisionBodySchema = z
+  .object({ decision: z.enum(IMPORT_DECISIONS), entryId: idSchema.optional() })
+  .strict()
+  .refine((body) => (body.decision === "reconcile") === (body.entryId !== undefined), {
+    message: "entry_id_only_with_reconcile",
+  });
 
 export const importConfirmBodySchema = z.object({ expectedVersion: version }).strict();
 
@@ -175,6 +187,10 @@ export const importRowSchema = z
     errorCode: z.enum(IMPORT_ROW_ERROR_CODES).nullable(),
     decision: z.enum(IMPORT_DECISIONS),
     flags: z.array(z.enum(ENTRY_FLAGS)),
+    /** Conciliação do extrato (RF35.Obs5): o casado e como casou, ou os candidatos. */
+    matchEntryId: idSchema.nullable(),
+    matchKind: z.enum(IMPORT_MATCH_KINDS).nullable(),
+    candidateEntryIds: z.array(idSchema),
   })
   .strict();
 

@@ -52,8 +52,8 @@ Atualizado em 05/11/2026 (reunião de descoberta: decisões DD-01 a DD-16 em [`d
 - [x] Chat de desenvolvimento no terminal (`pnpm dev:chat`): texto, `/como`, `/reply`, `/custo`, `/audio`, `/foto` e `/sair`
 
 - [~] **RF20** Consultas pelo WhatsApp, por hierarquia: atalhos fixos sem IA e pergunta livre. **E12a feita (02/12/2026):** atalhos, RESUMO e MEUS_LANCAMENTOS; **E12b:** as outras seis consultas (DD-12, DD-45)
-- [ ] **RF31 (envio manual de XML)** XML da NF-e pelo painel e pelo WhatsApp, sem captura por e-mail (E14, F13, DD-10) **[PROVISÓRIO – P18]**
-- [ ] **RF35** Importação de planilhas, extratos OFX e relatórios de vendas, tolerância zero de centavo, antecipada da v1.1 (E14, F13)
+- [x] **RF31 (envio manual de XML)** XML da NF-e pelo painel e pelo WhatsApp, sem captura por e-mail (E14, F13, DD-10) **[PROVISÓRIO – P18]** Processamento feito na E14 (08/12/2026); as telas são da F13.
+- [x] **RF35** Importação de planilhas, extratos OFX e relatórios de vendas, tolerância zero de centavo, antecipada da v1.1 (E14, F13) Processamento feito na E14 (08/12/2026); as telas são da F13.
 
 ### Painel
 

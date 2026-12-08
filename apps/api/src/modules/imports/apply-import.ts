@@ -78,10 +78,6 @@ export function createApplyImport(
     const { unitId } = record;
 
     try {
-      // O extrato (conciliação) chega na E14c.
-      if (record.kind === "bank_statement") {
-        return await failImport(deps, record, "importing", "unsupported_kind");
-      }
       const userId = record.confirmedBy;
       const actor =
         userId === null ? null : await loadImportActor(deps.access, { tenantId, unitId, userId });
@@ -130,6 +126,7 @@ export function createApplyImport(
         const built = buildImportEntry(flagged, {
           catalog,
           supplierIds,
+          kind: record.kind,
           tenantId,
           unitId,
           userId,
@@ -152,6 +149,8 @@ export function createApplyImport(
         changes,
         suppliers.filter((supplier) => used.has(supplier.id)),
         rowErrors,
+        // As linhas conciliadas do extrato são conferidas no recorte de quem confirmou.
+        { viewer: { userId, actor }, at },
       );
       if (!result.applied) return "skipped";
       deps.logger.info(

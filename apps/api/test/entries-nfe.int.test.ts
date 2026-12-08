@@ -45,7 +45,6 @@ import { createInMemoryMediaStore } from "../src/infra/media/local-media-store";
 import { createEntryHandlers } from "../src/modules/entries/entry-handlers";
 import {
   DOCUMENT_TOO_BIG_TEXT,
-  IMPORT_COMING_SOON_TEXT,
   IMPORT_NOT_ALLOWED_TEXT,
   importReceivedText,
   MISSING_CNPJ_HINT,
@@ -610,19 +609,13 @@ describe("XML de NF-e pelo WhatsApp (E14a, RF31)", () => {
     expect(await entryRows()).toHaveLength(0);
   });
 
-  it("PDF pede o XML; extrato avisa que chega em breve; nenhum é baixado", async () => {
+  it("PDF pede o XML, sem baixar", async () => {
     const w = world({});
     await w.sayDocument(OWNER, "dev.media.d1", {
       filename: "danfe.pdf",
       mimeType: "application/pdf",
     });
     expect((await lastReply())?.text).toBe(PDF_SEND_XML_TEXT);
-    await w.sayDocument(OWNER, "dev.media.d3", {
-      filename: "extrato.ofx",
-      mimeType: "application/x-ofx",
-    });
-    expect((await lastReply())?.text).toBe(IMPORT_COMING_SOON_TEXT);
-    expect(IMPORT_COMING_SOON_TEXT).not.toMatch(/planilha[^.]*chega em breve/i);
     expect(w.downloads).toEqual([]);
     expect(await importRows()).toEqual([]);
   });
@@ -975,7 +968,11 @@ describe("planilha pelo WhatsApp (E14b, RF35, DD-48)", () => {
     const reply = await lastReply();
     expect(reply).toMatchObject({
       purpose: "notice",
-      text: importReceivedText("Matriz", `${APP_URL}/importacoes/${row?.id}`),
+      text: importReceivedText(
+        "Matriz",
+        `${APP_URL}/importacoes/${row?.id}`,
+        "spreadsheet_entries",
+      ),
     });
     expect(reply?.text).toContain(`${APP_URL}/importacoes/${row?.id}`);
     // Nada é lançado antes da confirmação no painel (RF35.R3).
@@ -995,6 +992,48 @@ describe("planilha pelo WhatsApp (E14b, RF35, DD-48)", () => {
     expect(row?.unit_id).toBe(unit.rows[0]?.default_unit_id ?? MATRIZ);
     expect(row?.created_by).toBe(await userIdOf(DEV_PHONES.manager));
     expect(row?.file_key.endsWith(".xlsx")).toBe(true);
+  });
+
+  it("extrato OFX do dono ou do gerente vira importação de extrato, com o link", async () => {
+    const bytes = new TextEncoder().encode("<OFX></OFX>");
+    const w = world({
+      files: { "dev.media.o8": { bytes, contentType: "application/octet-stream" } },
+    });
+    for (const phone of [OWNER, MANAGER]) {
+      await w.sayDocument(phone, "dev.media.o8", {
+        filename: "extrato.ofx",
+        mimeType: "application/x-ofx",
+      });
+      const row = (await importRows()).at(-1);
+      expect(row).toMatchObject({
+        kind: "bank_statement",
+        status: "analyzing",
+        source: "whatsapp",
+        file_name: "extrato.ofx",
+      });
+      expect(w.mediaStore.files.get(row?.file_key ?? "")?.contentType).toBe("application/x-ofx");
+      const reply = await lastReply();
+      expect(reply?.text).toContain(`${APP_URL}/importacoes/${row?.id}`);
+      expect(reply?.text).toMatch(/^📄 Recebi o extrato \(/);
+    }
+    // Sem nome, pelo tipo do anexo.
+    await w.sayDocument(OWNER, "dev.media.o8", { filename: "", mimeType: "application/x-ofx" });
+    expect(await importRows()).toHaveLength(3);
+    expect((await importRows()).map((row) => row.kind)).toEqual(Array(3).fill("bank_statement"));
+    expect((await importRows()).map((row) => row.file_name)).toEqual(Array(3).fill("extrato.ofx"));
+    expect(await entryRows()).toEqual([]);
+  });
+
+  it("extrato do lançador tem a mesma recusa da planilha, sem baixar", async () => {
+    const w = world({});
+    await w.sayDocument(STAFF, "dev.media.o9", {
+      filename: "extrato.ofx",
+      mimeType: "application/x-ofx",
+    });
+    expect((await lastReply())?.text).toBe(IMPORT_NOT_ALLOWED_TEXT);
+    expect(IMPORT_NOT_ALLOWED_TEXT).toMatch(/planilha e de extrato/);
+    expect(w.downloads).toEqual([]);
+    expect(await importRows()).toEqual([]);
   });
 
   it("lançador é recusado: o arquivo não é baixado nem guardado", async () => {
@@ -1051,7 +1090,9 @@ describe("planilha pelo WhatsApp (E14b, RF35, DD-48)", () => {
     await retried.entryHandlers.extract(
       await contextOf(created?.inbound_message_id ?? "", OWNER, "dev.media.p7", sent),
     );
-    expect(sent).toEqual([importReceivedText("Matriz", `${APP_URL}/importacoes/${created?.id}`)]);
+    expect(sent).toEqual([
+      importReceivedText("Matriz", `${APP_URL}/importacoes/${created?.id}`, "spreadsheet_entries"),
+    ]);
     expect(await importRows()).toHaveLength(1);
     expect(retried.downloads).toEqual([]);
     expect(retried.enqueued.map((job) => job.singletonKey)).toEqual([`${created?.id}:1`]);
@@ -1081,7 +1122,7 @@ describe("planilha pelo WhatsApp (E14b, RF35, DD-48)", () => {
 
     expect(await importRows()).toHaveLength(1);
     expect((await replies()).map((reply) => reply.text)).toEqual([
-      importReceivedText("Matriz", `${APP_URL}/importacoes/${row?.id}`),
+      importReceivedText("Matriz", `${APP_URL}/importacoes/${row?.id}`, "spreadsheet_entries"),
     ]);
   });
 
@@ -1100,7 +1141,7 @@ describe("planilha pelo WhatsApp (E14b, RF35, DD-48)", () => {
       await reopen(first.id);
       await first.run(1);
       expect((await lastReply())?.text).toBe(
-        importReceivedText("Matriz", `${APP_URL}/importacoes/${row?.id}`),
+        importReceivedText("Matriz", `${APP_URL}/importacoes/${row?.id}`, "spreadsheet_entries"),
       );
     } finally {
       await setDefaultUnit(MATRIZ);
@@ -1116,7 +1157,11 @@ describe("planilha pelo WhatsApp (E14b, RF35, DD-48)", () => {
     const [oldest] = await importRows();
     expect(oldest?.tenant_id).toBe(DEMO);
     expect((await lastReply())?.text).toBe(
-      importReceivedText("Restaurante Demo – Matriz", `${APP_URL}/importacoes/${oldest?.id}`),
+      importReceivedText(
+        "Restaurante Demo – Matriz",
+        `${APP_URL}/importacoes/${oldest?.id}`,
+        "spreadsheet_entries",
+      ),
     );
 
     await db.admin.query(
@@ -1128,7 +1173,11 @@ describe("planilha pelo WhatsApp (E14b, RF35, DD-48)", () => {
       const other = (await importRows()).find((row) => row.id !== oldest?.id);
       expect(other?.tenant_id).toBe(DEMO_2);
       expect((await lastReply())?.text).toBe(
-        importReceivedText("Restaurante Demo 2 – Filial", `${APP_URL}/importacoes/${other?.id}`),
+        importReceivedText(
+          "Restaurante Demo 2 – Filial",
+          `${APP_URL}/importacoes/${other?.id}`,
+          "spreadsheet_entries",
+        ),
       );
     } finally {
       await db.admin.query("update memberships set preferred_at = null where user_id = $1", [
@@ -1155,7 +1204,9 @@ describe("planilha pelo WhatsApp (E14b, RF35, DD-48)", () => {
     const loser = world({ files: { "dev.media.pb": csvFile }, blindFirstImportLookup: true });
     const sent: string[] = [];
     await loser.entryHandlers.extract(await contextOf(first.id, OWNER, "dev.media.pb", sent));
-    expect(sent).toEqual([importReceivedText("Matriz", `${APP_URL}/importacoes/${row?.id}`)]);
+    expect(sent).toEqual([
+      importReceivedText("Matriz", `${APP_URL}/importacoes/${row?.id}`, "spreadsheet_entries"),
+    ]);
     expect(await importRows()).toHaveLength(1);
     expect(loser.enqueued.map((job) => job.singletonKey)).toEqual([`${row?.id}:1`]);
   });

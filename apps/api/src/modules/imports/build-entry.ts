@@ -3,6 +3,7 @@ import {
   type CatalogSnapshot,
   createEntry,
   type EntryChange,
+  type ImportKind,
   type ImportRowForApply,
   prepareImportEntry,
   type RowErrorCode,
@@ -19,6 +20,8 @@ export function buildImportEntry(
     catalog: CatalogSnapshot;
     /** `supplierIndex` do cadastro, mais os fornecedores que o lote vai criar. */
     supplierIds: ReadonlyMap<string, string>;
+    /** Do lote: receita de extrato entra sem taxa (DD-50). */
+    kind: ImportKind;
     tenantId: string;
     unitId: string;
     userId: string;
