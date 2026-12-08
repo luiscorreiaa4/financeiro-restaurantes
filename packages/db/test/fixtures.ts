@@ -13,6 +13,7 @@ export interface TenantFixture {
   inboundMessageId: string;
   waMessageId: string;
   entryId: string;
+  importId: string;
   /** Chave de acesso de 44 dígitos da nota fiscal do fixture (única por tenant). */
   accessKey: string;
 }
@@ -29,6 +30,8 @@ export const TABLES = [
   "exports",
   "fee_reapplications",
   "fiscal_documents",
+  "import_rows",
+  "imports",
   "inbound_messages",
   "membership_units",
   "memberships",
@@ -84,6 +87,7 @@ export async function createTenant(admin: pg.Pool, name = "Restaurante"): Promis
     inboundMessageId: uuidv7(),
     waMessageId: `wamid.${uuidv7()}`,
     entryId: uuidv7(),
+    importId: uuidv7(),
     accessKey: String(Math.floor(Math.random() * 1e15)).padStart(44, "1"),
   };
   const run = (sql: string, params: unknown[]) => admin.query(sql, params);
@@ -154,6 +158,18 @@ export async function createTenant(admin: pg.Pool, name = "Restaurante"): Promis
     `insert into fiscal_documents (id, tenant_id, access_key, inbound_message_id, source, created_by)
      values ($1, $2, $3, $4, 'ai_reading', $5)`,
     [uuidv7(), f.tenantId, f.accessKey, f.inboundMessageId, f.userId],
+  );
+  await run(
+    `insert into imports (id, tenant_id, unit_id, kind, status, source, file_key, file_name,
+       file_sha256, file_size, created_by)
+     values ($1, $2, $3, 'spreadsheet_entries', 'awaiting_confirmation', 'web', 'imports/k',
+       'planilha.csv', 'hash', 10, $4)`,
+    [f.importId, f.tenantId, f.unitId, f.userId],
+  );
+  await run(
+    `insert into import_rows (id, tenant_id, import_id, position, cells, status, decision)
+     values ($1, $2, $3, 0, '["27/10/2026"]', 'ok', 'import')`,
+    [uuidv7(), f.tenantId, f.importId],
   );
   await run(
     `insert into pending_questions (id, tenant_id, user_id, inbound_message_id, draft, question, expires_at)
@@ -358,6 +374,17 @@ export function insertsFor(f: TenantFixture): Record<string, { sql: string; para
       sql: `insert into fiscal_documents (id, tenant_id, access_key, inbound_message_id, source, created_by)
             values ($1, $2, '35261012345678000190650010000001231000001235', $3, 'ai_reading', $4)`,
       params: [id(), f.tenantId, f.inboundMessageId, f.userId],
+    },
+    imports: {
+      sql: `insert into imports (id, tenant_id, unit_id, kind, status, source, file_key, file_name,
+              file_sha256, file_size, created_by)
+            values ($1, $2, $3, 'bank_statement', 'analyzing', 'web', 'k', 'x.ofx', 'h', 1, $4)`,
+      params: [id(), f.tenantId, f.unitId, f.userId],
+    },
+    import_rows: {
+      sql: `insert into import_rows (id, tenant_id, import_id, position, cells, status, decision)
+            values ($1, $2, $3, 99, '[]', 'ok', 'skip')`,
+      params: [id(), f.tenantId, f.importId],
     },
     whatsapp_queries: {
       sql: `insert into whatsapp_queries (id, tenant_id, user_id, inbound_message_id, query_kind)

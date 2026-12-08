@@ -1,4 +1,5 @@
 export * from "./categorization/prompt";
+export * from "./claude/claude-column-mapper";
 export * from "./claude/claude-correction-extractor";
 export * from "./claude/claude-entry-extractor";
 export * from "./claude/claude-item-categorizer";
@@ -6,6 +7,7 @@ export * from "./claude/claude-query-interpreter";
 export * from "./claude/llm-client";
 export * from "./extraction/correction-prompt";
 export * from "./extraction/prompt";
+export * from "./mapping/prompt";
 export * from "./pricing";
 export * from "./query/query-prompt";
 export * from "./testing";

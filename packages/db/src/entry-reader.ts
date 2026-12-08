@@ -205,10 +205,11 @@ function searchCondition(q: string): SQL {
   ];
   if (ACCESS_KEY.test(q)) {
     // 44 dígitos é chave de nota; não é tentado como valor.
+    // A nota vem da mensagem ou, enviada pelo painel, da importação.
     alternatives.push(sql`exists (
       select 1 from fiscal_documents fd
        where fd.tenant_id = e.tenant_id
-         and fd.inbound_message_id = e.inbound_message_id
+         and (fd.inbound_message_id = e.inbound_message_id or fd.import_id = e.import_id)
          and fd.access_key = ${q}
     )`);
   } else {
@@ -245,7 +246,7 @@ type Sensitivity = "visible" | "restricted";
  * O recorte (1.6 do desenho): unidade, autor e sensível. É a única definição; a lista, os
  * totais e o detalhe passam por aqui.
  */
-function scopeConditions(scope: EntryScope, sensitivity: Sensitivity): SQL[] {
+export function scopeConditions(scope: EntryScope, sensitivity: Sensitivity): SQL[] {
   const where: SQL[] = [];
   // `"all"` é a única forma de ficar sem filtro de unidade.
   if (scope.unitIds !== "all") {
@@ -762,7 +763,7 @@ export const entryReader = {
 
   /**
    * Origem do lançamento (RF25): canal, mensagem original, chave da nota, quem enviou e
-   * quando. Sem mensagem de origem, `kind` é `none`. Nunca devolve o local do arquivo de
+   * quando. Sem mensagem de origem, `kind` é `none` (a nota por XML do painel ainda traz a chave). Nunca devolve o local do arquivo de
    * mídia. `null` quando o lançamento não existe nesta empresa.
    *
    * PRÉ-CONDIÇÃO: não recebe recorte. Só chame depois de `find` ter devolvido este lançamento
@@ -778,7 +779,8 @@ export const entryReader = {
       select ${ORIGIN_CHANNEL} as channel,
              im.id as message_id, im.type as message_type, im.text, im.transcription,
              (select fd.access_key from fiscal_documents fd
-               where fd.tenant_id = e.tenant_id and fd.inbound_message_id = im.id
+               where fd.tenant_id = e.tenant_id
+                 and (fd.inbound_message_id = im.id or fd.import_id = e.import_id)
                order by fd.created_at, fd.id limit 1) as access_key,
              im.user_id as sent_by, coalesce(sm.display_name, su.name) as sent_by_name,
              ${sql.raw(isoInstant("im.received_at"))} as sent_at,
@@ -786,7 +788,13 @@ export const entryReader = {
                select 1 from entries e2
                  left join categories c2 on c2.id = e2.category_id
                 where e2.tenant_id = e.tenant_id
-                  and e2.inbound_message_id = e.inbound_message_id
+                  and (
+                    e2.inbound_message_id = e.inbound_message_id
+                    or (e2.import_id = e.import_id and exists (
+                      select 1 from fiscal_documents fd2
+                       where fd2.tenant_id = e.tenant_id and fd2.import_id = e.import_id
+                    ))
+                  )
                   and e2.id <> e.id
                   and ${sql.raw(sensitiveExpression("e2", "c2"))}
              ) as siblings_sensitive
@@ -807,7 +815,8 @@ export const entryReader = {
         kind: "none",
         text: null,
         transcription: null,
-        accessKey: null,
+        // Nota enviada pelo painel: sem mensagem, mas com a chave da nota.
+        accessKey: raw.access_key,
         sentBy: null,
         sentAt: null,
         siblingsSensitive: raw.siblings_sensitive,

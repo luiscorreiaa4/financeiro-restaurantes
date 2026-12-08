@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   createFakeCorrectionExtractor,
@@ -11,6 +12,7 @@ import {
   DEFAULT_USAGE_LIMITS,
   DOCUMENT_MAX_BYTES,
   fail,
+  type JobQueue,
   MEDIA_TOO_LARGE,
   type MediaDownloader,
   ok,
@@ -19,6 +21,7 @@ import {
 import {
   createDatabase,
   createEntryStore,
+  createImportRepo,
   createInboundIngestRepo,
   createInboundMediaRepo,
   createInboundProcessingRepo,
@@ -43,6 +46,8 @@ import { createEntryHandlers } from "../src/modules/entries/entry-handlers";
 import {
   DOCUMENT_TOO_BIG_TEXT,
   IMPORT_COMING_SOON_TEXT,
+  IMPORT_NOT_ALLOWED_TEXT,
+  importReceivedText,
   MISSING_CNPJ_HINT,
   NFE_ALPHANUMERIC_KEY_TEXT,
   NFE_NOT_AUTHORIZED_TEXT,
@@ -54,6 +59,7 @@ import {
   NOT_NFE_TEXT,
   PDF_SEND_XML_TEXT,
   SEND_XML_FORBIDDEN_TEXT,
+  UNIT_INACTIVE_TEXT,
 } from "../src/modules/entries/messages";
 import { SupplierDocumentConflictError } from "../src/modules/fiscal/register-nfe-xml";
 import { UNSUPPORTED_TYPE_TEXT } from "../src/modules/inbound/messages";
@@ -69,6 +75,7 @@ let db: TestDatabase;
 
 const noQueries = { shortcut: async () => {}, freeForm: async () => {} };
 const DEMO = "0190a000-0000-7000-8000-000000000001";
+const DEMO_2 = "0190a000-0000-7000-8000-000000000002";
 const MATRIZ = "0190a000-0000-7000-8000-000000000011";
 const PRAIA = "0190a000-0000-7000-8000-000000000013";
 
@@ -79,6 +86,7 @@ const OTHER_CNPJ = "11222333000181";
 const fixtureBytes = (name: string) =>
   new Uint8Array(readFileSync(new URL(`./fixtures/nfe/${name}.xml`, import.meta.url)));
 const xmlFile = (name: string) => ({ bytes: fixtureBytes(name), contentType: "text/xml" });
+const APP_URL = "http://painel.test";
 const KEY_SIMPLES = "35260112345678000190550010000001011100000010";
 
 beforeAll(async () => {
@@ -98,6 +106,7 @@ beforeEach(async () => {
   await db.admin.query("delete from entry_versions");
   await db.admin.query("delete from entries");
   await db.admin.query("delete from fiscal_documents");
+  await db.admin.query("delete from imports");
   await db.admin.query("update tenants set cnpj = null where id = $1", [DEMO]);
   await db.admin.query("update units set cnpj = null where tenant_id = $1", [DEMO]);
   await db.admin.query("delete from suppliers where tenant_id = $1", [DEMO]);
@@ -113,6 +122,10 @@ interface Script {
   blindFirstFiscalLookup?: boolean;
   /** `store.register` falha com este erro (para provar o que acontece com o uso de IA e o erro). */
   registerError?: unknown;
+  /** Quantas vezes enfileirar falha antes de voltar a funcionar. */
+  queueFailures?: number;
+  /** A primeira busca pela mensagem não acha a importação: simula a corrida de dois jobs. */
+  blindFirstImportLookup?: boolean;
 }
 
 function world(script: Script = {}) {
@@ -163,7 +176,34 @@ function world(script: Script = {}) {
       return realStore.register(registration);
     },
   };
+  const enqueued: { queue: string; payload: unknown; singletonKey: string | undefined }[] = [];
+  let queueFailures = script.queueFailures ?? 0;
+  const queue: JobQueue = {
+    async enqueue(name, payload, options) {
+      if (queueFailures > 0) {
+        queueFailures -= 1;
+        throw new Error("fila fora");
+      }
+      enqueued.push({ queue: name, payload, singletonKey: options?.singletonKey });
+      return { jobId: uuidv7() };
+    },
+  };
+  const realImports = createImportRepo(createDatabase(db.app));
+  let importLookups = 0;
   const entryHandlers = createEntryHandlers({
+    imports: {
+      repo: {
+        create: realImports.create,
+        async findByInboundMessage(tenantId, inboundMessageId) {
+          importLookups += 1;
+          return script.blindFirstImportLookup && importLookups === 1
+            ? null
+            : realImports.findByInboundMessage(tenantId, inboundMessageId);
+        },
+      },
+      queue,
+      appUrl: APP_URL,
+    },
     store,
     extractor: createFakeEntryExtractor(script.extractions ?? []),
     correctionExtractor: createFakeCorrectionExtractor(script.corrections ?? []),
@@ -265,8 +305,75 @@ function world(script: Script = {}) {
     downloads,
     maxBytesAsked,
     entryHandlers,
+    enqueued,
   };
 }
+
+/** Documento de um contador: não há contador no canal (DE-26), então o contexto é montado à mão. */
+function accountantDocument(mediaId: string, fileName: string, mimeType: string) {
+  const sent: string[] = [];
+  const sender = {
+    membershipId: uuidv7(),
+    tenantId: DEMO,
+    tenantName: "Restaurante Demo",
+    userId: uuidv7(),
+    userName: "Contadora",
+    role: "accountant",
+    status: "active",
+    allUnits: true,
+    unitIds: [],
+    defaultUnitId: MATRIZ,
+    permissions: [],
+    panelAccess: true,
+    tenantUnitIds: [MATRIZ, PRAIA],
+    tenantUnits: [],
+  } as unknown as SenderMembership;
+  const context: RouteContext = {
+    message: {
+      id: uuidv7(),
+      waMessageId: "dev.wamid.contador",
+      waId: null,
+      waUserId: null,
+      type: "document",
+      text: null,
+      replyToWaMessageId: null,
+      media: { id: mediaId, mimeType, caption: null, fileName },
+    },
+    sender,
+    defaultUnitId: MATRIZ,
+    tenantCount: 1,
+    citedUnitId: null,
+    activeMemberships: [sender],
+    async reply(text) {
+      sent.push(text);
+      return null;
+    },
+    async ack() {},
+  };
+  return { context, sent };
+}
+
+const importRows = async () =>
+  (
+    await db.admin.query<{
+      id: string;
+      tenant_id: string;
+      unit_id: string;
+      kind: string;
+      status: string;
+      source: string;
+      inbound_message_id: string;
+      client_request_id: string | null;
+      file_key: string;
+      file_name: string;
+      file_sha256: string;
+      file_size: number;
+      created_by: string;
+    }>("select * from imports order by created_at, id")
+  ).rows;
+const userIdOf = async (phone: string) =>
+  (await db.admin.query<{ id: string }>("select id from users where phone_e164 = $1", [phone]))
+    .rows[0]?.id;
 
 const OWNER = DEV_PHONES.owner.replace("+", "");
 const STAFF = DEV_PHONES.staff.replace("+", "");
@@ -503,21 +610,21 @@ describe("XML de NF-e pelo WhatsApp (E14a, RF31)", () => {
     expect(await entryRows()).toHaveLength(0);
   });
 
-  it("PDF pede o XML; planilha e extrato avisam que chega em breve; nenhum é baixado", async () => {
+  it("PDF pede o XML; extrato avisa que chega em breve; nenhum é baixado", async () => {
     const w = world({});
     await w.sayDocument(OWNER, "dev.media.d1", {
       filename: "danfe.pdf",
       mimeType: "application/pdf",
     });
     expect((await lastReply())?.text).toBe(PDF_SEND_XML_TEXT);
-    await w.sayDocument(OWNER, "dev.media.d2", { filename: "vendas.csv", mimeType: "text/csv" });
-    expect((await lastReply())?.text).toBe(IMPORT_COMING_SOON_TEXT);
     await w.sayDocument(OWNER, "dev.media.d3", {
       filename: "extrato.ofx",
       mimeType: "application/x-ofx",
     });
     expect((await lastReply())?.text).toBe(IMPORT_COMING_SOON_TEXT);
+    expect(IMPORT_COMING_SOON_TEXT).not.toMatch(/planilha[^.]*chega em breve/i);
     expect(w.downloads).toEqual([]);
+    expect(await importRows()).toEqual([]);
   });
 
   it("destinatário diferente com CNPJ cadastrado: recusa", async () => {
@@ -608,45 +715,7 @@ describe("XML de NF-e pelo WhatsApp (E14a, RF31)", () => {
 
   it("quem não tem a permissão de enviar XML (contador) é barrado sem baixar", async () => {
     const w = world({ files: { "dev.media.c1": xmlFile("nfe-simples") } });
-    const sent: string[] = [];
-    const sender: SenderMembership = {
-      membershipId: uuidv7(),
-      tenantId: DEMO,
-      tenantName: "Restaurante Demo",
-      userId: uuidv7(),
-      userName: "Contadora",
-      role: "accountant",
-      status: "active",
-      allUnits: true,
-      unitIds: [],
-      defaultUnitId: MATRIZ,
-      permissions: [],
-      panelAccess: true,
-      tenantUnitIds: [MATRIZ, PRAIA],
-      tenantUnits: [],
-    } as unknown as SenderMembership;
-    const context: RouteContext = {
-      message: {
-        id: uuidv7(),
-        waMessageId: "dev.wamid.contador",
-        waId: null,
-        waUserId: null,
-        type: "document",
-        text: null,
-        replyToWaMessageId: null,
-        media: { id: "dev.media.c1", mimeType: "text/xml", caption: null, fileName: "nota.xml" },
-      },
-      sender,
-      defaultUnitId: MATRIZ,
-      tenantCount: 1,
-      citedUnitId: null,
-      activeMemberships: [sender],
-      async reply(text) {
-        sent.push(text);
-        return null;
-      },
-      async ack() {},
-    };
+    const { context, sent } = accountantDocument("dev.media.c1", "nota.xml", "text/xml");
     await w.entryHandlers.extract(context);
     expect(sent).toEqual([SEND_XML_FORBIDDEN_TEXT]);
     expect(w.downloads).toEqual([]);
@@ -825,5 +894,305 @@ describe("XML de NF-e pelo WhatsApp (E14a, RF31)", () => {
     await expect(w.sayDocument(OWNER, "dev.media.w2")).rejects.toThrow("queda do banco");
     expect((await db.admin.query("select 1 from ai_usage")).rowCount).toBe(1);
     expect(await entryRows()).toHaveLength(0);
+  });
+});
+
+/** Chama o tratador de novo para uma mensagem já gravada, como numa retentativa do job. */
+async function contextOf(
+  inboundMessageId: string,
+  waId: string,
+  mediaId: string,
+  sent: string[],
+): Promise<RouteContext> {
+  const memberships = await createSenderDirectory(createDatabase(db.ingest)).findMemberships([
+    `+${waId}`,
+  ]);
+  const sender = memberships.find((membership) => membership.tenantId === DEMO);
+  if (!sender) throw new Error("remetente do teste sem vínculo");
+  return {
+    message: {
+      id: inboundMessageId,
+      waMessageId: `dev.wamid.${inboundMessageId}`,
+      waId,
+      waUserId: null,
+      type: "document",
+      text: null,
+      replyToWaMessageId: null,
+      media: { id: mediaId, mimeType: "text/csv", caption: null, fileName: "vendas.csv" },
+    },
+    sender,
+    defaultUnitId: sender.defaultUnitId ?? MATRIZ,
+    tenantCount: 1,
+    citedUnitId: null,
+    activeMemberships: [sender],
+    async reply(text) {
+      sent.push(text);
+      return null;
+    },
+    async ack() {},
+  };
+}
+
+const CSV_BYTES = new TextEncoder().encode("Data;Descrição;Valor\r\n01/11/2026;Compra;10,00");
+const csvFile = { bytes: CSV_BYTES, contentType: "text/csv" };
+const CSV = { filename: "vendas.csv", mimeType: "text/csv" };
+const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+/** A mensagem volta a ser processável, como quando o worker morre antes de concluí-la. */
+const reopen = (inboundMessageId: string) =>
+  db.admin.query("update inbound_messages set status = 'processing' where id = $1", [
+    inboundMessageId,
+  ]);
+
+describe("planilha pelo WhatsApp (E14b, RF35, DD-48)", () => {
+  it("dono: cria a importação aguardando análise, guarda o arquivo e responde com o link", async () => {
+    const w = world({ files: { "dev.media.p1": csvFile } });
+    const { id } = await w.sayDocument(OWNER, "dev.media.p1", CSV);
+
+    const [row, ...others] = await importRows();
+    expect(others).toEqual([]);
+    expect(row).toMatchObject({
+      unit_id: MATRIZ,
+      kind: "spreadsheet_entries",
+      status: "analyzing",
+      source: "whatsapp",
+      inbound_message_id: id,
+      client_request_id: null,
+      file_name: "vendas.csv",
+      file_sha256: createHash("sha256").update(CSV_BYTES).digest("hex"),
+      file_size: CSV_BYTES.length,
+      created_by: await userIdOf(DEV_PHONES.owner),
+    });
+    expect(w.mediaStore.files.get(row?.file_key ?? "")?.bytes).toEqual(CSV_BYTES);
+    expect(w.maxBytesAsked).toEqual([DOCUMENT_MAX_BYTES]);
+    expect(w.enqueued).toEqual([
+      {
+        queue: "analyze-import",
+        payload: { tenantId: DEMO, importId: row?.id },
+        singletonKey: `${row?.id}:1`,
+      },
+    ]);
+    const reply = await lastReply();
+    expect(reply).toMatchObject({
+      purpose: "notice",
+      text: importReceivedText("Matriz", `${APP_URL}/importacoes/${row?.id}`),
+    });
+    expect(reply?.text).toContain(`${APP_URL}/importacoes/${row?.id}`);
+    // Nada é lançado antes da confirmação no painel (RF35.R3).
+    expect(await entryRows()).toEqual([]);
+  });
+
+  it("gerente: XLSX também, na unidade atual dele", async () => {
+    const w = world({
+      files: { "dev.media.p2": { bytes: new Uint8Array([80, 75, 3, 4]), contentType: XLSX_MIME } },
+    });
+    await w.sayDocument(MANAGER, "dev.media.p2", { filename: "Caixa.XLSX", mimeType: XLSX_MIME });
+    const [row] = await importRows();
+    const unit = await db.admin.query<{ default_unit_id: string | null }>(
+      "select default_unit_id from memberships where tenant_id = $1 and user_id = $2",
+      [DEMO, await userIdOf(DEV_PHONES.manager)],
+    );
+    expect(row?.unit_id).toBe(unit.rows[0]?.default_unit_id ?? MATRIZ);
+    expect(row?.created_by).toBe(await userIdOf(DEV_PHONES.manager));
+    expect(row?.file_key.endsWith(".xlsx")).toBe(true);
+  });
+
+  it("lançador é recusado: o arquivo não é baixado nem guardado", async () => {
+    const w = world({ files: { "dev.media.p3": csvFile } });
+    await w.sayDocument(STAFF, "dev.media.p3", CSV);
+    expect((await lastReply())?.text).toBe(IMPORT_NOT_ALLOWED_TEXT);
+    expect(w.downloads).toEqual([]);
+    expect(w.mediaStore.files.size).toBe(0);
+    expect(await importRows()).toEqual([]);
+    expect(w.enqueued).toEqual([]);
+  });
+
+  it("contador é recusado sem baixar", async () => {
+    const w = world({ files: { "dev.media.p4": csvFile } });
+    const { context, sent } = accountantDocument("dev.media.p4", "vendas.csv", "text/csv");
+    await w.entryHandlers.extract(context);
+    expect(sent).toEqual([IMPORT_NOT_ALLOWED_TEXT]);
+    expect(w.downloads).toEqual([]);
+    expect(await importRows()).toEqual([]);
+  });
+
+  it("unidade inativa: não baixa e não cria importação", async () => {
+    await db.admin.query("update units set status = 'inactive' where id = $1", [MATRIZ]);
+    try {
+      const w = world({ files: { "dev.media.p5": csvFile } });
+      await w.sayDocument(OWNER, "dev.media.p5", CSV);
+      expect((await lastReply())?.text).toBe(UNIT_INACTIVE_TEXT);
+      expect(w.downloads).toEqual([]);
+      expect(await importRows()).toEqual([]);
+    } finally {
+      await db.admin.query("update units set status = 'active' where id = $1", [MATRIZ]);
+    }
+  });
+
+  it("acima de 10 MB: recusada, nada guardado", async () => {
+    const big = { bytes: new Uint8Array(DOCUMENT_MAX_BYTES + 1), contentType: "text/csv" };
+    const w = world({ files: { "dev.media.p6": big } });
+    await w.sayDocument(OWNER, "dev.media.p6", CSV);
+    expect((await lastReply())?.text).toBe(DOCUMENT_TOO_BIG_TEXT);
+    expect(w.mediaStore.files.size).toBe(0);
+    expect(await importRows()).toEqual([]);
+    expect(w.enqueued).toEqual([]);
+  });
+
+  it("fila fora na primeira tentativa: a retentativa enfileira o mesmo lote e responde", async () => {
+    const w = world({ files: { "dev.media.p7": csvFile }, queueFailures: 1 });
+    await expect(w.sayDocument(OWNER, "dev.media.p7", CSV)).rejects.toThrow("fila fora");
+    const [created] = await importRows();
+    expect(created?.status).toBe("analyzing");
+    expect(await replies()).toEqual([]);
+
+    const retried = world({ files: { "dev.media.p7": csvFile } });
+    const sent: string[] = [];
+    await retried.entryHandlers.extract(
+      await contextOf(created?.inbound_message_id ?? "", OWNER, "dev.media.p7", sent),
+    );
+    expect(sent).toEqual([importReceivedText("Matriz", `${APP_URL}/importacoes/${created?.id}`)]);
+    expect(await importRows()).toHaveLength(1);
+    expect(retried.downloads).toEqual([]);
+    expect(retried.enqueued.map((job) => job.singletonKey)).toEqual([`${created?.id}:1`]);
+  });
+
+  it("reprocessar a mensagem não cria segunda importação e não repete a resposta", async () => {
+    const w = world({ files: { "dev.media.p8": csvFile } });
+    const first = await w.sayDocument(OWNER, "dev.media.p8", CSV);
+    const [row] = await importRows();
+    await reopen(first.id);
+    await first.run(1);
+
+    expect(await importRows()).toHaveLength(1);
+    expect(w.downloads).toHaveLength(1);
+    expect(await replies()).toHaveLength(1);
+    // Mesma chave de job: o pg-boss não duplica a análise.
+    expect(w.enqueued.map((job) => job.singletonKey)).toEqual([`${row?.id}:1`, `${row?.id}:1`]);
+  });
+
+  it("queda antes de responder: a retentativa responde com o mesmo link", async () => {
+    const w = world({ files: { "dev.media.p9": csvFile } });
+    const first = await w.sayDocument(OWNER, "dev.media.p9", CSV);
+    const [row] = await importRows();
+    await db.admin.query("delete from outbound_messages");
+    await reopen(first.id);
+    await first.run(1);
+
+    expect(await importRows()).toHaveLength(1);
+    expect((await replies()).map((reply) => reply.text)).toEqual([
+      importReceivedText("Matriz", `${APP_URL}/importacoes/${row?.id}`),
+    ]);
+  });
+
+  it("retentativa nomeia a unidade do lote, mesmo que a unidade atual tenha mudado", async () => {
+    const w = world({ files: { "dev.media.pf": csvFile } });
+    const first = await w.sayDocument(OWNER, "dev.media.pf", CSV);
+    const [row] = await importRows();
+    await db.admin.query("delete from outbound_messages");
+    const setDefaultUnit = async (unitId: string) =>
+      db.admin.query(
+        "update memberships set default_unit_id = $3 where tenant_id = $1 and user_id = $2",
+        [DEMO, await userIdOf(DEV_PHONES.owner), unitId],
+      );
+    await setDefaultUnit(PRAIA);
+    try {
+      await reopen(first.id);
+      await first.run(1);
+      expect((await lastReply())?.text).toBe(
+        importReceivedText("Matriz", `${APP_URL}/importacoes/${row?.id}`),
+      );
+    } finally {
+      await setDefaultUnit(MATRIZ);
+    }
+  });
+
+  it("RF11.R5: quem está em duas empresas vê a empresa e a unidade que receberam a planilha", async () => {
+    const two = DEV_PHONES.twoRestaurants.replace("+", "");
+    const userId = await userIdOf(DEV_PHONES.twoRestaurants);
+    const w = world({ files: { "dev.media.t1": csvFile, "dev.media.t2": csvFile } });
+
+    await w.sayDocument(two, "dev.media.t1", CSV);
+    const [oldest] = await importRows();
+    expect(oldest?.tenant_id).toBe(DEMO);
+    expect((await lastReply())?.text).toBe(
+      importReceivedText("Restaurante Demo – Matriz", `${APP_URL}/importacoes/${oldest?.id}`),
+    );
+
+    await db.admin.query(
+      "update memberships set preferred_at = now() where tenant_id = $1 and user_id = $2",
+      [DEMO_2, userId],
+    );
+    try {
+      await w.sayDocument(two, "dev.media.t2", CSV);
+      const other = (await importRows()).find((row) => row.id !== oldest?.id);
+      expect(other?.tenant_id).toBe(DEMO_2);
+      expect((await lastReply())?.text).toBe(
+        importReceivedText("Restaurante Demo 2 – Filial", `${APP_URL}/importacoes/${other?.id}`),
+      );
+    } finally {
+      await db.admin.query("update memberships set preferred_at = null where user_id = $1", [
+        userId,
+      ]);
+    }
+  });
+
+  it("lote que já saiu da análise não é enfileirado de novo", async () => {
+    const w = world({ files: { "dev.media.pa": csvFile } });
+    const first = await w.sayDocument(OWNER, "dev.media.pa", CSV);
+    await db.admin.query("update imports set status = 'awaiting_confirmation'");
+    await reopen(first.id);
+    await first.run(1);
+    expect(w.enqueued).toHaveLength(1);
+  });
+
+  it("corrida de dois jobs: a chave única perde a disputa e o lote vencedor é o respondido", async () => {
+    const w = world({ files: { "dev.media.pb": csvFile } });
+    const first = await w.sayDocument(OWNER, "dev.media.pb", CSV);
+    const [row] = await importRows();
+    await db.admin.query("delete from outbound_messages");
+
+    const loser = world({ files: { "dev.media.pb": csvFile }, blindFirstImportLookup: true });
+    const sent: string[] = [];
+    await loser.entryHandlers.extract(await contextOf(first.id, OWNER, "dev.media.pb", sent));
+    expect(sent).toEqual([importReceivedText("Matriz", `${APP_URL}/importacoes/${row?.id}`)]);
+    expect(await importRows()).toHaveLength(1);
+    expect(loser.enqueued.map((job) => job.singletonKey)).toEqual([`${row?.id}:1`]);
+  });
+
+  it("nome do arquivo sem caminho nem caractere de controle; sem nome, um padrão", async () => {
+    const w = world({ files: { "dev.media.pc": csvFile, "dev.media.pd": csvFile } });
+    await w.sayDocument(OWNER, "dev.media.pc", {
+      filename: `..\\pasta/${"a".repeat(300)}\u0007.csv`,
+      mimeType: "text/csv",
+    });
+    await w.sayDocument(OWNER, "dev.media.pd", { filename: "  ", mimeType: "text/csv" });
+    const [long, unnamed] = await importRows();
+    expect(long?.file_name).toHaveLength(200);
+    expect(long?.file_name).toMatch(/^a+\.csv$/);
+    expect(unnamed?.file_name).toBe("planilha.csv");
+  });
+
+  it("pergunta aberta de outro fluxo continua aberta, sem mudança", async () => {
+    const w = world({
+      files: { "dev.media.pe": csvFile },
+      extractions: [
+        {
+          result: {
+            intent: "unclear",
+            entries: [],
+            question: "Qual foi o valor?",
+            unit_hint: null,
+            also_asked_query: false,
+          },
+        },
+      ],
+    });
+    await w.say(OWNER, "paguei o gás");
+    const before = await db.admin.query("select * from pending_questions");
+    expect(before.rows).toEqual([expect.objectContaining({ status: "open" })]);
+    await w.sayDocument(OWNER, "dev.media.pe", CSV);
+    expect(await importRows()).toHaveLength(1);
+    expect((await db.admin.query("select * from pending_questions")).rows).toEqual(before.rows);
   });
 });

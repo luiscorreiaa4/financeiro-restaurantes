@@ -19,6 +19,7 @@ import {
   entries,
   entryVersions,
   fiscalDocuments,
+  imports,
   inboundMessages,
   outboundMessages,
   paymentMethods,
@@ -334,8 +335,35 @@ export function createEntryStore(db: Database): EntryStore {
     },
 
     async register(registration) {
-      const { tenantId } = registration;
+      const { tenantId, inboundMessageId, importId } = registration;
+      if ((inboundMessageId === null) === (importId === undefined)) {
+        throw new Error("register: a origem é a mensagem ou a importação, exatamente uma");
+      }
+      if (inboundMessageId === null && registration.openPendingQuestion) {
+        throw new Error("register: pergunta pendente só existe com mensagem");
+      }
       await withTenant(db, tenantId, async (tx) => {
+        if (importId !== undefined) {
+          // A trava serializa com `markFailed` e com outra tentativa do mesmo lote.
+          const [batch] = await tx
+            .select({ status: imports.status })
+            .from(imports)
+            .where(eq(imports.id, importId))
+            .for("update");
+          if (batch?.status !== "importing") {
+            throw new Error("register: o lote não está em gravação");
+          }
+          const [saved] = await tx
+            .select({ id: entries.id })
+            .from(entries)
+            .where(eq(entries.importId, importId))
+            .limit(1);
+          if (saved) throw new Error("register: o lote já tem lançamentos");
+          const unitId = registration.entries[0]?.change.entry.unitId;
+          if (unitId !== undefined) {
+            await tx.update(imports).set({ unitId }).where(eq(imports.id, importId));
+          }
+        }
         if (registration.closePendingQuestion) {
           await tx
             .update(pendingQuestions)
@@ -381,7 +409,9 @@ export function createEntryStore(db: Database): EntryStore {
             );
         }
         for (const { position, change } of registration.entries) {
-          await tx.insert(entries).values(entryValues(change.entry, position));
+          await tx
+            .insert(entries)
+            .values({ ...entryValues(change.entry, position), importId: importId ?? null });
           await tx.insert(entryVersions).values(versionValues(change));
         }
         if (registration.fiscalDocument) {
@@ -389,7 +419,8 @@ export function createEntryStore(db: Database): EntryStore {
             id: registration.fiscalDocument.id,
             tenantId,
             accessKey: registration.fiscalDocument.accessKey,
-            inboundMessageId: registration.inboundMessageId,
+            inboundMessageId,
+            importId: importId ?? null,
             source: registration.fiscalDocument.source,
             needsRecheck: registration.fiscalDocument.needsRecheck,
             issuerCnpj: registration.fiscalDocument.details?.issuerCnpj ?? null,
@@ -401,8 +432,8 @@ export function createEntryStore(db: Database): EntryStore {
             createdBy: registration.userId,
           });
         }
-        await insertUsage(tx, tenantId, registration.inboundMessageId, registration.usage);
-        if (registration.openPendingQuestion) {
+        await insertUsage(tx, tenantId, inboundMessageId, registration.usage);
+        if (registration.openPendingQuestion && inboundMessageId !== null) {
           // Pergunta velha que ninguém respondeu: sai de cena para a nova poder abrir.
           await tx
             .update(pendingQuestions)
@@ -419,7 +450,7 @@ export function createEntryStore(db: Database): EntryStore {
             id: registration.openPendingQuestion.id,
             tenantId,
             userId: registration.userId,
-            inboundMessageId: registration.inboundMessageId,
+            inboundMessageId,
             draft: registration.openPendingQuestion.draft,
             question: registration.openPendingQuestion.question,
             expiresAt: registration.openPendingQuestion.expiresAt,

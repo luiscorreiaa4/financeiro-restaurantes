@@ -334,6 +334,22 @@ describe("ChatSession", () => {
     });
   });
 
+  it("/documento planilha.csv envia como documento text/csv, que o canal importa (E14b)", async () => {
+    const { session, posted } = setup({
+      files: { "planilha.csv": { mediaId: "dev.media.6", mimeType: "text/csv" } },
+    });
+    expect(parseChatInput("/documento planilha.csv")).toEqual({
+      kind: "document",
+      path: "planilha.csv",
+    });
+    await session.sendDocument("planilha.csv");
+    const message = JSON.parse(posted[0]?.body ?? "{}").entry[0].changes[0].value.messages[0];
+    expect(message).toMatchObject({
+      type: "document",
+      document: { id: "dev.media.6", mime_type: "text/csv", filename: "planilha.csv" },
+    });
+  });
+
   it("/documento sem caminho ou com arquivo que não existe avisa em vez de enviar", async () => {
     const { session, posted } = setup();
     expect(await session.sendDocument("")).toEqual([expect.stringContaining("use: /documento")]);

@@ -904,3 +904,119 @@ describe("EntryStore: NF-e por XML e fornecedor por CNPJ (E14a)", () => {
     expect(catalog.tenantCnpj).toBe("11444777000161");
   });
 });
+
+describe("EntryStore: origem por importação (E14b, XML pelo painel)", () => {
+  const KEY = (n: number) => String(n).padStart(44, "7");
+
+  async function importBatch(f: TenantFixture, status = "importing"): Promise<string> {
+    const id = uuidv7();
+    await db.admin.query(
+      `insert into imports (id, tenant_id, unit_id, kind, status, source, file_key, file_name,
+         file_sha256, file_size, created_by)
+       values ($1, $2, $3, 'nfe_xml', $4, 'web', 'k', 'nota.xml', 'sha', 1, $5)`,
+      [id, f.tenantId, f.unitId, status, f.userId],
+    );
+    return id;
+  }
+
+  function imported(f: TenantFixture, unitId = f.unitId): EntryChange {
+    const created = createEntry(
+      {
+        unitId,
+        type: "expense",
+        occurredOn: "2026-10-30",
+        description: "Item da nota",
+        quantity: null,
+        quantityUnit: null,
+        amountCents: m(1000),
+        feePercentBp: 0,
+        feeFixedCents: 0,
+        categoryId: f.categoryId,
+        supplierId: null,
+        paymentMethodId: null,
+        salesChannelId: null,
+        inboundMessageId: null,
+        flags: [],
+      },
+      {
+        id: uuidv7(),
+        tenantId: f.tenantId,
+        actorId: f.userId,
+        channel: "import",
+        at: new Date(),
+      },
+    );
+    if (!created.ok) throw new Error(`core recusou: ${created.error.code}`);
+    return created.value;
+  }
+
+  const registration = (importId: string, key: string, change: EntryChange) => ({
+    tenantId: a.tenantId,
+    userId: a.userId,
+    inboundMessageId: null,
+    importId,
+    entries: [{ position: 0, change }],
+    newSuppliers: [],
+    usage: [usage],
+    fiscalDocument: {
+      id: uuidv7(),
+      accessKey: key,
+      source: "ai_reading" as const,
+      needsRecheck: false,
+    },
+  });
+
+  const count = async (importId: string) =>
+    (await db.admin.query("select 1 from entries where import_id = $1", [importId])).rows.length;
+
+  it("grava import_id e posição no lançamento e na nota, e leva o lote à unidade dos lançamentos", async () => {
+    const unit2 = uuidv7();
+    await db.admin.query("insert into units (id, tenant_id, name) values ($1, $2, 'Filial')", [
+      unit2,
+      a.tenantId,
+    ]);
+    const importId = await importBatch(a);
+    await store().register(registration(importId, KEY(1), imported(a, unit2)));
+
+    const entry = await db.admin.query(
+      "select inbound_message_id, position from entries where import_id = $1",
+      [importId],
+    );
+    expect(entry.rows).toEqual([{ inbound_message_id: null, position: 0 }]);
+    const doc = await db.admin.query(
+      "select inbound_message_id, import_id from fiscal_documents where access_key = $1",
+      [KEY(1)],
+    );
+    expect(doc.rows).toEqual([{ inbound_message_id: null, import_id: importId }]);
+    const batch = await db.admin.query("select unit_id, status from imports where id = $1", [
+      importId,
+    ]);
+    expect(batch.rows).toEqual([{ unit_id: unit2, status: "importing" }]);
+  });
+
+  it("as duas origens juntas, ou nenhuma, são recusadas sem gravar", async () => {
+    const importId = await importBatch(a);
+    const inboundId = await inbound(a);
+    const base = registration(importId, KEY(2), imported(a));
+    await expect(store().register({ ...base, inboundMessageId: inboundId })).rejects.toThrow();
+    await expect(store().register({ ...base, importId: undefined })).rejects.toThrow();
+    expect(await count(importId)).toBe(0);
+  });
+
+  it("lote fora de `importing` ou que já gravou não recebe lançamento", async () => {
+    const failed = await importBatch(a, "failed");
+    await expect(store().register(registration(failed, KEY(3), imported(a)))).rejects.toThrow();
+    expect(await count(failed)).toBe(0);
+
+    const importId = await importBatch(a);
+    await store().register(registration(importId, KEY(4), imported(a)));
+    await expect(store().register(registration(importId, KEY(5), imported(a)))).rejects.toThrow();
+    expect(await count(importId)).toBe(1);
+  });
+
+  it("lote de outra empresa não é alcançado", async () => {
+    const importId = await importBatch(b);
+    await expect(store().register(registration(importId, KEY(6), imported(a)))).rejects.toThrow();
+    expect(await count(importId)).toBe(0);
+  });
+});

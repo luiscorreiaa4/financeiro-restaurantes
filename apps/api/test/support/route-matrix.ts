@@ -669,3 +669,138 @@ export const SUPPLIERS_ROUTE_MATRIX: readonly SettingsRouteCase[] = [
     expected: supplierWrite(404),
   },
 ];
+
+export interface ImportMatrixFixture {
+  /** Lote do dono aguardando confirmação, na unidade 1 da empresa de cada persona. */
+  readonly importIds: Readonly<Record<Persona, string>>;
+  /** Unidade 1 da empresa de cada persona. */
+  readonly unitIds: Readonly<Record<Persona, string>>;
+}
+
+export interface ImportRouteCase {
+  readonly name: string;
+  readonly method: "GET" | "POST" | "PATCH";
+  readonly url: (fixture: ImportMatrixFixture, persona: Persona) => string;
+  readonly body?: unknown;
+  /** Corpo bruto (upload): manda `X-Client-Request-Id` e `application/octet-stream`. */
+  readonly file?: string;
+  readonly expected: Readonly<Record<Persona, number>>;
+}
+
+const importRow = (
+  owner: number,
+  manager: number,
+  managerNoPayroll: number,
+  staff: number,
+  readOnly: number,
+): ImportRouteCase["expected"] => ({
+  owner,
+  manager,
+  managerNoPayroll,
+  staff,
+  accountant: 403,
+  restricted: 401,
+  readOnly,
+  staffNoPanel: 401,
+});
+
+const upload = (kind: string) => (f: ImportMatrixFixture, persona: Persona) =>
+  `/api/imports?kind=${kind}&unitId=${f.unitIds[persona]}&fileName=arquivo`;
+const one =
+  (suffix = "") =>
+  (f: ImportMatrixFixture, persona: Persona) =>
+    `/api/imports/${f.importIds[persona]}${suffix}`;
+
+const MAPPING_BODY = {
+  expectedVersion: 999,
+  mapping: {
+    headerRow: 0,
+    columns: {
+      date: 0,
+      description: 1,
+      amount: 2,
+      debit: null,
+      credit: null,
+      type: null,
+      category: null,
+      paymentMethod: null,
+      salesChannel: null,
+      supplier: null,
+      orders: null,
+      paidOn: null,
+    },
+    direction: "all_expense",
+    dateOrder: "dmy",
+    decimalSeparator: ",",
+  },
+};
+
+/**
+ * Importação (RF35.Obs3, P18): planilha é do dono e do gerente; o XML também do lançador. Quem não
+ * vê as linhas (gerente sem VER_FOLHA no lote do dono) não confirma, não remapeia nem decide. As
+ * escritas usam versão ou posição inexistentes para a tabela não alterar o cenário. Roda em
+ * `imports-routes.int.test.ts`.
+ */
+export const IMPORT_ROUTE_MATRIX: readonly ImportRouteCase[] = [
+  {
+    name: "GET /api/imports",
+    method: "GET",
+    url: () => "/api/imports",
+    expected: importRow(200, 200, 200, 403, 200),
+  },
+  {
+    name: "GET /api/imports/:id",
+    method: "GET",
+    url: one(),
+    expected: importRow(200, 200, 200, 403, 200),
+  },
+  {
+    name: "GET /api/imports/:id/rows",
+    method: "GET",
+    url: one("/rows"),
+    expected: importRow(200, 200, 403, 403, 200),
+  },
+  {
+    name: "POST /api/imports (planilha)",
+    method: "POST",
+    url: upload("spreadsheet_entries"),
+    file: "Data;Descrição;Valor",
+    expected: importRow(202, 202, 202, 403, 403),
+  },
+  {
+    // Arquivo que não é nota: quem pode enviar chega à recusa do conteúdo (422).
+    name: "POST /api/imports (XML)",
+    method: "POST",
+    url: upload("nfe_xml"),
+    file: "<nada/>",
+    expected: importRow(422, 422, 422, 422, 403),
+  },
+  {
+    name: "PATCH /api/imports/:id/mapping",
+    method: "PATCH",
+    url: one("/mapping"),
+    body: MAPPING_BODY,
+    expected: importRow(409, 409, 403, 403, 403),
+  },
+  {
+    name: "PATCH /api/imports/:id/rows/:position",
+    method: "PATCH",
+    url: one("/rows/999"),
+    body: { decision: "skip" },
+    expected: importRow(404, 404, 403, 403, 403),
+  },
+  {
+    name: "POST /api/imports/:id/confirm",
+    method: "POST",
+    url: one("/confirm"),
+    body: { expectedVersion: 999 },
+    expected: importRow(409, 409, 403, 403, 403),
+  },
+  {
+    // Lote não concluído: quem pode desfazer chega ao 409.
+    name: "POST /api/imports/:id/undo",
+    method: "POST",
+    url: one("/undo"),
+    expected: importRow(409, 409, 409, 403, 403),
+  },
+];

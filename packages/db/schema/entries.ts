@@ -16,6 +16,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { appendOnly, cents, createdAt, oneOf, primaryId, tenantIsolation } from "./_shared";
 import { categories, paymentMethods, salesChannels, suppliers } from "./catalog";
+import { imports } from "./imports";
 import { inboundMessages } from "./messages";
 import { tenantId, units, users } from "./tenants";
 
@@ -61,7 +62,9 @@ export const entries = pgTable(
     paymentMethodId: uuid("payment_method_id"),
     salesChannelId: uuid("sales_channel_id"),
     inboundMessageId: uuid("inbound_message_id"),
-    /** Posição do lançamento dentro da mensagem de origem (uma mensagem pode gerar vários). */
+    /** Importação de origem (RF35); `position` é então a linha do arquivo. */
+    importId: uuid("import_id"),
+    /** Posição dentro da mensagem ou da importação de origem (cada uma pode gerar vários). */
     position: integer("position").notNull().default(0),
     /**
      * Chave de tentativa do lançamento criado pelo painel (RF26.R3): repetir o envio com a
@@ -116,14 +119,23 @@ export const entries = pgTable(
       columns: [t.tenantId, t.inboundMessageId],
       foreignColumns: [inboundMessages.tenantId, inboundMessages.id],
     }),
+    foreignKey({
+      name: "entries_import_fk",
+      columns: [t.tenantId, t.importId],
+      foreignColumns: [imports.tenantId, imports.id],
+    }),
+    // Repetir a gravação de uma importação nunca duplica lançamentos.
+    uniqueIndex("entries_import_position_unique")
+      .on(t.importId, t.position)
+      .where(sql`${t.importId} is not null`),
     // Uma chave por usuário e empresa: a de outro usuário ou de outra empresa não colide (RF26.R3).
     uniqueIndex("entries_client_request_unique")
       .on(t.tenantId, t.createdBy, t.clientRequestId)
       .where(sql`${t.clientRequestId} is not null`),
-    // Origem exclusiva: lançamento do painel (chave) ou do canal (mensagem), nunca os dois.
+    // Origem exclusiva: painel (chave), canal (mensagem) ou importação, nunca duas.
     check(
       "entries_origin_exclusive_check",
-      sql`${t.clientRequestId} is null or ${t.inboundMessageId} is null`,
+      sql`num_nonnulls(${t.inboundMessageId}, ${t.clientRequestId}, ${t.importId}) <= 1`,
     ),
     index("entries_unit_date_idx").on(t.tenantId, t.unitId, t.occurredOn),
     index("entries_category_date_idx").on(t.tenantId, t.categoryId, t.occurredOn),

@@ -20,6 +20,7 @@ import {
   createChoiceStore,
   createDatabase,
   createEntryStore,
+  createImportRepo,
   createInboundIngestRepo,
   createInboundMediaRepo,
   createInboundProcessingRepo,
@@ -174,6 +175,11 @@ function world(script: Script = {}) {
     newId: uuidv7,
   });
   const entryHandlers = createEntryHandlers({
+    imports: {
+      repo: createImportRepo(createDatabase(db.app)),
+      queue: { enqueue: async () => ({ jobId: null }) },
+      appUrl: "http://painel.test",
+    },
     store,
     extractor,
     correctionExtractor: createFakeCorrectionExtractor([]),

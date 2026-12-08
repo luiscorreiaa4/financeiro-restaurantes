@@ -4,6 +4,7 @@
  *
  *   pnpm --filter @app/ai eval                     # roda as duas suítes, imprime métricas e compara com os baselines
  *   pnpm --filter @app/ai eval -- --suite=query     # só o interpretador de consultas (E12a); padrão: all (extraction | query | all)
+ *   pnpm --filter @app/ai eval -- --suite=mapping   # só o mapeamento de colunas (E14b); `items` roda só o classificador
  *   pnpm --filter @app/ai eval -- --update-baseline # grava as métricas atuais como baseline (baseline.json e query-baseline.json)
  *   pnpm --filter @app/ai eval -- --only=f01,c02    # só alguns casos (barato, para depurar); vale para os ids das duas suítes
  *   pnpm --filter @app/ai eval -- --max-usd=0.5     # trava de orçamento (padrão US$ 1,00)
@@ -20,6 +21,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { AiUsageRecord } from "@app/core";
+import { createClaudeColumnMapper } from "../claude/claude-column-mapper";
 import { createClaudeEntryExtractor } from "../claude/claude-entry-extractor";
 import { createClaudeItemCategorizer } from "../claude/claude-item-categorizer";
 import { createClaudeQueryInterpreter } from "../claude/claude-query-interpreter";
@@ -27,6 +29,7 @@ import { createAnthropicLlmClient } from "../claude/llm-client";
 import { EVAL_CONTEXT } from "./context";
 import { EVAL_TODAY, loadDataset } from "./dataset";
 import { loadItemDataset } from "./item-dataset";
+import { loadMappingDataset, scoreMapping } from "./mapping-dataset";
 import { loadQueryDataset } from "./query-dataset";
 import {
   compareToBaseline,
@@ -53,6 +56,8 @@ const QUERY_BASELINE_PATH = fileURLToPath(new URL("./query-baseline.json", impor
 const QUERY_LAST_RUN_PATH = fileURLToPath(new URL("./query-last-run.json", import.meta.url));
 const ITEM_BASELINE_PATH = fileURLToPath(new URL("./item-baseline.json", import.meta.url));
 const ITEM_LAST_RUN_PATH = fileURLToPath(new URL("./item-last-run.json", import.meta.url));
+const MAPPING_BASELINE_PATH = fileURLToPath(new URL("./mapping-baseline.json", import.meta.url));
+const MAPPING_LAST_RUN_PATH = fileURLToPath(new URL("./mapping-last-run.json", import.meta.url));
 const LAST_RUN_PATH = fileURLToPath(new URL("./last-run.json", import.meta.url));
 
 function flag(name: string): string | undefined {
@@ -70,8 +75,8 @@ const maxUsd = Number(flag("max-usd") ?? "1");
 const only = flag("only")?.split(",");
 
 const suite = flag("suite") ?? "all";
-if (!["extraction", "query", "items", "all"].includes(suite)) {
-  console.error("--suite deve ser extraction, query, items ou all.");
+if (!["extraction", "query", "items", "mapping", "all"].includes(suite)) {
+  console.error("--suite deve ser extraction, query, items, mapping ou all.");
   process.exit(1);
 }
 if (has("update-baseline") && only) {
@@ -81,6 +86,7 @@ if (has("update-baseline") && only) {
 const runExtraction = suite === "extraction" || suite === "all";
 const runQuery = suite === "query" || suite === "all";
 const runItems = suite === "items" || suite === "all";
+const runMapping = suite === "mapping" || suite === "all";
 const models = {
   default: process.env.AI_MODEL_DEFAULT ?? "claude-haiku-5-5",
   advanced: process.env.AI_MODEL_ADVANCED ?? "claude-sonnet-5-5",
@@ -338,8 +344,64 @@ itens: ${metrics.cases} casos | acerto: ${(metrics.accuracy * 100).toFixed(1)}%`
   }
 }
 
+/** Mapeamento de colunas (E14b): acerto por campo (colunas, direção, data e separador). */
+async function runMappingSuite() {
+  const full = loadMappingDataset();
+  const dataset = full.filter((mappingCase) => !only || only.includes(mappingCase.id));
+  if (only && dataset.length === 0) return;
+  const mapper = createClaudeColumnMapper({ llm, model: models.default });
+  let hits = 0;
+  let total = 0;
+  let measured = 0;
+  for (const mappingCase of dataset) {
+    if (spentMicros / 1_000_000 > maxUsd) {
+      console.error(`\nTrava de orçamento: passou de US$ ${maxUsd}. Parando no mapeamento.`);
+      break;
+    }
+    const usage: AiUsageRecord[] = [];
+    const outcome = await mapper.suggest({
+      kind: mappingCase.kind,
+      header: mappingCase.header,
+      sample: mappingCase.sample,
+      onUsage: (record) => usage.push(record),
+    });
+    spentMicros += usage.reduce((sum, item) => sum + item.costUsdMicros, 0);
+    const score = scoreMapping(mappingCase.expected, outcome.ok ? outcome.value : null);
+    hits += score.hits;
+    total += score.total;
+    measured += 1;
+    if (score.wrong.length > 0) {
+      console.log(`✗ ${mappingCase.id} [mapeamento] → ${score.wrong.join(", ")}`);
+    }
+  }
+  const metrics = { cases: measured, accuracy: total === 0 ? 0 : hits / total };
+  console.log(
+    `\nmapeamento: ${metrics.cases} casos | acerto por campo: ${(metrics.accuracy * 100).toFixed(1)}%`,
+  );
+  writeFileSync(MAPPING_LAST_RUN_PATH, `${JSON.stringify(metrics, null, 2)}\n`);
+  const complete = settleSuite("Mapeamento", {
+    datasetSize: full.length,
+    selectedSize: dataset.length,
+    measured,
+  });
+  if (!complete) return;
+  if (has("update-baseline")) {
+    writeFileSync(MAPPING_BASELINE_PATH, `${JSON.stringify(metrics, null, 2)}\n`);
+    console.log("Baseline de mapeamento atualizado.");
+  } else if (existsSync(MAPPING_BASELINE_PATH) && !only) {
+    const baseline = JSON.parse(readFileSync(MAPPING_BASELINE_PATH, "utf8")) as typeof metrics;
+    if (metrics.accuracy < baseline.accuracy - 0.05 - 1e-9) {
+      console.error(`PIOROU mapeamento acerto: ${baseline.accuracy} → ${metrics.accuracy}`);
+      failed = true;
+    } else console.log("Mapeamento dentro da tolerância do baseline.");
+  } else if (!only) {
+    console.log("Sem mapping-baseline.json: rode com --update-baseline para gravar o primeiro.");
+  }
+}
+
 if (runExtraction) await runExtractionSuite();
 if (runQuery) await runQuerySuite();
 if (runItems) await runItemSuite();
+if (runMapping) await runMappingSuite();
 console.log(`Gasto desta rodada: US$ ${(spentMicros / 1_000_000).toFixed(4)}`);
 if (failed) process.exit(1);

@@ -10,6 +10,7 @@ export * from "./entry-reader";
 export * from "./entry-store";
 export * from "./exports-repo";
 export * from "./fee-reapply-repo";
+export * from "./import-repo";
 export * from "./inbound-ingest-repo";
 export * from "./inbound-media-repo";
 export * from "./inbound-processing-repo";

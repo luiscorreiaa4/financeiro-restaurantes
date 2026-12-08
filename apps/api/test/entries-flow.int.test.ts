@@ -21,6 +21,7 @@ import {
 import {
   createDatabase,
   createEntryStore,
+  createImportRepo,
   createInboundIngestRepo,
   createInboundMediaRepo,
   createInboundProcessingRepo,
@@ -169,6 +170,11 @@ function world(script: Script = {}) {
   const handlers = {
     ...defaultHandlers(logger),
     ...createEntryHandlers({
+      imports: {
+        repo: createImportRepo(createDatabase(db.app)),
+        queue: { enqueue: async () => ({ jobId: null }) },
+        appUrl: "http://painel.test",
+      },
       store: createEntryStore(createDatabase(db.app)),
       extractor,
       correctionExtractor: corrector,

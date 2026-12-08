@@ -281,6 +281,16 @@ export const DOCUMENT_TOO_BIG_TEXT = "Esse arquivo passou de 10 MB. Pode mandar 
 export const PDF_SEND_XML_TEXT =
   "Não leio nota em PDF. Envie o arquivo XML da NF-e (seu fornecedor ou contador tem), ou mande uma foto do cupom.";
 export const IMPORT_COMING_SOON_TEXT =
-  "A importação de planilha e extrato pelo WhatsApp chega em breve. Por enquanto, envie o XML de uma NF-e.";
+  "A importação de extrato pelo WhatsApp chega em breve. Por enquanto, envie uma planilha ou o XML de uma NF-e.";
+/**
+ * Planilha recebida (E14b, RF35). `[PROVISÓRIO – P08]`. `place` diz a unidade (e a empresa) que
+ * recebeu o lote (RF11.R5). Sem nome nem conteúdo do arquivo.
+ */
+export function importReceivedText(place: string, url: string): string {
+  return `📄 Recebi a planilha (${place}). Nada foi lançado ainda: confira e confirme no painel.\n${url}`;
+}
+/** `[PROVISÓRIO – P08]` */
+export const IMPORT_NOT_ALLOWED_TEXT =
+  "A importação de planilha é do dono e do gerente, então não guardei o arquivo. Fale com o responsável pelo restaurante.";
 export const SEND_XML_FORBIDDEN_TEXT =
   "Você não tem permissão para enviar nota fiscal por aqui. Fale com o responsável pelo restaurante.";

@@ -1,5 +1,6 @@
 import {
   createAnthropicLlmClient,
+  createClaudeColumnMapper,
   createClaudeCorrectionExtractor,
   createClaudeEntryExtractor,
   createClaudeItemCategorizer,
@@ -26,6 +27,7 @@ import {
   createDatabase,
   createEntryStore,
   createFeeReapplyRepo,
+  createImportRepo,
   createInboundIngestRepo,
   createInboundMediaRepo,
   createInboundProcessingRepo,
@@ -57,6 +59,7 @@ import { createExportLinkSigner } from "./infra/exports/export-link";
 import { createLocalExportStore } from "./infra/exports/local-export-store";
 import { type ExportWorker, startExportWorker } from "./infra/exports-worker";
 import { type FeeReapplyWorker, startFeeReapplyWorker } from "./infra/fee-reapply-worker";
+import { type ImportsWorker, startImportsWorker } from "./infra/imports-worker";
 import { createLogger, type JobLogger } from "./infra/logger";
 import { createDevFileMediaDownloader } from "./infra/media/dev-file-media-downloader";
 import { createFfmpegAudioConverter } from "./infra/media/ffmpeg-audio-converter";
@@ -73,6 +76,9 @@ import {
   createFailStuckFeeReapply,
   createRunFeeReapply,
 } from "./modules/fee-reapply/run-fee-reapply";
+import { createAnalyzeImport } from "./modules/imports/analyze-import";
+import { createApplyImport } from "./modules/imports/apply-import";
+import { createFailStuckImport } from "./modules/imports/fail-stuck-import";
 import { createIngestWebhook } from "./modules/inbound/ingest-webhook";
 import { createFailureNotifier } from "./modules/inbound/notify-failure";
 import { createProcessInbound } from "./modules/inbound/process-inbound";
@@ -121,6 +127,7 @@ export async function compose(
       panel: auth.panel,
       entries: auth.entries,
       exports: auth.exports,
+      imports: auth.imports,
       settings: auth.settings,
       restricted: auth.restricted,
     },
@@ -146,6 +153,7 @@ function composeAuth(
   panel: NonNullable<AppDeps["panel"]>;
   entries: NonNullable<AppDeps["entries"]>;
   exports: NonNullable<AppDeps["exports"]>;
+  imports: NonNullable<AppDeps["imports"]>;
   settings: NonNullable<AppDeps["settings"]>;
   restricted: NonNullable<AppDeps["restricted"]>;
   close(): Promise<void>;
@@ -262,6 +270,25 @@ function composeAuth(
     // Lançamentos (F3a, F3b): os mesmos guards e o mesmo banco do painel, mais o relógio, o
     // cadastro e a gravação da edição (o mesmo `EntryStore` do canal, pelo papel `app`).
     entries: { ...panel, clock, store: createEntryStore(appDb), newId: uuidv7 },
+    // Importações (E14b): a mesma pasta de arquivos do worker; o XML é registrado na requisição.
+    imports: {
+      ...panel,
+      clock,
+      imports: createImportRepo(appDb),
+      // Só depende de NODE_ENV: o servidor não passa a cair com `CHANNEL_MODE=whatsapp` (webhook).
+      media: createLocalMediaStore({ directory: env.DEV_MEDIA_DIR, nodeEnv: env.NODE_ENV }),
+      queue,
+      store: createEntryStore(appDb),
+      // Sem a chave da IA, os itens da nota vão para "Outras despesas".
+      itemCategorizer:
+        env.ANTHROPIC_API_KEY === undefined
+          ? null
+          : createClaudeItemCategorizer({
+              llm: createAnthropicLlmClient(env.ANTHROPIC_API_KEY),
+              model: env.AI_MODEL_DEFAULT,
+            }),
+      newId: uuidv7,
+    },
     // Configurações (F6a): os mesmos guards e o banco do papel `app`.
     settings: {
       ...panel,
@@ -333,6 +360,7 @@ export async function composeWorker(
   worker: ProcessInboundWorker;
   exportWorker: ExportWorker;
   feeReapplyWorker: FeeReapplyWorker;
+  importsWorker: ImportsWorker;
   close(): Promise<void>;
 }> {
   if (env.DATABASE_INGEST_URL === undefined) {
@@ -356,6 +384,9 @@ export async function composeWorker(
   const models = { default: env.AI_MODEL_DEFAULT, advanced: env.AI_MODEL_ADVANCED };
   const sender = createMessageSender(env, createOutboundMessageRepo(ingestDb));
   const entryStore = createEntryStore(appDb);
+  // Quem enfileira no worker (exportação e planilha recebida pelo WhatsApp).
+  const queue = await createPgBossQueue(env.DATABASE_ADMIN_URL, onQueueError);
+  const imports = createImportRepo(appDb);
   // Consultas pelo WhatsApp (E12a): o atalho `resumo` e a pergunta livre.
   const queryHandlers = createQueryHandlers({
     store: entryStore,
@@ -382,6 +413,8 @@ export async function composeWorker(
       qrReader: createQrReader(),
       limits: DEFAULT_USAGE_LIMITS,
     },
+    // Planilha (E14b): o lote nasce aqui e a análise segue pela fila `analyze-import`.
+    imports: { repo: imports, queue, appUrl: env.APP_URL.replace(/\/+$/, "") },
     queries: queryHandlers,
     newId: uuidv7,
     logger,
@@ -437,7 +470,6 @@ export async function composeWorker(
     onError: onQueueError,
   });
 
-  const queue = await createPgBossQueue(env.DATABASE_ADMIN_URL, onQueueError);
   const exportStore = createExportFileStore(env);
   const exportWorker = await startExportWorker({
     connectionString: env.DATABASE_ADMIN_URL,
@@ -470,12 +502,42 @@ export async function composeWorker(
     onError: onQueueError,
   });
 
+  // Importações (E14b): análise (IA só mapeia colunas e classifica) e gravação confirmada.
+  const importDeps = {
+    imports,
+    store: entryStore,
+    access: createPanelAccessStore(createDatabase(authPool)),
+    clock,
+    newId: uuidv7,
+    logger,
+  };
+  const importsWorker = await startImportsWorker({
+    connectionString: env.DATABASE_ADMIN_URL,
+    analyzeImport: createAnalyzeImport({
+      ...importDeps,
+      media: createMediaStore(env),
+      columnMapper: createClaudeColumnMapper({ llm, model: env.AI_MODEL_DEFAULT }),
+      itemCategorizer: createClaudeItemCategorizer({ llm, model: env.AI_MODEL_DEFAULT }),
+    }),
+    applyImport: createApplyImport(importDeps),
+    failStuckAnalysis: createFailStuckImport({ imports, from: "analyzing", logger }),
+    failStuckApply: createFailStuckImport({ imports, from: "importing", logger }),
+    logger,
+    onError: onQueueError,
+  });
+
   return {
     worker,
     exportWorker,
     feeReapplyWorker,
+    importsWorker,
     async close() {
-      await Promise.all([worker.stop(), exportWorker.stop(), feeReapplyWorker.stop()]);
+      await Promise.all([
+        worker.stop(),
+        exportWorker.stop(),
+        feeReapplyWorker.stop(),
+        importsWorker.stop(),
+      ]);
       await queue.stop();
       await Promise.all([ingestPool.end(), appPool.end(), authPool.end()]);
     },

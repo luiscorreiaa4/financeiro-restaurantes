@@ -2,7 +2,8 @@
 
 > **Papel deste documento:** diz **o quê** o produto faz e quais são as regras de negócio. É a **fonte única** das regras. O porquê das escolhas fica em [`decisoes.md`](decisoes.md); o como (técnica) em [`arquitetura.md`](arquitetura.md); a ordem de execução nos planos de desenvolvimento.
 
-- **Versão:** 1.25 (04/12/2026). Importações e XML de NF-e (E14): VALOR_A_REVISAR em RF12.R13 e RF22.R4, RF35 (conciliação, limite de 5.000 linhas, documento pelo WhatsApp, NOTA_FISCAL_XML), nota da E14 no RF31 (P18), "Enviar XML de NF-e" na matriz 2.3, P19 e a linha de captura por e-mail na decisão da seção 1, DD-48.
+- **Versão:** 1.26 (07/12/2026). Importação de planilha (E14b): RF35.Obs8 (leitura de valores e datas, linhas com erro, quem vê e confirma, mesmo arquivo em outro lote), DD-49.
+- **Versão anterior:** 1.25 (04/12/2026). Importações e XML de NF-e (E14): VALOR_A_REVISAR em RF12.R13 e RF22.R4, RF35 (conciliação, limite de 5.000 linhas, documento pelo WhatsApp, NOTA_FISCAL_XML), nota da E14 no RF31 (P18), "Enviar XML de NF-e" na matriz 2.3, P19 e a linha de captura por e-mail na decisão da seção 1, DD-48.
 - **Versão anterior:** 1.24 (02/12/2026). Consultas pelo WhatsApp (E12b): RF20.Obs7 (as quatro consultas "por" com e sem item, EVOLUCAO e casamento de nomes) e Obs8 (PRECO_INSUMO pela descrição, preço médio ponderado), DD-46.
 - **Data:** 05/11/2026
 - **Situação:** rascunho para revisão dos sócios
@@ -2253,6 +2254,7 @@ Requisito responsável por trazer dados que o restaurante já tem: planilhas ant
 - **Obs5 (DD-14, DD-48, P19):** Conciliação exata (mesmo valor) ou próxima (diferença até R$ 5,00), um para um, na mesma direção e com janela de 3 dias `[PROVISÓRIO – P19]`. Na conciliação com diferença, o lançamento existente recebe o sinal VALOR_A_REVISAR (RF12.R13). Quando há mais de um candidato, o sistema não escolhe sozinho.
 - **Obs6 (DD-48, P19):** Limite de 5.000 linhas por importação `[PROVISÓRIO – P19]`.
 - **Obs7 (DD-48):** Documento de planilha, CSV ou OFX enviado pelo WhatsApp por dono ou gerente cria a importação em AGUARDANDO_CONFIRMACAO e responde com o link do painel; nada é gravado antes da confirmação (R3). Importação não marca DATA_ANTIGA, porque trazer histórico é o propósito.
+- **Obs8 (DD-49):** Célula numérica de XLSX é lida com ponto decimal. Aparecem com erro na prévia: a linha que não pode ser gravada (taxa maior que o valor, sem canal de venda ativo), a de sinal em minoria numa coluna só de despesas (empate: as negativas) e a com data anterior a 2000 ou além do limite futuro do RF26.R2. Categoria escrita e não reconhecida entra com CATEGORIA_A_REVISAR. Quem não vê as linhas (não criou o lote e não vê folha, ou criou e perdeu esse acesso num lote com linha sensível) não confirma nem altera. Mesmo arquivo em outro lote: aviso na prévia e POSSIVEL_DUPLICIDADE na linha que já existir ao gravar.
 
 **Alteração:**
 

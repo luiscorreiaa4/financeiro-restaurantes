@@ -2,6 +2,7 @@ import type { JobQueue } from "@app/core";
 import { PgBoss } from "pg-boss";
 import { ensureExportQueues } from "./exports-queue";
 import { ensureFeeReapplyQueues } from "./fee-reapply-queue";
+import { ensureImportQueues } from "./imports-queue";
 import {
   ensureProcessInboundQueues,
   type ProcessInboundQueueConfig,
@@ -27,6 +28,7 @@ export async function createPgBossQueue(
   await ensureProcessInboundQueues(boss, queueConfig);
   await ensureExportQueues(boss);
   await ensureFeeReapplyQueues(boss);
+  await ensureImportQueues(boss);
 
   return {
     async enqueue(queue, payload, options) {
