@@ -14,6 +14,7 @@ export function meFixture(overrides: Partial<FullMe> = {}): FullMe {
       {
         tenantId: TENANT,
         name: "Bistrô Demo",
+        cnpj: null,
         role: "owner",
         accountStatus: "active",
         startUnitId: "all",

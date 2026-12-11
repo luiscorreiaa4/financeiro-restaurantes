@@ -61,6 +61,7 @@ export const panelRoutes: FastifyPluginAsync<{ deps: PanelDeps }> = async (app, 
       companies: panel.companies.map((c) => ({
         tenantId: c.tenantId,
         name: c.tenantName,
+        cnpj: c.tenantCnpj,
         role: c.role,
         accountStatus: c.accountStatus,
         startUnitId: startUnitOf(c),

@@ -145,6 +145,17 @@ describe("MembersScreen", () => {
     });
   });
 
+  it("mostra a seção do contador abaixo da lista quando recebe o escopo dela", async () => {
+    const accountants = {
+      ctx: { tenantId: TENANT, unitId: "all" },
+      api: { list: () => Promise.resolve([]), invite: reject, revoke: reject, reactivate: reject },
+      canManage: true,
+    };
+    renderWithQuery(<MembersScreen scope={scopeOf()} accountants={accountants} />);
+    expect(await screen.findByRole("heading", { name: "Contador" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Convidar contador" })).toBeInTheDocument();
+  });
+
   it("desativar o último dono mostra a explicação", async () => {
     const deactivate = vi
       .fn()

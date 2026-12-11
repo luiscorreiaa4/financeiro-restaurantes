@@ -44,14 +44,15 @@ describe("cliente das rotas de cadastro", () => {
     } as const;
     expect(await api.submitSignup(payload)).toEqual({ tenantId: "t-1" });
     const { receipt: _r, email: _e, owner: _o, ...company } = payload;
-    expect(await api.submitCompany({ owner: {}, ...company })).toEqual({ tenantId: "t-2" });
+    const newCompany = { owner: { phone: "11987654321" }, ...company };
+    expect(await api.submitCompany(newCompany)).toEqual({ tenantId: "t-2" });
 
     const calls = fetchImpl.mock.calls.map(([url, init]) => [url, JSON.parse(String(init?.body))]);
     expect(calls).toEqual([
       ["/api/signup/code", { email: "dono@novo.dev" }],
       ["/api/signup/verify", { email: "dono@novo.dev", code: "123456" }],
       ["/api/signup", payload],
-      ["/api/companies", { owner: {}, ...company }],
+      ["/api/companies", newCompany],
     ]);
   });
 

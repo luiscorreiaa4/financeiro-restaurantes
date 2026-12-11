@@ -20,7 +20,9 @@ function membership(over: Partial<PanelMembership> = {}): PanelMembership {
     membershipId: "0198a000-0000-7000-8000-0000000000c1",
     tenantId: TENANT,
     tenantName: "Bistrô",
+    tenantCnpj: null,
     accountStatus: "active",
+    status: "active",
     role: "owner",
     permissions: [],
     panelAccess: true,
@@ -73,6 +75,7 @@ function build(
   const checkSession: CheckSession = async () => ({ ok: true, session, setCookies: [] });
   const access: PanelAccessStore = {
     listPanelMemberships: async () => setup.memberships ?? [membership()],
+    activateInvited: async () => false,
   };
   const { db, state } = fakeDb(setup.rows, setup.fail);
   // A edição só chega ao cadastro e à gravação depois do banco: nestes testes, nunca.
@@ -439,7 +442,10 @@ describe("requireEntryAction", () => {
     decoratePanelRequest(app);
     const context = requirePanelContext({
       checkSession: async () => ({ ok: true, session, setCookies: [] }),
-      access: { listPanelMemberships: async () => [membership({ role })] },
+      access: {
+        listPanelMemberships: async () => [membership({ role })],
+        activateInvited: async () => false,
+      },
       secure: false,
     });
     for (const action of ["entry:view", "entry:edit", "entry:delete", "entry:restore"] as const) {

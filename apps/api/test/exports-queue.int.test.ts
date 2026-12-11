@@ -97,7 +97,7 @@ describe("filas de exportação", () => {
       connectionString: db.urls.admin,
       generateExport: createGenerateExport({
         appDb,
-        access: createPanelAccessStore(createDatabase(db.auth)),
+        access: createPanelAccessStore(createDatabase(db.auth), appDb),
         store,
         queue,
         clock: { now: () => new Date(), today: () => "2026-11-23" },

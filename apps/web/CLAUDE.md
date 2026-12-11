@@ -61,6 +61,13 @@ Regras deste módulo. As gerais estão no `CLAUDE.md` da raiz; a ordem das etapa
 - O COMPLETO só aparece no diálogo com `export:full` (só o dono); a conta somente leitura também exporta (DD-42): o botão não depende de `accountAllows`.
 - No E2E (`e2e/exports.spec.ts`) a fila da API falsa anda um passo por consulta: `queued → generating → ready` leva cerca de 6 s (use timeout de 25 s para a faixa). O gerente da API falsa não tem `export:data` (igual ao core: exige a permissão EXPORTAR_DADOS). A spec escreve na API falsa, então roda com um worker e `POST /__reset`.
 
+## Contador e empresas (F13a)
+
+- Contrato em `@app/core/contracts` (`accountants.ts`, `.strict()`). A seção "Contador" (`features/settings/accountants`) aparece em colaboradores para quem tem `user:view`; só o dono escreve. O aviso de folha (`PayrollNotice`) é obrigatório no convite e na reativação.
+- `/empresas` (`features/companies`) lista as empresas do `/api/me`; a busca (`filterCompanies`) é no navegador. Não tem `PageGuard` de ação.
+- O contador de duas ou mais empresas que entra em `/` sem empresa escolhida vai para `/empresas`. A decisão mora no `SessionKeeper`, não em `app/(app)/page.tsx`: no primeiro acesso a casca só mostra a página depois de gravar o contexto, e um `redirect()` ali nunca chega ao navegador.
+- Bloco novo numa página não usa `role="status"` para "Carregando…" se a página já tem um: os E2E procuram esse papel e falham com dois.
+
 ## Estrutura e UI
 
 - `app/(app)/` é a área com a casca (`components/app-shell.tsx`); `app/(public)/` é para login (F1). Navegação em `lib/navigation.ts` (`NAV_ITEMS`).

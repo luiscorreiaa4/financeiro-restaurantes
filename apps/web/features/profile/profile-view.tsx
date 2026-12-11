@@ -77,6 +77,9 @@ function ProfileContent({ profile, api }: { profile: Profile; api: ProfileClient
   return (
     <div className="flex w-full max-w-xl flex-col gap-8">
       <NameSection profile={profile} api={api} />
+      {profile.accountantProfile ? (
+        <AccountantSection accountant={profile.accountantProfile} api={api} />
+      ) : null}
       <PasswordSection hasPassword={profile.hasPassword} api={api} />
       <SessionsSection profile={profile} api={api} />
     </div>
@@ -124,6 +127,67 @@ function NameSection({ profile, api }: { profile: Profile; api: ProfileClient })
         <Feedback error={mutation.error ? authErrorMessage(mutation.error) : null} done={done} />
         <Button type="submit" className="self-start" disabled={mutation.isPending}>
           Salvar
+        </Button>
+      </form>
+    </section>
+  );
+}
+
+function AccountantSection({
+  accountant,
+  api,
+}: {
+  accountant: NonNullable<Profile["accountantProfile"]>;
+  api: ProfileClient;
+}) {
+  const queryClient = useQueryClient();
+  const [office, setOffice] = useState(accountant.office ?? "");
+  const [crc, setCrc] = useState(accountant.crc ?? "");
+  const [done, setDone] = useState<string | null>(null);
+  const mutation = useMutation({
+    mutationFn: () =>
+      api.saveAccountant({ office: office.trim() || null, crc: crc.trim() || null }),
+    onSuccess: async () => {
+      setDone("Dados do contador salvos.");
+      await queryClient.invalidateQueries({ queryKey: PROFILE_KEY });
+    },
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (mutation.isPending) return;
+    setDone(null);
+    mutation.mutate();
+  }
+
+  return (
+    <section className="flex flex-col gap-3">
+      <h2 className="text-lg font-semibold">Dados do contador</h2>
+      <form onSubmit={onSubmit} className="flex flex-col gap-3" noValidate>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="profile-accounting-office">Escritório de contabilidade</Label>
+          <Input
+            id="profile-accounting-office"
+            name="office"
+            autoComplete="organization"
+            maxLength={120}
+            value={office}
+            onChange={(e) => setOffice(e.target.value)}
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="profile-crc">CRC</Label>
+          <Input
+            id="profile-crc"
+            name="crc"
+            maxLength={20}
+            value={crc}
+            onChange={(e) => setCrc(e.target.value)}
+          />
+        </div>
+        <Feedback error={mutation.error ? authErrorMessage(mutation.error) : null} done={done} />
+        <Button type="submit" className="self-start" disabled={mutation.isPending}>
+          Salvar dados do contador
         </Button>
       </form>
     </section>

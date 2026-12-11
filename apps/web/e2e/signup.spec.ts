@@ -119,6 +119,7 @@ test('logged user opens "Criar outra empresa" and finishes on /bem-vindo', async
   await expect(page).toHaveURL(/\/nova-empresa$/);
 
   await fillCompany(page, VALID_CNPJ);
+  await page.getByLabel("Celular (WhatsApp)").fill("(11) 98765-4321");
   await page.getByRole("button", { name: "Criar empresa" }).click();
 
   await expect(page).toHaveURL(/\/bem-vindo$/);

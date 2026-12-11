@@ -143,7 +143,7 @@ describe("filas de reaplicação de taxa", () => {
       runFeeReapply: createRunFeeReapply({
         repo,
         store: createEntryStore(appDb),
-        access: createPanelAccessStore(createDatabase(db.auth)),
+        access: createPanelAccessStore(createDatabase(db.auth), appDb),
         clock,
         logger,
       }),

@@ -76,7 +76,14 @@ export function createCreateMember(deps: MembersDeps) {
       }
     }
 
-    const inserted = await deps.members.insert(caller.tenantId, userId, { membership, audit });
+    const inserted = await deps.members.insert(
+      caller.tenantId,
+      userId,
+      { membership, audit },
+      { email, phones: phone.lookupCandidates },
+    );
+    // O e-mail ou o celular do usuário mudou entre a busca e o vínculo.
+    if (inserted === "contact_changed") return { kind: "contact", issue: CONTACT_CONFLICT };
     if (!inserted.created) return { kind: "already_member" };
     const record = await deps.members.get(caller.tenantId, inserted.id, OWNER_SCOPE);
     if (record === null) throw new Error("vínculo recém-criado não encontrado");

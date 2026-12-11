@@ -137,7 +137,7 @@ function deps(overrides: Partial<RunFeeReapplyDeps> = {}): RunFeeReapplyDeps {
   return {
     repo,
     store: createEntryStore(appDb),
-    access: createPanelAccessStore(createDatabase(db.auth)),
+    access: createPanelAccessStore(createDatabase(db.auth), appDb),
     clock,
     logger,
     ...overrides,

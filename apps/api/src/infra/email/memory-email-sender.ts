@@ -1,5 +1,6 @@
 import type {
   AccessCodeMessage,
+  AccountantInviteMessage,
   EmailSender,
   MemberInviteMessage,
   PasswordResetLinkMessage,
@@ -14,18 +15,21 @@ export function createMemoryEmailSender(): EmailSender & {
   sentNotices: ReadonlyArray<SecurityNoticeMessage>;
   sentLinks: ReadonlyArray<PasswordResetLinkMessage>;
   sentInvites: ReadonlyArray<MemberInviteMessage>;
-  /** Faz o próximo `sendMemberInvite` falhar (teste de que o cadastro não é desfeito). */
+  sentAccountantInvites: ReadonlyArray<AccountantInviteMessage>;
+  /** Faz os convites (colaborador e contador) falharem: o cadastro não pode ser desfeito. */
   failInvites: boolean;
 } {
   const sent: SentAccessCode[] = [];
   const sentNotices: SecurityNoticeMessage[] = [];
   const sentLinks: PasswordResetLinkMessage[] = [];
   const sentInvites: MemberInviteMessage[] = [];
+  const sentAccountantInvites: AccountantInviteMessage[] = [];
   const sender = {
     sent,
     sentNotices,
     sentLinks,
     sentInvites,
+    sentAccountantInvites,
     failInvites: false,
     async sendPasswordResetLink(message: PasswordResetLinkMessage) {
       sentLinks.push({ ...message });
@@ -36,6 +40,10 @@ export function createMemoryEmailSender(): EmailSender & {
     async sendMemberInvite(message: MemberInviteMessage) {
       if (sender.failInvites) throw new Error("envio falhou");
       sentInvites.push({ ...message });
+    },
+    async sendAccountantInvite(message: AccountantInviteMessage) {
+      if (sender.failInvites) throw new Error("envio falhou");
+      sentAccountantInvites.push({ ...message });
     },
     async sendSecurityNotice(message: SecurityNoticeMessage) {
       sentNotices.push({ ...message });

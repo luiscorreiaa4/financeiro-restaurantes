@@ -31,8 +31,11 @@ export interface NewAccount {
   readonly userAgent: string | undefined;
 }
 
-/** Por que a gravação de outra empresa foi recusada (unicidade pelo nome da restrição). */
-export type CreateCompanyError = "cnpj_taken" | "phone_taken";
+/**
+ * Por que a gravação de outra empresa foi recusada: unicidade pelo nome da restrição, ou o
+ * contato da conta mudou depois da conferência (`contact_changed`).
+ */
+export type CreateCompanyError = "cnpj_taken" | "phone_taken" | "contact_changed";
 
 /**
  * Outra empresa para quem já está logado ("Criar outra empresa", F1b): sem usuário, sem conta
@@ -48,6 +51,12 @@ export interface NewCompany {
    * `null` para não mexer no usuário.
    */
   readonly phoneE164ToSet: string | null;
+  /**
+   * O contato que a conta precisa ter quando o vínculo de Dono for gravado: o e-mail da sessão e
+   * o celular confirmado no formulário, nas variantes com e sem o 9º dígito. O Dono de outra
+   * empresa pode trocá-los enquanto o usuário só tem vínculo nela (DD-51 j).
+   */
+  readonly expectedContact: { readonly email: string; readonly phones: readonly string[] };
   readonly ids: {
     readonly tenantId: string;
     readonly unitId: string;

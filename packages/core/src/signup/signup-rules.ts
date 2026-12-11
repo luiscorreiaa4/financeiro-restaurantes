@@ -18,8 +18,10 @@ export type SignupErrorCode =
   | "required"
   | "owner_name_invalid"
   | "phone_invalid"
-  /** "Criar outra empresa": o usuário não tem celular e o formulário não trouxe (decidido na API). */
+  /** "Criar outra empresa": o celular é sempre obrigatório (DD-51 j). */
   | "phone_required"
+  /** "Criar outra empresa": o celular digitado não é o da conta (conferido na API, DD-51 j). */
+  | "phone_mismatch"
   | "password_weak"
   | "trade_name_invalid"
   | "legal_name_invalid"
@@ -53,7 +55,7 @@ export type SignupFieldPath =
 export type SignupFieldErrors = Partial<Record<SignupFieldPath, SignupErrorCode>>;
 
 export interface SignupInput {
-  /** Em `existing_user` só `phoneE164` pode vir preenchido; nome e senha ficam nulos. */
+  /** Em `existing_user` só `phoneE164` vem preenchido; nome e senha ficam nulos. */
   readonly owner: {
     readonly name: string | null;
     readonly phoneE164: string | null;
@@ -124,7 +126,9 @@ export function validateSignupInput(
       else errors["owner.password"] = "password_weak";
     }
   }
-  if (phoneRaw !== "" || mode === "new_user") {
+  if (phoneRaw === "" && mode === "existing_user") {
+    errors["owner.phone"] = "phone_required";
+  } else {
     const phone = normalizeBrazilianPhone(phoneRaw);
     if (phone.ok) phoneE164 = phone.value.e164;
     else errors["owner.phone"] = "phone_invalid";

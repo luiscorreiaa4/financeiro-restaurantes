@@ -20,6 +20,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { ApiError } from "@/lib/api/client";
 import { tenantKey } from "@/lib/query/keys";
+import { AccountantsSection } from "../accountants/accountants-section";
+import type { AccountantsScope } from "../accountants/use-accountants";
 import { useDebounced } from "../shared/use-settings";
 import { InviteDialog } from "./invite-dialog";
 import { MemberForm } from "./member-form";
@@ -39,8 +41,11 @@ export function MembersScreen({
   scope,
   whatsappNumber,
   startNew = false,
+  accountants,
 }: {
   scope: MembersScope;
+  /** Seção "Contador" (RF36), para quem tem `user:view`. */
+  accountants?: AccountantsScope;
   whatsappNumber?: string;
   /** `?novo=1` (assistente inicial): abre o cadastro ao montar. */
   startNew?: boolean;
@@ -210,6 +215,8 @@ export function MembersScreen({
           </li>
         ))}
       </ul>
+
+      {accountants !== undefined && <AccountantsSection scope={accountants} />}
 
       <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto">

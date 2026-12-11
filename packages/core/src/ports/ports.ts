@@ -113,10 +113,21 @@ export interface MemberInviteMessage {
   loginUrl: string;
 }
 
+export interface AccountantInviteMessage {
+  to: string;
+  tenantName: string;
+  /** Nome de quem convidou (o Dono da sessão). */
+  inviterName: string;
+  /** Link do login do painel, da configuração de URL pública (nunca da requisição). */
+  loginUrl: string;
+}
+
 export interface EmailSender {
   sendAccessCode(message: AccessCodeMessage): Promise<void>;
   /** Convite do colaborador com acesso ao painel (F6b, RF05.Obs2). */
   sendMemberInvite(message: MemberInviteMessage): Promise<void>;
+  /** Convite do contador (F13a, RF36.CA03). */
+  sendAccountantInvite(message: AccountantInviteMessage): Promise<void>;
   sendPasswordResetLink(message: PasswordResetLinkMessage): Promise<void>;
   sendSecurityNotice(message: SecurityNoticeMessage): Promise<void>;
 }

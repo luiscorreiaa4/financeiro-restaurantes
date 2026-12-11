@@ -1,13 +1,15 @@
 import {
+  type AccountantProfile,
   type Clock,
   describeDevice,
   type EmailSender,
   normalizeEmail,
   normalizePersonName,
   type PasswordError,
+  validateAccountantProfile,
   validatePassword,
 } from "@app/core";
-import type { AuthStore } from "@app/db";
+import type { AccountantProfileRepo, AuthStore } from "@app/db";
 import type { BackgroundTasks } from "../../infra/auth/background-tasks";
 import type { AuthGateway, AuthSession } from "../auth/check-session";
 import { type AuditFailureReporter, recordAuditSafely } from "../auth/record-audit-safely";
@@ -17,12 +19,15 @@ export type ProfileErrorCode =
   | "INVALID_PASSWORD"
   | "SAME_PASSWORD"
   | "INVALID_NAME"
+  | "not_accountant"
+  | "invalid_accounting_office"
+  | "invalid_crc"
   | "PASSWORD_TOO_SHORT"
   | "PASSWORD_TOO_LONG"
   | "PASSWORD_NEEDS_LETTER_AND_DIGIT"
   | "PASSWORD_SAME_AS_EMAIL";
 
-/** Falha prevista do perfil; a rota responde 400 com o código. */
+/** Falha prevista do perfil; a rota responde com o código e o status dele (400 na maioria). */
 export class ProfileError extends Error {
   constructor(readonly code: string) {
     super(code);
@@ -34,6 +39,8 @@ export interface ProfileView {
   readonly name: string;
   readonly email: string;
   readonly hasPassword: boolean;
+  /** `null` para quem não tem vínculo de contador em vigor (RF36). */
+  readonly accountantProfile: AccountantProfile | null;
   /** Nunca leva token nem id: só o que a tela mostra (RF02.R8). */
   readonly sessions: readonly { device: string; lastUsedAt: string; current: boolean }[];
 }
@@ -47,6 +54,8 @@ export interface AuditContext {
 export interface ProfileService {
   get(session: AuthSession): Promise<ProfileView>;
   updateName(session: AuthSession, name: string): Promise<void>;
+  /** Escritório e CRC do contador (RF36); valem para a pessoa, em todas as empresas. */
+  updateAccountant(session: AuthSession, input: AccountantProfile): Promise<void>;
   changePassword(
     session: AuthSession,
     input: AuditContext & { currentPassword: string; newPassword: string },
@@ -66,6 +75,7 @@ export interface ProfileServiceDeps {
     | "updateUserName"
     | "recordAudit"
   >;
+  readonly accountantProfiles: AccountantProfileRepo;
   readonly gateway: Pick<AuthGateway, "hashPassword" | "verifyPassword" | "requestPasswordLink">;
   readonly email: Pick<EmailSender, "sendSecurityNotice">;
   readonly background: Pick<BackgroundTasks, "run">;
@@ -89,8 +99,8 @@ const auditFields = (audit: AuditContext) => ({
 });
 
 /**
- * Perfil do usuário logado (F1c, RF02): nome, senha e sessões. O e-mail e o usuário vêm sempre da
- * sessão, nunca do corpo da requisição.
+ * Perfil do usuário logado (F1c, RF02): nome, senha, sessões e, para o contador, escritório e CRC.
+ * O e-mail e o usuário vêm sempre da sessão, nunca do corpo da requisição.
  */
 export function createProfileService(deps: ProfileServiceDeps): ProfileService {
   const { store, gateway } = deps;
@@ -127,14 +137,16 @@ export function createProfileService(deps: ProfileServiceDeps): ProfileService {
 
   return {
     async get(session) {
-      const [hash, sessions] = await Promise.all([
+      const [hash, sessions, accountantProfile] = await Promise.all([
         store.getPasswordHash(session.userId),
         store.listSessions(session.userId, deps.clock.now()),
+        deps.accountantProfiles.readAccountantProfile(session.userId),
       ]);
       return {
         name: session.name,
         email: session.email,
         hasPassword: hash !== null,
+        accountantProfile,
         sessions: sessions.map((item) => ({
           device: describeDevice(item.userAgent),
           lastUsedAt: item.updatedAt.toISOString(),
@@ -154,6 +166,20 @@ export function createProfileService(deps: ProfileServiceDeps): ProfileService {
         () => store.recordAudit({ event: "name_changed", userId: session.userId }),
         deps.onAuditFailure,
       );
+    },
+
+    async updateAccountant(session, input) {
+      // A gravação não confere o papel: a conferência é esta, antes de qualquer outra coisa.
+      if ((await deps.accountantProfiles.readAccountantProfile(session.userId)) === null) {
+        throw new ProfileError("not_accountant");
+      }
+      const profile = validateAccountantProfile(input);
+      if (!profile.ok) {
+        throw new ProfileError(
+          profile.error.code === "InvalidCrc" ? "invalid_crc" : "invalid_accounting_office",
+        );
+      }
+      await deps.accountantProfiles.updateAccountantProfile(session.userId, profile.value);
     },
 
     async changePassword(session, input) {
