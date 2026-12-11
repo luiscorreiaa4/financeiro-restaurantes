@@ -20,6 +20,8 @@ import {
   type Transcriber,
 } from "@app/core";
 import {
+  createAccessRepo,
+  createAccountantProfileRepo,
   createAuthStore,
   createCatalogSettingsRepo,
   createCategoriesSettingsRepo,
@@ -171,7 +173,7 @@ function composeAuth(
   // Painel (F2): dado de tenant pelo papel `app`, sob RLS; os vínculos pelo `app_auth`.
   const appPool = createPool(env.DATABASE_URL);
   const appDb = createDatabase(appPool);
-  const panelAccess = createPanelAccessStore(authDb);
+  const panelAccess = createPanelAccessStore(authDb, appDb);
   const store = createAuthStore(authDb, clock);
   const signupStore = createSignupStore(authDb, clock);
   // Só o texto fixo das mensagens do Better Auth chega ao log (regra 9).
@@ -264,7 +266,15 @@ function composeAuth(
     },
     profile: {
       checkSession,
-      service: createProfileService({ store, gateway, email, background, clock, onAuditFailure }),
+      service: createProfileService({
+        store,
+        accountantProfiles: createAccountantProfileRepo(authDb),
+        gateway,
+        email,
+        background,
+        clock,
+        onAuditFailure,
+      }),
     },
     panel,
     // Lançamentos (F3a, F3b): os mesmos guards e o mesmo banco do painel, mais o relógio, o
@@ -304,6 +314,8 @@ function composeAuth(
       // Colaboradores (F6b): usuários globais pelo `app_auth`, vínculos pelo `app` sob RLS.
       members: createMembersRepo(appDb),
       directory: createMemberDirectory(authDb),
+      // Contador (F13a): vínculos pelo `app` sob RLS.
+      accountants: createAccessRepo(appDb),
       productPhoneE164: productPhoneOf(env.PRODUCT_WHATSAPP_NUMBER),
       email,
       loginUrl: new URL("/login", env.APP_URL).toString(),
@@ -475,7 +487,7 @@ export async function composeWorker(
     connectionString: env.DATABASE_ADMIN_URL,
     generateExport: createGenerateExport({
       appDb,
-      access: createPanelAccessStore(createDatabase(authPool)),
+      access: createPanelAccessStore(createDatabase(authPool), appDb),
       store: exportStore,
       queue,
       clock,
@@ -493,7 +505,7 @@ export async function composeWorker(
     runFeeReapply: createRunFeeReapply({
       repo: feeReapplyRepo,
       store: createEntryStore(appDb),
-      access: createPanelAccessStore(createDatabase(authPool)),
+      access: createPanelAccessStore(createDatabase(authPool), appDb),
       clock,
       logger,
     }),
@@ -506,7 +518,7 @@ export async function composeWorker(
   const importDeps = {
     imports,
     store: entryStore,
-    access: createPanelAccessStore(createDatabase(authPool)),
+    access: createPanelAccessStore(createDatabase(authPool), appDb),
     clock,
     newId: uuidv7,
     logger,

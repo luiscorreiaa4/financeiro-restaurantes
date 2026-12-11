@@ -76,7 +76,7 @@ beforeAll(async () => {
       panel: {
         checkSession,
         checkEntry,
-        access: createPanelAccessStore(authDb),
+        access: createPanelAccessStore(authDb, createDatabase(appPool)),
         appDb: createDatabase(appPool),
         secure: true,
       },
@@ -155,7 +155,25 @@ interface SeededUser {
   email: string;
   tenantId: string;
   cookie: string;
+  /** Celular gravado na conta; `null` no contador sem celular. */
+  phone: string | null;
 }
+
+/** O formulário com o celular da própria conta, como a pessoa digita. */
+const ownForm = (user: SeededUser, options: FormOptions = {}) =>
+  form({ phone: typed(user.phone as string), ...options });
+
+async function storedPhone(userId: string): Promise<string | null> {
+  const { rows } = await db.admin.query("select phone_e164 from users where id = $1", [userId]);
+  return rows[0].phone_e164;
+}
+
+/** Celular que continua celular sem o 9º dígito (os 8 restantes começam com 9). */
+function newOldStyleMobile(): { withNine: string; withoutNine: string } {
+  const eight = String(90_000_000 + Math.floor(Math.random() * 9_999_999));
+  return { withNine: `+55119${eight}`, withoutNine: `+5511${eight}` };
+}
+const typedWithoutNine = (e164: string) => `(11) ${e164.slice(-8, -4)}-${e164.slice(-4)}`;
 
 /**
  * Usuário com um vínculo ativo numa empresa já existente e uma sessão aberta. `phone: null`
@@ -188,7 +206,13 @@ async function seedUser(
     [uuidv7(), tenantId, userId, options.role ?? "owner", createdAt],
   );
   const cookies = await gateway.openSession({ userId });
-  return { userId, email, tenantId, cookie: cookies.map((c) => c.split(";")[0]).join("; ") };
+  return {
+    userId,
+    email,
+    tenantId,
+    phone,
+    cookie: cookies.map((c) => c.split(";")[0]).join("; "),
+  };
 }
 
 interface FormOptions {
@@ -248,7 +272,7 @@ describe("criar outra empresa com usuário logado (F1b, RF01)", () => {
     const user = await seedUser({ role: "manager" });
     const usersBefore = await count("users", []);
     const accountsBefore = await count("accounts", []);
-    const body = form();
+    const body = ownForm(user);
     const response = await postCompany(body, user.cookie);
     expect(response.statusCode).toBe(201);
     const { tenantId } = response.json();
@@ -351,17 +375,58 @@ describe("criar outra empresa com usuário logado (F1b, RF01)", () => {
     expect(phone.rows[0].phone_e164).toBeNull();
   });
 
-  it("user who already has a phone keeps it even if the form sends another", async () => {
+  it("celular diferente do da conta → 400 phone_mismatch, nada criado e o número não muda (DD-51 j)", async () => {
     const user = await seedUser();
-    const before = (
-      await db.admin.query("select phone_e164 from users where id = $1", [user.userId])
-    ).rows[0].phone_e164;
-    const response = await postCompany(form({ phone: typed(newPhoneE164()) }), user.cookie);
-    expect(response.statusCode).toBe(201);
-    const after = (
-      await db.admin.query("select phone_e164 from users where id = $1", [user.userId])
-    ).rows[0].phone_e164;
-    expect(after).toBe(before);
+    const body = form({ phone: typed(newPhoneE164()) });
+    const response = await postCompany(body, user.cookie);
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({
+      code: "INVALID_FIELDS",
+      message: expect.any(String),
+      fields: { "owner.phone": "phone_mismatch" },
+    });
+    expect(await count("tenants where name = $1", [body.company.tradeName])).toBe(0);
+    expect(await count("memberships where user_id = $1", [user.userId])).toBe(1);
+    expect(
+      await count("auth_audit where user_id = $1 and event = 'company_created'", [user.userId]),
+    ).toBe(0);
+    expect(await storedPhone(user.userId)).toBe(user.phone);
+    // A recusa não conta qual é o número gravado.
+    expect(response.body.replace(/\D/g, "")).not.toContain((user.phone as string).slice(-8));
+  });
+
+  it("o mesmo número, digitado com ou sem o 9º dígito, cria a empresa e o gravado não muda", async () => {
+    for (const stored of ["withNine", "withoutNine"] as const) {
+      for (const sent of [typed, typedWithoutNine]) {
+        const number = newOldStyleMobile();
+        const user = await seedUser({ phone: number[stored] });
+        const response = await postCompany(form({ phone: sent(number.withNine) }), user.cookie);
+        expect(response.statusCode).toBe(201);
+        expect(await storedPhone(user.userId)).toBe(number[stored]);
+      }
+    }
+  });
+
+  it("conta que já tem celular e formulário sem ele → 400 phone_required e nada criado", async () => {
+    const user = await seedUser();
+    for (const body of [form(), form({ phone: "" })]) {
+      const response = await postCompany(body, user.cookie);
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({
+        code: "INVALID_FIELDS",
+        fields: { "owner.phone": "phone_required" },
+      });
+      expect(await count("tenants where name = $1", [body.company.tradeName])).toBe(0);
+    }
+  });
+
+  it("celular em formato inválido → 400 phone_invalid e nada criado", async () => {
+    const user = await seedUser();
+    const body = form({ phone: "123" });
+    const response = await postCompany(body, user.cookie);
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ fields: { "owner.phone": "phone_invalid" } });
+    expect(await count("tenants where name = $1", [body.company.tradeName])).toBe(0);
   });
 
   it("new membership has preferred_at set and the channel's active-company rule picks the new company", async () => {
@@ -373,7 +438,7 @@ describe("criar outra empresa com usuário logado (F1b, RF01)", () => {
     const before = resolveSender(await directory.findMemberships([rows[0].phone_e164]));
     expect(before.kind === "known" && before.sender.tenantId).toBe(user.tenantId);
 
-    const response = await postCompany(form(), user.cookie);
+    const response = await postCompany(ownForm(user), user.cookie);
     expect(response.statusCode).toBe(201);
     const { tenantId } = response.json();
     const membership = (
@@ -395,7 +460,7 @@ describe("criar outra empresa com usuário logado (F1b, RF01)", () => {
       cnpj,
     ]);
     const user = await seedUser();
-    const body = form({ cnpj });
+    const body = ownForm(user, { cnpj });
     const response = await postCompany(body, user.cookie);
     expect(response.statusCode).toBe(409);
     expect(response.json()).toEqual({ code: "CNPJ_TAKEN", message: expect.any(String) });
@@ -416,7 +481,7 @@ describe("criar outra empresa com usuário logado (F1b, RF01)", () => {
        values ($1, $2, $3, 'staff', 'deactivated', now())`,
       [uuidv7(), oldTenant, user.userId],
     );
-    const response = await postCompany(form(), user.cookie);
+    const response = await postCompany(ownForm(user), user.cookie);
     expect(response.statusCode).toBe(201);
     expect(
       await count("memberships where user_id = $1 and role = 'owner' and tenant_id = $2", [
@@ -448,7 +513,7 @@ describe("criar outra empresa com usuário logado (F1b, RF01)", () => {
       const user = await restrictedUser(kind);
       const before = await meOf(user.cookie);
       expect(before.json().access).toBe("restricted");
-      const response = await postCompany(form(), user.cookie);
+      const response = await postCompany(ownForm(user), user.cookie);
       expect(response.statusCode).toBe(201);
       const after = (await meOf(user.cookie)).json();
       expect(after.access).toBe("full");
@@ -461,7 +526,7 @@ describe("criar outra empresa com usuário logado (F1b, RF01)", () => {
   it("sessão de usuário recusado (gerente sem unidade ativa) → 401 e nada gravado", async () => {
     const user = await seedUser({ role: "manager" });
     await db.admin.query("delete from units where tenant_id = $1", [user.tenantId]);
-    const body = form();
+    const body = ownForm(user);
     const response = await postCompany(body, user.cookie);
     expect(response.statusCode).toBe(401);
     expect(await count("tenants where name = $1", [body.company.tradeName])).toBe(0);

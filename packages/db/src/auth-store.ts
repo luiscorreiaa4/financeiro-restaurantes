@@ -115,6 +115,26 @@ export interface AuthStore {
    * sozinho (RF03.R2, DD-30).
    */
   deleteResetTokens(userId: string): Promise<number>;
+  /**
+   * Confere que o e-mail do usuário ainda é `email` (já normalizado), esperando terminar uma troca
+   * em andamento. Para quem acabou de abrir sessão, gravar senha ou criar link com o e-mail antigo:
+   * se mudou, apaga tudo isso (`revokeUserAccess`) e devolve `false` (DD-51 i).
+   */
+  confirmEmailUnchanged(userId: string, email: string): Promise<boolean>;
+}
+
+/** Links de recuperação do usuário: o Better Auth grava `reset-password:<token>` com o id no valor. */
+const resetTokensOf = (userId: string) =>
+  and(like(verifications.identifier, "reset-password:%"), eq(verifications.value, userId));
+
+/**
+ * Apaga tudo o que dá acesso à conta sem passar pela caixa de e-mail: sessões, senha e links de
+ * recuperação pendentes (DD-51 i). Sempre dentro da transação de quem decidiu revogar.
+ */
+export async function revokeUserAccess(tx: Transaction, userId: string): Promise<void> {
+  await tx.delete(sessions).where(eq(sessions.userId, userId));
+  await tx.delete(accounts).where(eq(accounts.userId, userId));
+  await tx.delete(verifications).where(resetTokensOf(userId));
 }
 
 /**
@@ -331,11 +351,23 @@ export function createAuthStore(
     async deleteResetTokens(userId) {
       const rows = await db
         .delete(verifications)
-        .where(
-          and(like(verifications.identifier, "reset-password:%"), eq(verifications.value, userId)),
-        )
+        .where(resetTokensOf(userId))
         .returning({ id: verifications.id });
       return rows.length;
+    },
+
+    async confirmEmailUnchanged(userId, email) {
+      return db.transaction(async (tx) => {
+        // `for share` espera o `for update` da troca (`updateUserContact`) e lê o e-mail gravado.
+        const [row] = await tx
+          .select({ email: users.email })
+          .from(users)
+          .where(eq(users.id, userId))
+          .for("share");
+        if (row?.email === email) return true;
+        await revokeUserAccess(tx, userId);
+        return false;
+      });
     },
 
     async updateUserName(userId, name) {

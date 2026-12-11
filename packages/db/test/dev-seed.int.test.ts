@@ -1,4 +1,4 @@
-import { resolveSender } from "@app/core";
+import { ACCOUNTANT_PAYROLL_NOTICE_ACTION, resolveSender } from "@app/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase } from "../src/client";
 import {
@@ -83,6 +83,34 @@ describe("seed de desenvolvimento", () => {
     // Sem celular ela nunca é achada; e, mesmo que tivesse, o vínculo de contador é descartado.
     const directory = createSenderDirectory(createDatabase(db.ingest));
     expect(resolveSender(await directory.findMemberships([]))).toEqual({ kind: "unknown" });
+  });
+
+  it("grava o aceite da Contadora Demo nas duas empresas, uma vez cada", async () => {
+    await seedDevData(createDatabase(db.admin), "development");
+    await seedDevData(createDatabase(db.admin), "development");
+    const { rows } = await db.admin.query(
+      `select t.name as tenant, actor.email as actor,
+              l.metadata->>'payrollNoticeAcceptedAt' as accepted_at
+         from audit_log l
+         join tenants t on t.id = l.tenant_id
+         join users actor on actor.id = l.actor_id
+         join users target on target.id::text = l.target
+        where l.action = $1 and target.email = $2
+        order by t.name`,
+      [ACCOUNTANT_PAYROLL_NOTICE_ACTION, DEV_EMAILS.accountant],
+    );
+    expect(rows).toEqual([
+      {
+        tenant: "Restaurante Demo",
+        actor: DEV_EMAILS.owner,
+        accepted_at: "2026-01-01T12:00:00.000Z",
+      },
+      {
+        tenant: "Restaurante Demo 2",
+        actor: DEV_EMAILS.twoRestaurants,
+        accepted_at: "2026-01-01T12:00:00.000Z",
+      },
+    ]);
   });
 
   it("cada telefone cai no caso de teste prometido", async () => {

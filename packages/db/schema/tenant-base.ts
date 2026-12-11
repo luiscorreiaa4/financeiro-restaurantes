@@ -41,12 +41,17 @@ export const users = pgTable(
     /** Bloqueio de senha (RF02): 5 erros seguidos travam por 15 min. */
     failedPasswordAttempts: integer("failed_password_attempts").notNull().default(0),
     passwordLockedUntil: timestamp("password_locked_until", { withTimezone: true }),
+    /** Perfil do contador (RF36), opcional: é da pessoa e vale em todas as empresas (DD-51). */
+    accountingOffice: text("accounting_office"),
+    crc: text("crc"),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     // E-mail guardado já normalizado (minúsculas, sem espaços nas pontas): o único é de verdade.
     check("users_email_normalized_check", sql`${t.email} = lower(btrim(${t.email}))`),
+    check("users_accounting_office_length_check", sql`char_length(${t.accountingOffice}) <= 120`),
+    check("users_crc_length_check", sql`char_length(${t.crc}) <= 20`),
     pgPolicy("users_same_tenant_select", {
       as: "permissive",
       for: "select",

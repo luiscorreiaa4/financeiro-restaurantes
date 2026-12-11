@@ -52,6 +52,65 @@ describe("SessionKeeper", () => {
     expect(nav.reload).not.toHaveBeenCalled();
   });
 
+  describe("contador de várias empresas (RF36.R4)", () => {
+    const company = (tenantId: string, role: "accountant" | "owner") => ({
+      tenantId,
+      name: tenantId,
+      cnpj: null,
+      role,
+      accountStatus: "active" as const,
+      startUnitId: "all",
+    });
+
+    function open(
+      source: "fallback" | "invalid_cookie",
+      pathname: string,
+      role: "accountant" | "owner" = "accountant",
+    ) {
+      const me = meFixture({
+        contextSource: source,
+        companies: [company("a", role), company("b", role)],
+      });
+      const api = {
+        get: vi.fn(async () => me),
+        post: vi.fn(async () => undefined),
+      } as unknown as ApiClient;
+      const nav = { reload: vi.fn(), assign: vi.fn(), pathname };
+      render(<SessionKeeper me={me} api={api} nav={nav} />);
+      return { api, nav };
+    }
+
+    it("no início, sem empresa escolhida, grava o contexto e vai para a lista", async () => {
+      const { api, nav } = open("fallback", "/");
+
+      await vi.waitFor(() => expect(nav.assign).toHaveBeenCalledWith("/empresas"));
+      expect(api.post).toHaveBeenCalledWith("/api/context", expect.anything(), expect.anything());
+      expect(nav.reload).not.toHaveBeenCalled();
+    });
+
+    it("com a empresa anterior revogada, vai para a lista com o aviso", async () => {
+      const { nav } = open("invalid_cookie", "/");
+
+      await vi.waitFor(() =>
+        expect(nav.assign).toHaveBeenCalledWith("/empresas?aviso=acesso-removido"),
+      );
+    });
+
+    it("link direto para outra página continua nela", async () => {
+      const { nav } = open("fallback", "/lancamentos");
+
+      await vi.waitFor(() => expect(nav.reload).toHaveBeenCalledOnce());
+      expect(nav.assign).not.toHaveBeenCalled();
+    });
+
+    it("dono de várias empresas segue para o início", async () => {
+      const { nav } = open("fallback", "/", "owner");
+
+      await vi.waitFor(() => expect(nav.reload).toHaveBeenCalledOnce());
+      expect(nav.assign).not.toHaveBeenCalled();
+    });
+  });
+
   it("pageshow com persisted recarrega; sem persisted não", () => {
     const { nav } = setup("cookie");
 

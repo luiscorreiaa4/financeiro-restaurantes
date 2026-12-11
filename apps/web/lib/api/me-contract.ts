@@ -16,6 +16,8 @@ export const fullMeSchema = z.object({
     z.object({
       tenantId: z.string().min(1),
       name: z.string(),
+      /** 14 caracteres, sem pontuação; `null` se a empresa não informou. */
+      cnpj: z.string().nullable(),
       role: roleSchema,
       accountStatus: accountStatusSchema,
       /** Unidade inicial ao trocar para esta empresa: "all" se o vínculo tem todas, senão a padrão acessível. */

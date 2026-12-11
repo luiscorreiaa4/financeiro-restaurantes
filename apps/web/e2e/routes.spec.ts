@@ -452,6 +452,7 @@ test("restrito cria empresa: /lancamentos -> /acesso-restrito -> nova empresa ->
   await city.fill("Maceió");
   await page.getByRole("option", { name: "Maceió" }).click();
   await page.getByRole("checkbox", { name: /Li e aceito/ }).check();
+  await page.getByLabel("Celular (WhatsApp)").fill("(11) 98765-4321");
   await page.getByRole("button", { name: "Criar empresa" }).click();
 
   await expect(page).toHaveURL(/\/bem-vindo$/);

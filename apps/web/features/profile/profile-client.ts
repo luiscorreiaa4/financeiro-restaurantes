@@ -6,6 +6,10 @@ export const profileSchema = z.object({
   name: z.string(),
   email: z.string(),
   hasPassword: z.boolean(),
+  /** `null` para quem não é contador (RF36): a tela não mostra os campos. */
+  accountantProfile: z
+    .object({ office: z.string().nullable(), crc: z.string().nullable() })
+    .nullable(),
   sessions: z.array(
     z.object({
       device: z.string(),
@@ -26,6 +30,8 @@ export const PROFILE_KEY = ["profile"] as const;
 export type ProfileClient = {
   get(): Promise<Profile>;
   updateName(name: string): Promise<void>;
+  /** Escritório e CRC do contador; valem para a pessoa, em todas as empresas. */
+  saveAccountant(body: { office: string | null; crc: string | null }): Promise<void>;
   changePassword(input: { currentPassword: string; newPassword: string }): Promise<void>;
   /** Pede o link de nova senha por e-mail (RF03, DD-27); quem conclui é /redefinir-senha. */
   requestPasswordLink(): Promise<void>;
@@ -41,6 +47,10 @@ export function createProfileClient(fetchImpl?: typeof fetch): ProfileClient {
     get: () => api.get("/api/profile", profileSchema),
     async updateName(name) {
       await api.patch("/api/profile/name", { name }, successSchema);
+    },
+    async saveAccountant(body) {
+      // A API responde com o perfil atualizado; a tela o relê pela query.
+      await api.patch("/api/profile/accountant", body, profileSchema);
     },
     async changePassword(input) {
       await api.post("/api/profile/password", input, successSchema);

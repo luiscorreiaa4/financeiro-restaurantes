@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import { memberships, users } from "../schema";
-import type { Database } from "./client";
+import { revokeUserAccess } from "./auth-store";
+import type { Database, Transaction } from "./client";
 import { uuidv7 } from "./uuid";
 
 /**
@@ -15,15 +16,55 @@ export interface MemberDirectory {
   ): Promise<{ id: string; email: string | null } | null>;
   findUserIdByEmail(email: string): Promise<string | null>;
   createUser(user: { name: string; phoneE164: string; email: string | null }): Promise<string>;
+  /** Usuário só com e-mail, sem celular (o contador, DD-20). E-mail repetido: erro 23505. */
+  createEmailUser(user: { name: string; email: string }): Promise<string>;
   /** Existe vínculo do usuário em OUTRA empresa que não `tenantId` (aviso `phone_shared`). */
   hasMembershipElsewhere(userId: string, tenantId: string): Promise<boolean>;
+  /**
+   * Troca celular e e-mail. E-mail diferente do gravado (ou apagado) derruba, na mesma transação,
+   * sessões, senha e links de recuperação, e marca o e-mail como não verificado: quem controlava o
+   * e-mail antigo não fica com a conta do novo (DD-51 i). `shared`: o usuário tem vínculo fora de
+   * `tenantId` (conferido com a linha travada) e nada foi gravado.
+   */
   updateUserContact(
     userId: string,
     contact: { phoneE164?: string; email?: string | null },
-  ): Promise<void>;
+    tenantId: string,
+  ): Promise<"updated" | "shared">;
 }
 
 export function createMemberDirectory(db: Database): MemberDirectory {
+  async function membershipElsewhere(
+    executor: Database | Transaction,
+    userId: string,
+    tenantId: string,
+  ): Promise<boolean> {
+    const [row] = await executor
+      .select({ id: memberships.id })
+      .from(memberships)
+      .where(and(eq(memberships.userId, userId), ne(memberships.tenantId, tenantId)))
+      .limit(1);
+    return row !== undefined;
+  }
+
+  async function insertUser(user: {
+    name: string;
+    phoneE164: string | null;
+    email: string | null;
+  }): Promise<string> {
+    const [row] = await db
+      .insert(users)
+      .values({
+        id: uuidv7(),
+        name: user.name,
+        phoneE164: user.phoneE164,
+        email: user.email === null ? null : user.email.trim().toLowerCase(),
+      })
+      .returning({ id: users.id });
+    if (!row) throw new Error("insert de usuário sem retorno");
+    return row.id;
+  }
+
   return {
     async findUserByPhone(candidates) {
       if (candidates.length === 0) return null;
@@ -45,31 +86,13 @@ export function createMemberDirectory(db: Database): MemberDirectory {
       return row?.id ?? null;
     },
 
-    async createUser(user) {
-      const id = uuidv7();
-      const [row] = await db
-        .insert(users)
-        .values({
-          id,
-          name: user.name,
-          phoneE164: user.phoneE164,
-          email: user.email === null ? null : user.email.trim().toLowerCase(),
-        })
-        .returning({ id: users.id });
-      if (!row) throw new Error("insert de usuário sem retorno");
-      return row.id;
-    },
+    createUser: (user) => insertUser(user),
 
-    async hasMembershipElsewhere(userId, tenantId) {
-      const [row] = await db
-        .select({ id: memberships.id })
-        .from(memberships)
-        .where(and(eq(memberships.userId, userId), ne(memberships.tenantId, tenantId)))
-        .limit(1);
-      return row !== undefined;
-    },
+    createEmailUser: (user) => insertUser({ ...user, phoneE164: null }),
 
-    async updateUserContact(userId, contact) {
+    hasMembershipElsewhere: (userId, tenantId) => membershipElsewhere(db, userId, tenantId),
+
+    async updateUserContact(userId, contact, tenantId) {
       const set: { phoneE164?: string; email?: string | null; updatedAt: Date } = {
         updatedAt: new Date(),
       };
@@ -77,8 +100,26 @@ export function createMemberDirectory(db: Database): MemberDirectory {
       if (contact.email !== undefined) {
         set.email = contact.email === null ? null : contact.email.trim().toLowerCase();
       }
-      if (set.phoneE164 === undefined && set.email === undefined) return;
-      await db.update(users).set(set).where(eq(users.id, userId));
+      if (set.phoneE164 === undefined && set.email === undefined) return "updated";
+      return db.transaction(async (tx) => {
+        // A trava segura até o fim desta troca o login em andamento (`confirmEmailUnchanged`) e
+        // o vínculo novo em outra empresa (`assertContactUnchanged`).
+        const [current] = await tx
+          .select({ email: users.email })
+          .from(users)
+          .where(eq(users.id, userId))
+          .for("update");
+        if (current === undefined) return "updated";
+        if (await membershipElsewhere(tx, userId, tenantId)) return "shared";
+        const emailChanged =
+          set.email !== undefined && set.email !== (current.email?.toLowerCase() ?? null);
+        await tx
+          .update(users)
+          .set(emailChanged ? { ...set, emailVerified: false } : set)
+          .where(eq(users.id, userId));
+        if (emailChanged) await revokeUserAccess(tx, userId);
+        return "updated";
+      });
     },
   };
 }

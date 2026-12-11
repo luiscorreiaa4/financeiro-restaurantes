@@ -49,6 +49,7 @@ function renderSwitcher(me: FullMe, units: { id: string; name: string }[]) {
 const company = (tenantId: string, name: string, extra = {}) => ({
   tenantId,
   name,
+  cnpj: null,
   role: "owner" as const,
   accountStatus: "active" as const,
   startUnitId: "all",
@@ -72,6 +73,28 @@ describe("seletor de empresa e unidade", () => {
     renderSwitcher(me, [{ id: U1, name: "Matriz" }]);
 
     expect(screen.getByLabelText("Empresa")).toBeInTheDocument();
+  });
+
+  it("duas empresas: link para a lista de todas as empresas", () => {
+    const me = meFixture({
+      companies: [company(T1, "Bistrô"), company(T2, "Pizzaria")],
+      context: { ...meFixture().context, tenantId: T1 },
+    });
+    renderSwitcher(me, []);
+
+    expect(screen.getByRole("link", { name: "Todas as empresas" })).toHaveAttribute(
+      "href",
+      "/empresas",
+    );
+  });
+
+  it("uma empresa só: sem o link de todas as empresas", () => {
+    renderSwitcher(meFixture(), [
+      { id: U1, name: "Matriz" },
+      { id: U2, name: "Filial" },
+    ]);
+
+    expect(screen.queryByRole("link", { name: "Todas as empresas" })).not.toBeInTheDocument();
   });
 
   it("empresa cancelada aparece com a etiqueta cancelada", () => {

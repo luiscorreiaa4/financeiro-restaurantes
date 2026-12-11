@@ -1,23 +1,38 @@
 import type { AccountStatus, AdditionalPermission, PanelMembership, Role } from "@app/core";
 import { and, asc, eq, inArray, isNull, ne, or } from "drizzle-orm";
-import { memberships, membershipUnits, tenants, units } from "../schema";
-import type { Database, Transaction } from "./client";
+import { auditLog, memberships, membershipUnits, tenants, units } from "../schema";
+import { type Database, type Transaction, withTenant } from "./client";
+import { uuidv7 } from "./uuid";
 
 /** Papéis que entram no painel mesmo sem `panel_access` (o Dono libera o painel só ao lançador). */
 const PANEL_ROLES = ["owner", "manager", "accountant"];
 
 export interface PanelAccessStore {
   /**
-   * Vínculos do usuário que podem servir ao painel (ativos, não desativados, com painel), de todas
-   * as empresas, já com as unidades ativas acessíveis. A situação da empresa vem junto: quem decide
-   * se ela serve é `resolvePanelContext` (DD-31).
+   * Vínculos do usuário que podem servir ao painel (ativos ou convidados, não desativados, com
+   * painel), de todas as empresas, já com as unidades ativas acessíveis. A situação da empresa vem
+   * junto: quem decide se ela serve é `resolvePanelContext` (DD-31).
    */
   listPanelMemberships(userId: string): Promise<PanelMembership[]>;
+  /**
+   * CONVIDADO vira ATIVO na primeira entrada no painel naquela empresa (RF05.R8, DD-51). Só muda o
+   * vínculo com este id, desta empresa, deste usuário, ainda `invited` e sem `deactivated_at`.
+   * `true` só se mudou a linha, e aí grava a auditoria na mesma transação: chamadas repetidas ou
+   * paralelas auditam uma vez.
+   */
+  activateInvited(input: InvitedMembershipRef): Promise<boolean>;
+}
+
+export interface InvitedMembershipRef {
+  tenantId: string;
+  membershipId: string;
+  userId: string;
 }
 
 /**
  * Lê com o papel `app_auth` (sem `app.tenant_id`): só `memberships`, `membership_units` e as colunas
- * liberadas de `tenants` (id, name, status) e `units` (id, tenant_id, status) na migration 0017.
+ * liberadas de `tenants` (id, name, status na migration 0017; cnpj na 0031) e `units` (id,
+ * tenant_id, status). O `app_auth` enxerga todas as empresas: o filtro por `userId` é o que limita.
  */
 export async function loadPanelMemberships(
   db: Database,
@@ -28,7 +43,9 @@ export async function loadPanelMemberships(
       membershipId: memberships.id,
       tenantId: memberships.tenantId,
       tenantName: tenants.name,
+      tenantCnpj: tenants.cnpj,
       accountStatus: tenants.status,
+      status: memberships.status,
       role: memberships.role,
       permissions: memberships.permissions,
       panelAccess: memberships.panelAccess,
@@ -42,7 +59,7 @@ export async function loadPanelMemberships(
     .where(
       and(
         eq(memberships.userId, userId),
-        eq(memberships.status, "active"),
+        inArray(memberships.status, ["active", "invited"]),
         isNull(memberships.deactivatedAt),
         or(eq(memberships.panelAccess, true), inArray(memberships.role, PANEL_ROLES)),
       ),
@@ -85,7 +102,9 @@ export async function loadPanelMemberships(
       membershipId: r.membershipId,
       tenantId: r.tenantId,
       tenantName: r.tenantName,
+      tenantCnpj: r.tenantCnpj,
       accountStatus: r.accountStatus as AccountStatus,
+      status: r.status as PanelMembership["status"],
       role: r.role as Role,
       permissions: r.permissions as AdditionalPermission[],
       panelAccess: r.panelAccess,
@@ -186,9 +205,45 @@ export function createOwnedUnitsStore(db: Database): OwnedUnitsStore {
   return { ownedInactiveUnits: (userId) => loadOwnedInactiveUnits(db, userId) };
 }
 
-export function createPanelAccessStore(db: Database): PanelAccessStore {
+/** Grava pelo papel `app`, sob RLS (regra 2): o `app_auth` não altera `memberships`. */
+async function activateInvitedMembership(
+  appDb: Database,
+  { tenantId, membershipId, userId }: InvitedMembershipRef,
+): Promise<boolean> {
+  return withTenant(appDb, tenantId, async (tx) => {
+    // `status = 'invited'` no próprio UPDATE: a segunda transação espera a trava da linha,
+    // reavalia a condição e não muda nada.
+    const changed = await tx
+      .update(memberships)
+      .set({ status: "active" })
+      .where(
+        and(
+          eq(memberships.id, membershipId),
+          eq(memberships.tenantId, tenantId),
+          eq(memberships.userId, userId),
+          eq(memberships.status, "invited"),
+          isNull(memberships.deactivatedAt),
+        ),
+      )
+      .returning({ id: memberships.id });
+    if (changed.length === 0) return false;
+    await tx.insert(auditLog).values({
+      id: uuidv7(),
+      tenantId,
+      actorId: userId,
+      action: "member.activated_by_panel",
+      target: membershipId,
+      metadata: {},
+    });
+    return true;
+  });
+}
+
+/** `authDb` (papel `app_auth`) lê os vínculos; `appDb` (papel `app`) ativa o convidado. */
+export function createPanelAccessStore(authDb: Database, appDb: Database): PanelAccessStore {
   return {
-    listPanelMemberships: (userId) => loadPanelMemberships(db, userId),
+    listPanelMemberships: (userId) => loadPanelMemberships(authDb, userId),
+    activateInvited: (input) => activateInvitedMembership(appDb, input),
   };
 }
 

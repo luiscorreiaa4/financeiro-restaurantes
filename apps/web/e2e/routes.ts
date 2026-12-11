@@ -15,6 +15,7 @@ export const APP_ROUTES = [
   "/configuracoes/primeiros-passos",
   "/configuracoes/unidades",
   "/dashboard",
+  "/empresas",
   "/exportacoes",
   "/lancamentos",
   "/lancamentos/lixeira",

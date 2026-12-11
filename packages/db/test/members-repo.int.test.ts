@@ -6,6 +6,7 @@ import { createMembersRepo, type MemberScope } from "../src/members-repo";
 import { uuidv7 } from "../src/uuid";
 import { startTestDatabase, type TestDatabase } from "./database";
 import { createTenant, type TenantFixture } from "./fixtures";
+import { runWhileHolding } from "./lock";
 
 let db: TestDatabase;
 let a: TenantFixture;
@@ -56,10 +57,13 @@ async function addMember(
 ) {
   const phone = newPhone();
   const userId = await directory().createUser({ name: "Nome do usuário", phoneE164: phone, email });
-  const result = await repo().insert(t.tenantId, userId, {
-    membership: draft(overrides),
-    audit: auditDraft,
-  });
+  const result = await repo().insert(
+    t.tenantId,
+    userId,
+    { membership: draft(overrides), audit: auditDraft },
+    { email, phones: [phone] },
+  );
+  if (result === "contact_changed") throw new Error("contato divergente no teste");
   return { userId, phone, ...result };
 }
 
@@ -121,10 +125,15 @@ describe("insert", () => {
 
   it("vínculo já existente: created false, sem sobrescrever nada e sem nova auditoria", async () => {
     const first = await addMember(a, { displayName: "Original" });
-    const again = await repo().insert(a.tenantId, first.userId, {
-      membership: draft({ displayName: "Outro nome", role: "manager", allUnits: true }),
-      audit: auditDraft,
-    });
+    const again = await repo().insert(
+      a.tenantId,
+      first.userId,
+      {
+        membership: draft({ displayName: "Outro nome", role: "manager", allUnits: true }),
+        audit: auditDraft,
+      },
+      { email: null, phones: [first.phone] },
+    );
     expect(again).toEqual({ created: false, id: first.id });
     expect(await repo().get(a.tenantId, first.id, OWNER_SCOPE)).toMatchObject({
       displayName: "Original",
@@ -145,11 +154,13 @@ describe("insert", () => {
     );
     const found = await directory().findUserByPhone([b.phone]);
     expect(found?.id).toBe(b.userId);
-    const result = await repo().insert(a.tenantId, b.userId, {
-      membership: draft({ displayName: "Nome em A" }),
-      audit: auditDraft,
-    });
-    expect(result.created).toBe(true);
+    const result = await repo().insert(
+      a.tenantId,
+      b.userId,
+      { membership: draft({ displayName: "Nome em A" }), audit: auditDraft },
+      { email: found?.email ?? null, phones: [b.phone] },
+    );
+    expect(result).toMatchObject({ created: true });
     expect(Object.keys(result).sort()).toEqual(["created", "id"]);
     const after = await db.admin.query(
       "select m.display_name, u.name from memberships m join users u on u.id = m.user_id where m.tenant_id = $1 and m.user_id = $2",
@@ -166,21 +177,51 @@ describe("insert", () => {
 
   it("recusa unidade de outra empresa (chave composta)", async () => {
     const foreignUnit = await newUnit(b, "Unidade de B");
-    const userId = await directory().createUser({
-      name: "X",
-      phoneE164: newPhone(),
-      email: null,
-    });
+    const phone = newPhone();
+    const userId = await directory().createUser({ name: "X", phoneE164: phone, email: null });
     await expect(
-      repo().insert(a.tenantId, userId, {
-        membership: draft({ unitIds: [foreignUnit], defaultUnitId: foreignUnit }),
-        audit: auditDraft,
-      }),
+      repo().insert(
+        a.tenantId,
+        userId,
+        {
+          membership: draft({ unitIds: [foreignUnit], defaultUnitId: foreignUnit }),
+          audit: auditDraft,
+        },
+        { email: null, phones: [phone] },
+      ),
     ).rejects.toThrow();
     const left = await db.admin.query(
       "select 1 from memberships where tenant_id = $1 and user_id = $2",
       [a.tenantId, userId],
     );
+    expect(left.rows).toHaveLength(0);
+  });
+});
+
+describe("insert contra a troca de contato do usuário (DD-51 i)", () => {
+  it.each([
+    ["e-mail", "update users set email = 'trocado.' || email where id = $1"],
+    ["celular", "update users set phone_e164 = phone_e164 || '0' where id = $1"],
+  ])("troca de %s ainda sem commit: o cadastro espera e se desfaz", async (label, change) => {
+    const phone = newPhone();
+    const email = `${label.replace("-", "")}.vinculo@exemplo.com`;
+    const userId = await directory().createUser({ name: "Alvo", phoneE164: phone, email });
+    const result = await runWhileHolding(
+      db.admin,
+      async (client) => {
+        await client.query("select 1 from users where id = $1 for update", [userId]);
+        await client.query(change, [userId]);
+      },
+      () =>
+        repo().insert(
+          a.tenantId,
+          userId,
+          { membership: draft(), audit: auditDraft },
+          { email, phones: [phone] },
+        ),
+    );
+    expect(result).toBe("contact_changed");
+    const left = await db.admin.query("select 1 from memberships where user_id = $1", [userId]);
     expect(left.rows).toHaveLength(0);
   });
 });

@@ -22,8 +22,8 @@ export type SignupPayload = CompanyPayload & {
   owner: { name: string; email: string; phone: string; password: string };
 };
 
-/** `owner.phone` só vai quando o usuário logado não tem celular (a API pede com `phone_required`). */
-export type NewCompanyPayload = CompanyPayload & { owner: { phone?: string } };
+/** `owner.phone` vai sempre: quem já tem celular na conta precisa digitar o mesmo (DD-51 j). */
+export type NewCompanyPayload = CompanyPayload & { owner: { phone: string } };
 
 export type SignupApi = {
   requestCode(email: string): Promise<void>;
@@ -118,6 +118,7 @@ const FIELD_MESSAGES: Record<SignupErrorCode, string> = {
   owner_name_invalid: "Informe o nome completo: de 3 a 120 letras, sem números.",
   phone_invalid: "Celular inválido. Informe o DDD e o número, por exemplo (11) 98765-4321.",
   phone_required: "Informe o celular (WhatsApp) do dono para criar a empresa.",
+  phone_mismatch: "Este celular é diferente do cadastrado na sua conta. Fale com o suporte.",
   password_weak:
     "A senha precisa ter de 8 a 64 caracteres, com letras e números, e ser diferente do e-mail.",
   trade_name_invalid: "O nome fantasia precisa ter de 2 a 100 caracteres.",

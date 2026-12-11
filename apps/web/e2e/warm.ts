@@ -8,6 +8,7 @@ const ROUTES = [
   "/lancamentos",
   "/lancamentos/novo",
   "/dashboard",
+  "/empresas",
   "/exportacoes",
   "/configuracoes",
   "/configuracoes/formas-de-pagamento",

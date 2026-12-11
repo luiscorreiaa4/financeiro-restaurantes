@@ -76,7 +76,7 @@ beforeAll(async () => {
       panel: {
         checkSession: createCheckSession({ gateway, access: store, clock }),
         checkEntry: createCheckEntry({ gateway, access: store, clock }),
-        access: createPanelAccessStore(authDb),
+        access: createPanelAccessStore(authDb, createDatabase(appPool)),
         appDb: createDatabase(appPool),
         secure: true,
       },

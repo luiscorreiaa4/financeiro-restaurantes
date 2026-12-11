@@ -63,6 +63,7 @@ export interface RecoverPasswordDeps {
     | "deleteSessionsExcept"
     | "updatePasswordState"
     | "recordAudit"
+    | "confirmEmailUnchanged"
   >;
   readonly gateway: Pick<
     AuthGateway,
@@ -121,6 +122,12 @@ export function createRecoverPassword(deps: RecoverPasswordDeps): RecoverPasswor
     } catch (error) {
       if (error instanceof ResetTokenError) throw new RecoveryError("INVALID_TOKEN");
       throw error;
+    }
+
+    // O e-mail do usuário pode ter sido trocado entre a conferência do link e a gravação da senha:
+    // a senha recém-gravada é apagada e o link conta como inválido (DD-51 i).
+    if (!(await store.confirmEmailUnchanged(user.id, email))) {
+      throw new RecoveryError("INVALID_TOKEN");
     }
 
     // De novo, para fechar a janela de uma sessão aberta entre a primeira revogação e a troca.

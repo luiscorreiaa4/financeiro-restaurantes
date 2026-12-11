@@ -97,6 +97,8 @@ export type DomainError =
   | { readonly code: "ChannelIsUnitDefault" }
   | { readonly code: "UnitInactive"; readonly unitId: string }
   | { readonly code: "PayrollNoticeNotAccepted" }
+  | { readonly code: "InvalidAccountingOffice" }
+  | { readonly code: "InvalidCrc" }
   | { readonly code: "InvalidPhone"; readonly reason: "empty" | "length" | "area_code" | "number" }
   | { readonly code: "InvalidEmail"; readonly field: "email" }
   | { readonly code: "ProductNumber" }

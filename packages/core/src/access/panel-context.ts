@@ -13,7 +13,13 @@ export interface PanelMembership {
   membershipId: string;
   tenantId: string;
   tenantName: string;
+  tenantCnpj: string | null;
   accountStatus: AccountStatus;
+  /**
+   * `invited` também serve ao painel e vira `active` na primeira requisição naquela empresa
+   * (RF05.R8, DD-51). Vínculo desativado nunca chega aqui.
+   */
+  status: "active" | "invited";
   role: Role;
   permissions: readonly AdditionalPermission[];
   panelAccess: boolean;
