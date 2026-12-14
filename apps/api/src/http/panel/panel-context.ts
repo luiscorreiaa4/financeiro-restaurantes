@@ -154,6 +154,25 @@ async function loadPanelContext(
   }
   const resolution = resolvePanelContext(memberships, readContextCookie(request, deps.secure));
   if (!resolution.ok) return reply.code(401).send(authError(401));
+  // CONVIDADO vira ATIVO na primeira requisição em que o vínculo serve ao contexto, só nesta
+  // empresa (RF05.R8, DD-51). Se a ativação falhar, a requisição falha: a próxima tenta de novo.
+  const { membershipId } = resolution.context;
+  const chosen = resolution.companies.find((c) => c.membershipId === membershipId);
+  if (chosen?.status === "invited") {
+    try {
+      await deps.access.activateInvited({
+        tenantId: chosen.tenantId,
+        membershipId,
+        userId: result.session.userId,
+      });
+    } catch (error) {
+      request.log.error(
+        { errorName: error instanceof Error ? error.name : typeof error },
+        "falha ao ativar o vínculo convidado",
+      );
+      return reply.code(500).send({ code: "internal" });
+    }
+  }
   request.session = result.session;
   request.panel = {
     ...resolution.context,

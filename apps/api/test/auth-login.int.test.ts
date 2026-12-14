@@ -67,6 +67,7 @@ describe("login por código (RF02.R4)", () => {
         {
           tenantId,
           name: "Restaurante",
+          cnpj: null,
           role: "owner",
           accountStatus: "active",
           startUnitId: "all",

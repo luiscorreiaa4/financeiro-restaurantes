@@ -1,8 +1,9 @@
 import { randomBytes, scrypt } from "node:crypto";
-import { SIGNUP_DEFAULTS } from "@app/core";
+import { ACCOUNTANT_PAYROLL_NOTICE_ACTION, SIGNUP_DEFAULTS } from "@app/core";
 import { eq } from "drizzle-orm";
 import {
   accounts,
+  auditLog,
   memberships,
   membershipUnits,
   paymentMethods,
@@ -246,6 +247,23 @@ export async function seedDevData(db: Database, nodeEnv: string): Promise<void> 
         createdAt: earlier,
       },
     ])
+    .onConflictDoNothing();
+
+  // Aceite do aviso de folha que cada dono deu ao convidar a contadora (RF36.CA03).
+  await db
+    .insert(auditLog)
+    .values(
+      [
+        { id: id(61), tenantId: DEMO, actorId: id(21) },
+        { id: id(62), tenantId: DEMO_2, actorId: id(24) },
+      ].map((notice) => ({
+        ...notice,
+        action: ACCOUNTANT_PAYROLL_NOTICE_ACTION,
+        target: id(26),
+        metadata: { payrollNoticeAcceptedAt: earlier.toISOString() },
+        createdAt: earlier,
+      })),
+    )
     .onConflictDoNothing();
 
   await db

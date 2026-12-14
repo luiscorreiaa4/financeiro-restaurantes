@@ -31,7 +31,9 @@ function membership(over: Partial<PanelMembership> = {}): PanelMembership {
     membershipId: "0198a000-0000-7000-8000-0000000000c1",
     tenantId: TENANT,
     tenantName: "Bistrô",
+    tenantCnpj: null,
     accountStatus: "active",
+    status: "active",
     role: "owner",
     permissions: [],
     panelAccess: true,
@@ -67,6 +69,7 @@ function build(setup: Setup = {}) {
     setup.checkSession ?? (async () => ({ ok: true, session, setCookies: [] }));
   const access: PanelAccessStore = {
     listPanelMemberships: async () => setup.memberships ?? [membership()],
+    activateInvited: async () => false,
   };
   const app = Fastify(
     setup.logStream ? { logger: { level: "error", stream: setup.logStream } } : {},
@@ -234,7 +237,10 @@ describe("guards do painel", () => {
   it("mudar o papel no banco entre duas requisições vale já na segunda", async () => {
     let role: Role = "owner";
     const checkSession: CheckSession = async () => ({ ok: true, session, setCookies: [] });
-    const access: PanelAccessStore = { listPanelMemberships: async () => [membership({ role })] };
+    const access: PanelAccessStore = {
+      listPanelMemberships: async () => [membership({ role })],
+      activateInvited: async () => false,
+    };
     const app = Fastify();
     app.decorateRequest("session", null);
     decoratePanelRequest(app);
@@ -253,6 +259,104 @@ describe("guards do painel", () => {
     expect((await app.inject({ method: "GET", url: "/t", headers })).statusCode).toBe(200);
     role = "manager";
     expect((await app.inject({ method: "GET", url: "/t", headers })).statusCode).toBe(403);
+  });
+});
+
+describe("ativação do convidado na resolução do contexto (RF05.R8, DD-51)", () => {
+  const TENANT_B = "0198a000-0000-7000-8000-000000000002";
+
+  function guarded(list: PanelMembership[], activate: PanelAccessStore["activateInvited"]) {
+    const app = Fastify();
+    app.decorateRequest("session", null);
+    decoratePanelRequest(app);
+    app.get(
+      "/t",
+      {
+        preHandler: [
+          requirePanelContext({
+            checkSession: async () => ({ ok: true, session, setCookies: [] }),
+            access: { listPanelMemberships: async () => list, activateInvited: activate },
+            secure: false,
+          }),
+        ],
+      },
+      async () => ({ ok: true }),
+    );
+    return app;
+  }
+
+  const twoInvited = () => [
+    membership({ status: "invited", preferredAt: new Date("2026-11-02T00:00:00Z") }),
+    membership({
+      membershipId: "0198a000-0000-7000-8000-0000000000c2",
+      tenantId: TENANT_B,
+      status: "invited",
+    }),
+  ];
+
+  it("ativa só o vínculo da empresa escolhida, com o usuário da sessão", async () => {
+    const calls: unknown[] = [];
+    const app = guarded(twoInvited(), async (input) => {
+      calls.push(input);
+      return true;
+    });
+    const cookie = `${CONTEXT_COOKIE(false)}=${TENANT_B}.${UNIT_A}`;
+    const res = await app.inject({ method: "GET", url: "/t", headers: { cookie } });
+    expect(res.statusCode).toBe(200);
+    expect(calls).toEqual([
+      {
+        tenantId: TENANT_B,
+        membershipId: "0198a000-0000-7000-8000-0000000000c2",
+        userId: session.userId,
+      },
+    ]);
+  });
+
+  it("vínculo já ativo não chama a ativação", async () => {
+    let calls = 0;
+    const app = guarded([membership()], async () => {
+      calls += 1;
+      return false;
+    });
+    expect((await app.inject({ method: "GET", url: "/t" })).statusCode).toBe(200);
+    expect(calls).toBe(0);
+  });
+
+  it("falha na ativação derruba a requisição com 500, sem vazar nem logar a mensagem", async () => {
+    const lines: string[] = [];
+    const app = Fastify({ logger: { level: "error", stream: { write: (l) => lines.push(l) } } });
+    app.decorateRequest("session", null);
+    decoratePanelRequest(app);
+    let reached = false;
+    app.get(
+      "/t",
+      {
+        preHandler: [
+          requirePanelContext({
+            checkSession: async () => ({ ok: true, session, setCookies: [] }),
+            access: {
+              listPanelMemberships: async () => [membership({ status: "invited" })],
+              activateInvited: async () => {
+                throw new Error("UPDATE memberships SET status WHERE user_id = 'user-123'");
+              },
+            },
+            secure: false,
+          }),
+        ],
+      },
+      async () => {
+        reached = true;
+        return { ok: true };
+      },
+    );
+    const res = await app.inject({ method: "GET", url: "/t" });
+    expect(res.statusCode).toBe(500);
+    expect(res.json()).toEqual({ code: "internal" });
+    expect(reached).toBe(false);
+    const log = lines.join("");
+    expect(log).toContain("falha ao ativar o vínculo convidado");
+    expect(log).not.toContain("UPDATE");
+    expect(log).not.toContain("user-123");
   });
 });
 
@@ -281,6 +385,7 @@ describe("guards do painel: correções da revisão", () => {
               listPanelMemberships: async () => {
                 throw new Error(boom);
               },
+              activateInvited: async () => false,
             },
             secure: false,
           }),

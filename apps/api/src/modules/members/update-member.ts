@@ -129,12 +129,20 @@ export function createUpdateMember(deps: MembersDeps) {
     const { phoneChange, emailChange } = result.value;
     if (phoneChange !== null || emailChange !== null || (patch.email === null && before.email)) {
       try {
-        await deps.directory.updateUserContact(current.userId, {
-          ...(phoneChange !== null ? { phoneE164: phoneChange.e164 } : {}),
-          ...(emailChange !== null || patch.email === null
-            ? { email: result.value.after.email }
-            : {}),
-        });
+        const written = await deps.directory.updateUserContact(
+          current.userId,
+          {
+            ...(phoneChange !== null ? { phoneE164: phoneChange.e164 } : {}),
+            ...(emailChange !== null || patch.email === null
+              ? { email: result.value.after.email }
+              : {}),
+          },
+          caller.tenantId,
+        );
+        // Outra empresa criou um vínculo depois da conferência lá de cima.
+        if (written === "shared") {
+          return { kind: "contact", issue: phoneChange !== null ? PHONE_SHARED : EMAIL_SHARED };
+        }
       } catch (error) {
         if (isUniqueViolation(error)) {
           return {

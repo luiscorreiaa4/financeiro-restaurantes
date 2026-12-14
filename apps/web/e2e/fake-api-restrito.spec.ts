@@ -25,7 +25,7 @@ test("persona restrita com sufixo: criar empresa só promove a própria sessão"
   const antes = await (await request.get(`${FAKE_API}/api/me`, { headers: b })).json();
   const criada = await request.post(`${FAKE_API}/api/companies`, {
     headers: a,
-    data: { company: {} },
+    data: { owner: { phone: "(11) 98765-4321" }, company: {} },
   });
   const depoisA = await (await request.get(`${FAKE_API}/api/me`, { headers: a })).json();
   const depoisB = await (await request.get(`${FAKE_API}/api/me`, { headers: b })).json();

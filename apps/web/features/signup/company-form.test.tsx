@@ -19,38 +19,28 @@ async function fillCompany(user: User) {
 }
 
 describe("criar outra empresa (usuário logado)", () => {
-  it("company form for logged user has no email/password fields and asks for phone only when the session user has none", async () => {
-    const user = userEvent.setup();
-    const submitCompany = vi
-      .fn()
-      .mockRejectedValueOnce(
-        apiError(400, "INVALID_FIELDS", "Confira os campos marcados e tente de novo.", {
-          "owner.phone": "phone_required",
-        }),
-      )
-      .mockResolvedValueOnce({ tenantId: "tenant-2" });
-    const onDone = vi.fn();
-    render(<CompanyForm api={fakeSignupApi({ submitCompany })} onDone={onDone} />);
+  it("não pede e-mail, nome nem senha, e o celular aparece sempre, com a explicação", () => {
+    render(<CompanyForm api={fakeSignupApi()} onDone={vi.fn()} />);
 
     expect(screen.queryByLabelText("E-mail")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Senha/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Nome completo")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Celular (WhatsApp)")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Celular (WhatsApp)")).toHaveAccessibleDescription(
+      "O mesmo celular da sua conta, se já tiver um. É o número que lança pelo WhatsApp.",
+    );
+  });
 
+  it("envia o celular digitado junto da empresa", async () => {
+    const user = userEvent.setup();
+    const api = fakeSignupApi();
+    const onDone = vi.fn();
+    render(<CompanyForm api={api} onDone={onDone} />);
+
+    await user.type(screen.getByLabelText("Celular (WhatsApp)"), "81 98888-7777");
     await fillCompany(user);
     await user.click(screen.getByRole("button", { name: "Criar empresa" }));
 
-    // A API diz que o usuário não tem celular: só então o campo aparece.
-    const phone = await screen.findByLabelText("Celular (WhatsApp)");
-    expect(phone).toHaveAttribute("aria-invalid", "true");
-    expect(phone).toHaveAccessibleDescription(/celular/i);
-    expect(screen.getByLabelText("Nome fantasia")).toHaveValue("Bar do Zé");
-    expect(onDone).not.toHaveBeenCalled();
-
-    await user.type(phone, "81 98888-7777");
-    await user.click(screen.getByRole("button", { name: "Criar empresa" }));
-
-    expect(submitCompany).toHaveBeenLastCalledWith({
+    expect(api.submitCompany).toHaveBeenCalledWith({
       owner: { phone: "(81) 98888-7777" },
       company: {
         tradeName: "Bar do Zé",
@@ -66,20 +56,42 @@ describe("criar outra empresa (usuário logado)", () => {
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 
-  it("user who already has a phone creates the company without ever seeing the phone field", async () => {
+  it("sem celular não envia e marca o campo", async () => {
     const user = userEvent.setup();
     const api = fakeSignupApi();
-    const onDone = vi.fn();
-    render(<CompanyForm api={api} onDone={onDone} />);
+    render(<CompanyForm api={api} onDone={vi.fn()} />);
 
     await fillCompany(user);
     await user.click(screen.getByRole("button", { name: "Criar empresa" }));
 
-    expect(api.submitCompany).toHaveBeenCalledWith(
-      expect.objectContaining({ owner: {}, terms: { accepted: true } }),
+    expect(api.submitCompany).not.toHaveBeenCalled();
+    const phone = screen.getByLabelText("Celular (WhatsApp)");
+    expect(phone).toHaveAttribute("aria-invalid", "true");
+    expect(phone).toHaveAccessibleDescription(/Informe o celular/);
+  });
+
+  it("celular diferente do da conta: a mensagem aparece no campo e o digitado fica", async () => {
+    const user = userEvent.setup();
+    const submitCompany = vi.fn().mockRejectedValueOnce(
+      apiError(400, "INVALID_FIELDS", "Confira os campos marcados e tente de novo.", {
+        "owner.phone": "phone_mismatch",
+      }),
     );
-    expect(onDone).toHaveBeenCalledTimes(1);
-    expect(screen.queryByLabelText("Celular (WhatsApp)")).not.toBeInTheDocument();
+    const onDone = vi.fn();
+    render(<CompanyForm api={fakeSignupApi({ submitCompany })} onDone={onDone} />);
+
+    await user.type(screen.getByLabelText("Celular (WhatsApp)"), "81 98888-7777");
+    await fillCompany(user);
+    await user.click(screen.getByRole("button", { name: "Criar empresa" }));
+
+    const phone = screen.getByLabelText("Celular (WhatsApp)");
+    await waitFor(() => expect(phone).toHaveAttribute("aria-invalid", "true"));
+    expect(phone).toHaveAccessibleDescription(
+      /Este celular é diferente do cadastrado na sua conta\. Fale com o suporte\./,
+    );
+    expect(phone).toHaveValue("(81) 98888-7777");
+    expect(screen.getByLabelText("Nome fantasia")).toHaveValue("Bar do Zé");
+    expect(onDone).not.toHaveBeenCalled();
   });
 
   it("terms unchecked blocks the new company too (CA06)", async () => {
@@ -178,6 +190,7 @@ describe("município da lista oficial (DD-29)", () => {
   it("envia o município escolhido na grafia oficial", async () => {
     const user = userEvent.setup();
     const api = renderForm();
+    await user.type(screen.getByLabelText("Celular (WhatsApp)"), "81 98888-7777");
     await user.type(screen.getByLabelText("Nome fantasia"), "Bar do Zé");
     await user.selectOptions(screen.getByLabelText("Segmento"), "bar");
     await user.selectOptions(screen.getByLabelText("Estado (UF)"), "AL");

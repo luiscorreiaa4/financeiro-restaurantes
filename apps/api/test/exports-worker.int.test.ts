@@ -229,7 +229,7 @@ function setup(over: { maxRows?: number } = {}) {
     },
   };
   const queue = new InMemoryQueue();
-  const access = createPanelAccessStore(createDatabase(db.auth));
+  const access = createPanelAccessStore(createDatabase(db.auth), appDb);
   const generate = createGenerateExport({
     appDb,
     access,
@@ -473,7 +473,7 @@ describe("generate-export: idempotência e limites", () => {
 
   it("falha inesperada: sobe o erro; na última tentativa vira failed/generation_failed sem a mensagem", async () => {
     const { generate, queue } = setup();
-    const access = createPanelAccessStore(createDatabase(db.auth));
+    const access = createPanelAccessStore(createDatabase(db.auth), appDb);
     const boom = createGenerateExport({
       appDb,
       access,
@@ -534,7 +534,7 @@ describe("generate-export: arquivo órfão na falha terminal", () => {
     queue.failWith = new Error("fila fora do ar");
     const generate = createGenerateExport({
       appDb,
-      access: createPanelAccessStore(createDatabase(db.auth)),
+      access: createPanelAccessStore(createDatabase(db.auth), appDb),
       store: {
         ...store,
         delete: async () => {

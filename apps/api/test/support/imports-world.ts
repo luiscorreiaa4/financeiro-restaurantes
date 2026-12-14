@@ -196,7 +196,7 @@ export function importsWorld(db: TestDatabase, script: WorldScript = {}) {
   const appDb = createDatabase(db.app);
   const imports = createImportRepo(appDb);
   const store = createEntryStore(appDb);
-  const access = createPanelAccessStore(createDatabase(db.auth));
+  const access = createPanelAccessStore(createDatabase(db.auth), appDb);
   const media = createInMemoryMediaStore();
   const mapper = createFakeColumnMapper(script.mappings ?? [MAPPING]);
   // Padrão: o classificador falha, e tudo cai em "Outras" (cada teste roteiriza o que precisa).

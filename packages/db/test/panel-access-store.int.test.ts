@@ -25,7 +25,7 @@ beforeAll(async () => {
   db = await startTestDatabase();
   authPool = createPool(db.urls.auth);
   appPool = createPool(db.urls.app);
-  panelStore = createPanelAccessStore(createDatabase(authPool));
+  panelStore = createPanelAccessStore(createDatabase(authPool), createDatabase(appPool));
   authStore = createAuthStore(createDatabase(authPool));
   a = await createTenant(db.admin, "Restaurante A");
   b = await createTenant(db.admin, "Restaurante B");
@@ -120,12 +120,12 @@ async function authError(sql: string): Promise<string | undefined> {
 }
 
 describe("migration 0017: leitura do app_auth por coluna (DD-31)", () => {
-  it("app_auth lê nome e situação da empresa, não o cnpj", async () => {
+  it("app_auth lê nome e situação da empresa, não a linha inteira nem a razão social", async () => {
     const { rows } = await authPool.query("select id, name, status from tenants where id = $1", [
       a.tenantId,
     ]);
     expect(rows).toEqual([{ id: a.tenantId, name: "Restaurante A", status: "active" }]);
-    expect(await authError("select cnpj from tenants")).toBe(PERMISSION_DENIED);
+    // O CNPJ passou a ser legível na 0031 (F13a, DD-51): coberto em `migrations-f13`.
     expect(await authError("select * from tenants")).toBe(PERMISSION_DENIED);
     expect(await authError("select legal_name from tenants")).toBe(PERMISSION_DENIED);
   });
@@ -158,7 +158,7 @@ describe("migration 0017: leitura do app_auth por coluna (DD-31)", () => {
 });
 
 describe("listPanelMemberships", () => {
-  it("traz só vínculos ativos com painel, com unitIds, de todas as empresas do usuário e de nenhum outro usuário", async () => {
+  it("traz só vínculos ativos ou convidados com painel, com unitIds, de todas as empresas do usuário e de nenhum outro usuário", async () => {
     const user = await newUser();
     const other = await newUser();
     const t1 = await newTenant("active", "Empresa Um");
@@ -167,6 +167,7 @@ describe("listPanelMemberships", () => {
     const u1 = await newUnit(t1, "Loja 1");
     const u2 = await newUnit(t2, "Loja 2");
     const u3 = await newUnit(t3, "Loja 3");
+    await db.admin.query("update tenants set cnpj = '11222333000181' where id = $1", [t1]);
     const preferredAt = new Date("2026-11-05T10:00:00Z");
     const owner = await newMembership(t1, user, { role: "owner", allUnits: true, preferredAt });
     const accountant = await newMembership(t2, user, {
@@ -174,25 +175,31 @@ describe("listPanelMemberships", () => {
       unitIds: [u2],
       permissions: ["EXPORTAR_DADOS"],
     });
-    // Fora: lançador sem painel, vínculo desativado, convidado e vínculo de outro usuário.
+    // Fora: lançador sem painel, vínculo desativado e vínculo de outro usuário.
     await newMembership(t3, user, { role: "staff", panelAccess: false, unitIds: [u3] });
     const t4 = await newTenant();
     await newUnit(t4, "Loja 4");
     await newMembership(t4, user, { role: "owner", allUnits: true, deactivated: true });
     const t5 = await newTenant();
     await newUnit(t5, "Loja 5");
-    await newMembership(t5, user, { role: "owner", allUnits: true, status: "invited" });
+    const invited = await newMembership(t5, user, {
+      role: "owner",
+      allUnits: true,
+      status: "invited",
+    });
     await newMembership(t1, other, { role: "owner", allUnits: true });
 
     const result = await panelStore.listPanelMemberships(user);
 
-    expect(result.map((m) => m.membershipId).sort()).toEqual([owner, accountant].sort());
+    expect(result.map((m) => m.membershipId).sort()).toEqual([owner, accountant, invited].sort());
     const byTenant = new Map(result.map((m) => [m.tenantId, m]));
     expect(byTenant.get(t1)).toEqual({
       membershipId: owner,
       tenantId: t1,
       tenantName: "Empresa Um",
+      tenantCnpj: "11222333000181",
       accountStatus: "active",
+      status: "active",
       role: "owner",
       permissions: [],
       panelAccess: false,
@@ -202,6 +209,7 @@ describe("listPanelMemberships", () => {
       preferredAt,
       createdAt: expect.any(Date),
     } satisfies PanelMembership);
+    expect(byTenant.get(t5)).toMatchObject({ status: "invited", tenantCnpj: null });
     expect(byTenant.get(t2)).toMatchObject({
       accountStatus: "read_only",
       role: "accountant",
@@ -211,6 +219,40 @@ describe("listPanelMemberships", () => {
       preferredAt: null,
     });
     expect(await panelStore.listPanelMemberships(uuidv7())).toEqual([]);
+  });
+
+  it("convidado sem painel continua fora", async () => {
+    const user = await newUser();
+    const t = await newTenant();
+    const u = await newUnit(t, "Loja");
+    await newMembership(t, user, {
+      role: "staff",
+      panelAccess: false,
+      status: "invited",
+      unitIds: [u],
+    });
+    expect(await panelStore.listPanelMemberships(user)).toEqual([]);
+    expect(await authStore.panelEntry(user)).toEqual({
+      kind: "restricted",
+      reason: "no_membership",
+    });
+  });
+
+  it("invited com deactivated_at não entra", async () => {
+    const user = await newUser();
+    const t = await newTenant();
+    await newUnit(t, "Loja");
+    await newMembership(t, user, {
+      role: "owner",
+      allUnits: true,
+      status: "invited",
+      deactivated: true,
+    });
+    expect(await panelStore.listPanelMemberships(user)).toEqual([]);
+    expect(await authStore.panelEntry(user)).toEqual({
+      kind: "restricted",
+      reason: "no_membership",
+    });
   });
 
   it("lançador com painel liberado entra na lista", async () => {
@@ -312,6 +354,10 @@ describe("hasActiveMembership (DD-31)", () => {
     personas.push(
       { tenantStatus: "active", role: "owner", allUnits: true, deactivated: true },
       { tenantStatus: "active", role: "owner", allUnits: true, status: "invited" },
+      { tenantStatus: "active", role: "accountant", status: "invited" },
+      { tenantStatus: "active", role: "staff", panelAccess: true, status: "invited" },
+      { tenantStatus: "active", role: "staff", panelAccess: false, status: "invited" },
+      { tenantStatus: "active", role: "owner", status: "invited", deactivated: true },
       { tenantStatus: "active", role: "manager", withUnits: false },
     );
 
@@ -331,6 +377,11 @@ describe("hasActiveMembership (DD-31)", () => {
       });
       const expected = (await authStore.panelEntry(user)).kind === "full";
       expect(await authStore.hasActiveMembership(user), JSON.stringify(p)).toBe(expected);
+      // RF05.R8: convidado com painel entra; sem painel ou desativado, não.
+      if (p.status === "invited") {
+        const withPanel = p.role !== "staff" || p.panelAccess === true;
+        expect(expected, JSON.stringify(p)).toBe(withPanel && p.deactivated !== true);
+      }
       // A entrada completa também concorda com a regra pura do painel.
       expect(resolvePanelContext(await panelStore.listPanelMemberships(user), null).ok).toBe(
         expected,
@@ -377,15 +428,16 @@ describe("panelEntry (DD-33, A4)", () => {
     });
   });
 
-  it("só vínculo invited: restrito no_membership", async () => {
+  it("convidado com painel aparece na lista e a entrada é completa", async () => {
     const user = await newUser();
     const t = await newTenant();
     await newUnit(t, "Loja");
-    await newMembership(t, user, { role: "owner", allUnits: true, status: "invited" });
-    expect(await authStore.panelEntry(user)).toEqual({
-      kind: "restricted",
-      reason: "no_membership",
-    });
+    const id = await newMembership(t, user, { role: "owner", allUnits: true, status: "invited" });
+    const list = await panelStore.listPanelMemberships(user);
+    expect(list.map((m) => [m.membershipId, m.status])).toEqual([[id, "invited"]]);
+    expect(await authStore.panelEntry(user)).toEqual({ kind: "full" });
+    // Entrar não ativa: quem ativa é a primeira requisição na empresa (`activateInvited`).
+    expect(await hasAnyActiveMembership(createDatabase(authPool), user)).toBe(false);
   });
 
   it("usuário sem nenhum vínculo: restrito no_membership", async () => {
@@ -433,6 +485,118 @@ describe("panelEntry (DD-33, A4)", () => {
     expect(await hasAnyActiveMembership(d, active)).toBe(true);
     expect(await hasAnyActiveMembership(d, off)).toBe(false);
     expect(await hasAnyActiveMembership(d, inv)).toBe(false);
+  });
+});
+
+describe("activateInvited (RF05.R8, DD-51)", () => {
+  async function invitedAccountant() {
+    const userId = await newUser();
+    const tenantId = await newTenant();
+    await newUnit(tenantId, "Loja");
+    const membershipId = await newMembership(tenantId, userId, {
+      role: "accountant",
+      allUnits: true,
+      status: "invited",
+    });
+    return { tenantId, membershipId, userId };
+  }
+
+  async function statusOf(membershipId: string): Promise<string | undefined> {
+    const { rows } = await db.admin.query<{ status: string }>(
+      "select status from memberships where id = $1",
+      [membershipId],
+    );
+    return rows[0]?.status;
+  }
+
+  async function activations(membershipId: string) {
+    const { rows } = await db.admin.query(
+      `select tenant_id, actor_id, action, target, metadata from audit_log
+        where action = 'member.activated_by_panel' and target = $1`,
+      [membershipId],
+    );
+    return rows;
+  }
+
+  it("activateInvited muda uma vez e audita uma vez com duas chamadas paralelas", async () => {
+    const input = await invitedAccountant();
+    // Trava a linha por fora: as duas chamadas ficam em voo ao mesmo tempo, sem depender de sorte.
+    const blocker = await db.admin.connect();
+    let calls: Promise<boolean[]>;
+    try {
+      await blocker.query("begin");
+      await blocker.query("select id from memberships where id = $1 for update", [
+        input.membershipId,
+      ]);
+      calls = Promise.all([panelStore.activateInvited(input), panelStore.activateInvited(input)]);
+      await expect
+        .poll(async () => {
+          const { rows } = await db.admin.query<{ waiting: number }>(
+            "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock'",
+          );
+          return rows[0]?.waiting;
+        })
+        .toBe(2);
+      await blocker.query("commit");
+    } finally {
+      // Sem efeito depois do commit; se o teste falhar antes, não devolve a transação aberta.
+      await blocker.query("rollback");
+      blocker.release();
+    }
+
+    expect((await calls).sort()).toEqual([false, true]);
+    expect(await statusOf(input.membershipId)).toBe("active");
+    expect(await activations(input.membershipId)).toEqual([
+      {
+        tenant_id: input.tenantId,
+        actor_id: input.userId,
+        action: "member.activated_by_panel",
+        target: input.membershipId,
+        metadata: {},
+      },
+    ]);
+    expect(await panelStore.activateInvited(input)).toBe(false);
+    expect(await activations(input.membershipId)).toHaveLength(1);
+  });
+
+  it("activateInvited não toca vínculo desativado", async () => {
+    const userId = await newUser();
+    const tenantId = await newTenant();
+    // Dado legado: convidado com `deactivated_at` preenchido.
+    const legacy = await newMembership(tenantId, userId, {
+      role: "owner",
+      status: "invited",
+      deactivated: true,
+    });
+    expect(await panelStore.activateInvited({ tenantId, membershipId: legacy, userId })).toBe(
+      false,
+    );
+    expect(await statusOf(legacy)).toBe("invited");
+
+    const other = await newUser();
+    const off = await newMembership(tenantId, other, {
+      role: "manager",
+      status: "deactivated",
+      deactivated: true,
+    });
+    expect(await panelStore.activateInvited({ tenantId, membershipId: off, userId: other })).toBe(
+      false,
+    );
+    expect(await statusOf(off)).toBe("deactivated");
+    expect(await activations(legacy)).toEqual([]);
+    expect(await activations(off)).toEqual([]);
+  });
+
+  it("activateInvited só atinge o vínculo daquele usuário na empresa informada", async () => {
+    const target = await invitedAccountant();
+    const stranger = await invitedAccountant();
+    expect(await panelStore.activateInvited({ ...target, userId: stranger.userId })).toBe(false);
+    expect(await panelStore.activateInvited({ ...target, tenantId: stranger.tenantId })).toBe(
+      false,
+    );
+    expect(await statusOf(target.membershipId)).toBe("invited");
+    expect(await statusOf(stranger.membershipId)).toBe("invited");
+    expect(await activations(target.membershipId)).toEqual([]);
   });
 });
 

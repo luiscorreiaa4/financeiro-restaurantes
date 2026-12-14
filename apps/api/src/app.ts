@@ -14,6 +14,7 @@ import {
   type RestrictedUnitsDeps,
   restrictedUnitsRoutes,
 } from "./http/restricted/restricted-units-routes";
+import { type AccountantsRoutesDeps, accountantsRoutes } from "./http/settings/accountants-routes";
 import { type CatalogRoutesDeps, catalogRoutes } from "./http/settings/catalog-routes";
 import { type CategoriesRoutesDeps, categoriesRoutes } from "./http/settings/categories-routes";
 import { type FeeReapplyRoutesDeps, feeReapplyRoutes } from "./http/settings/fee-reapply-routes";
@@ -50,7 +51,8 @@ export interface AppDeps {
     CategoriesRoutesDeps &
     SuppliersRoutesDeps &
     FeeReapplyRoutesDeps &
-    MembersRoutesDeps;
+    MembersRoutesDeps &
+    AccountantsRoutesDeps;
   /** Reativar unidade no acesso restrito (F6a, DD-33): `/api/restricted/units*`. */
   readonly restricted?: RestrictedUnitsDeps;
   /** Destino dos logs; o padrão é stdout. Existe para os testes lerem o que foi registrado. */
@@ -95,6 +97,7 @@ export function buildApp(env: Pick<Env, "LOG_LEVEL" | "APP_URL">, deps: AppDeps 
   if (deps.settings) app.register(suppliersRoutes, { deps: deps.settings });
   if (deps.settings) app.register(feeReapplyRoutes, { deps: deps.settings });
   if (deps.settings) app.register(membersRoutes, { deps: deps.settings });
+  if (deps.settings) app.register(accountantsRoutes, { deps: deps.settings });
   if (deps.restricted) app.register(restrictedUnitsRoutes, { deps: deps.restricted });
 
   return app;

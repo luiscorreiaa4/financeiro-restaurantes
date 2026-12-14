@@ -58,12 +58,14 @@ async function addMembership(
     preferredAt?: Date | null;
     panelAccess?: boolean;
     defaultUnitId?: string | null;
+    status?: "active" | "invited";
+    deactivatedAt?: Date | null;
   } = {},
 ): Promise<string> {
   const id = uuidv7();
   await h.db.admin.query(
-    `insert into memberships (id, tenant_id, user_id, role, all_units, panel_access, preferred_at, default_unit_id)
-     values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    `insert into memberships (id, tenant_id, user_id, role, all_units, panel_access, preferred_at, default_unit_id, status, deactivated_at)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
     [
       id,
       tenant.tenantId,
@@ -73,6 +75,8 @@ async function addMembership(
       options.panelAccess ?? true,
       options.preferredAt ?? null,
       options.defaultUnitId ?? null,
+      options.status ?? "active",
+      options.deactivatedAt ?? null,
     ],
   );
   for (const unitId of options.unitIds ?? []) {
@@ -175,6 +179,30 @@ describe("/api/me com contexto", () => {
     );
     expect(body.companies.every((c) => c.startUnitId === "all")).toBe(true);
     expect(body.context.allowedActions).toContain("panel:access");
+  });
+
+  it("GET /api/me traz o CNPJ de cada empresa", async () => {
+    const user = await ownerOfOne();
+    const other = await addTenant(["Centro"]);
+    await addMembership(user.userId, other);
+    const foreign = await addTenant();
+    await h.db.admin.query("update tenants set cnpj = $2 where id = $1", [
+      other.tenantId,
+      "11222333000181",
+    ]);
+    await h.db.admin.query("update tenants set cnpj = $2 where id = $1", [
+      foreign.tenantId,
+      "11444777000161",
+    ]);
+
+    const response = await me(user.session);
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as { companies: { tenantId: string; cnpj: string | null }[] };
+    expect(Object.fromEntries(body.companies.map((c) => [c.tenantId, c.cnpj]))).toEqual({
+      [user.own.tenantId]: null,
+      [other.tenantId]: "11222333000181",
+    });
+    expect(response.body).not.toContain("11444777000161");
   });
 
   it("cookie com formato torto vale como ausente, nunca 500", async () => {
@@ -560,6 +588,8 @@ describe("registro de log em falha (500)", () => {
     panelAccess: true,
     allUnits: true,
     unitIds: [UNIT],
+    tenantCnpj: null,
+    status: "active" as const,
     defaultUnitId: null,
     preferredAt: null,
     createdAt: new Date("2026-01-01T00:00:00Z"),
@@ -592,6 +622,7 @@ describe("registro de log em falha (500)", () => {
               if (kind === "vinculos") throw new Error(`select ... ${EMAIL} ${NAME}`);
               return [membership];
             },
+            activateInvited: async () => false,
           },
           appDb: createDatabase(pool),
           secure: true,
@@ -638,6 +669,114 @@ describe("registro de log em falha (500)", () => {
     expect(logs).not.toContain(EMAIL);
     expect(logs).not.toContain(value);
     await close();
+  });
+});
+
+describe("ativação do convidado pelo painel (RF05.R8, DD-51)", () => {
+  async function statusOf(membershipId: string): Promise<string | undefined> {
+    const { rows } = await h.db.admin.query<{ status: string }>(
+      "select status from memberships where id = $1",
+      [membershipId],
+    );
+    return rows[0]?.status;
+  }
+
+  async function activationsOf(userId: string): Promise<string[]> {
+    const { rows } = await h.db.admin.query<{ target: string }>(
+      "select target from audit_log where action = 'member.activated_by_panel' and actor_id = $1",
+      [userId],
+    );
+    return rows.map((r) => r.target);
+  }
+
+  /** Contador convidado em duas empresas e sem nenhum vínculo ativo. */
+  async function invitedAccountant() {
+    const user = await loneUser();
+    const a = await addTenant();
+    const b = await addTenant();
+    const inA = await addMembership(user.userId, a, { role: "accountant", status: "invited" });
+    const inB = await addMembership(user.userId, b, { role: "accountant", status: "invited" });
+    return { ...user, a, b, inA, inB };
+  }
+
+  it("primeira requisição do contador convidado ativa o vínculo da empresa do contexto e só ela", async () => {
+    const user = await invitedAccountant();
+    // Entra pelo código no e-mail (RF02); o login sozinho não ativa nada.
+    const session = await h.loginWithCode(user.email);
+    expect(await statusOf(user.inA)).toBe("invited");
+    expect(await statusOf(user.inB)).toBe("invited");
+
+    const response = await me(session, `${user.a.tenantId}.all`);
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as MeBody;
+    expect(body.context.tenantId).toBe(user.a.tenantId);
+    expect(body.companies.map((c) => c.tenantId).sort()).toEqual(
+      [user.a.tenantId, user.b.tenantId].sort(),
+    );
+    expect(await statusOf(user.inA)).toBe("active");
+    expect(await statusOf(user.inB)).toBe("invited");
+    expect(await activationsOf(user.userId)).toEqual([user.inA]);
+
+    // Repetir não audita de novo; entrar na outra empresa ativa só ela.
+    expect((await me(session, `${user.a.tenantId}.all`)).statusCode).toBe(200);
+    expect(await activationsOf(user.userId)).toEqual([user.inA]);
+    expect((await me(session, `${user.b.tenantId}.all`)).statusCode).toBe(200);
+    expect(await statusOf(user.inB)).toBe("active");
+    expect((await activationsOf(user.userId)).sort()).toEqual([user.inA, user.inB].sort());
+  });
+
+  it("requisições paralelas na primeira entrada gravam uma auditoria só", async () => {
+    const user = await invitedAccountant();
+    const session = await login(user.email);
+    const ctx = `${user.a.tenantId}.all`;
+    const responses = await Promise.all([
+      me(session, ctx),
+      me(session, ctx),
+      units(session, ctx),
+      units(session, ctx),
+    ]);
+    expect(responses.map((r) => r.statusCode)).toEqual([200, 200, 200, 200]);
+    expect(await statusOf(user.inA)).toBe("active");
+    expect(await activationsOf(user.userId)).toEqual([user.inA]);
+  });
+
+  it("rota de dado da empresa também ativa o convidado na primeira requisição", async () => {
+    const user = await invitedAccountant();
+    const session = await login(user.email);
+    expect((await units(session, `${user.b.tenantId}.all`)).statusCode).toBe(200);
+    expect(await statusOf(user.inB)).toBe("active");
+    expect(await statusOf(user.inA)).toBe("invited");
+  });
+
+  it("convidado com deactivated_at não entra nem é ativado, mesmo com o cookie apontando a empresa", async () => {
+    const user = await loneUser();
+    const t = await addTenant();
+    const id = await addMembership(user.userId, t, {
+      status: "invited",
+      deactivatedAt: new Date("2026-11-01T00:00:00Z"),
+    });
+    const session = await login(user.email);
+    const response = await me(session, `${t.tenantId}.all`);
+    expect(response.json().access).toBe("restricted");
+    expect((await units(session, `${t.tenantId}.all`)).statusCode).toBe(401);
+    expect(await statusOf(id)).toBe("invited");
+    expect(await activationsOf(user.userId)).toEqual([]);
+  });
+
+  it("lançador convidado sem painel continua fora e não é ativado", async () => {
+    const user = await loneUser();
+    const t = await addTenant();
+    const id = await addMembership(user.userId, t, {
+      role: "staff",
+      panelAccess: false,
+      status: "invited",
+    });
+    const session = await login(user.email);
+    const response = await me(session, `${t.tenantId}.all`);
+    expect(response.json().access).toBe("restricted");
+    expect((await units(session, `${t.tenantId}.all`)).statusCode).toBe(401);
+    expect(await statusOf(id)).toBe("invited");
+    expect(await activationsOf(user.userId)).toEqual([]);
   });
 });
 

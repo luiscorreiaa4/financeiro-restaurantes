@@ -11,6 +11,11 @@ export interface ProfileRoutesDeps {
 }
 
 const nameBody = z.object({ name: z.string().max(1000) });
+// Estrito: um `userId` (ou qualquer campo a mais) no corpo é recusado. O limite real é do core.
+const accountantBody = z.strictObject({
+  office: z.string().max(1000).nullable(),
+  crc: z.string().max(1000).nullable(),
+});
 const passwordBody = z.object({
   currentPassword: z.string().max(256),
   newPassword: z.string().max(256),
@@ -62,6 +67,17 @@ export const profileRoutes: FastifyPluginAsync<{ deps: ProfileRoutesDeps }> = as
     return reply.send({ success: true });
   });
 
+  app.patch("/api/profile/accountant", { preHandler }, async (request, reply) => {
+    const body = accountantBody.safeParse(request.body);
+    if (!body.success) return reply.code(400).send(authError(400));
+    try {
+      await service.updateAccountant(sessionOf(request), body.data);
+    } catch (error) {
+      return failure(reply, error);
+    }
+    return reply.send(await service.get(sessionOf(request)));
+  });
+
   app.post("/api/profile/password", { preHandler }, async (request, reply) => {
     const body = passwordBody.safeParse(request.body);
     if (!body.success) return reply.code(400).send(authError(400));
@@ -92,8 +108,18 @@ export const profileRoutes: FastifyPluginAsync<{ deps: ProfileRoutesDeps }> = as
   });
 };
 
-/** `ProfileError` vira 400 com o código; qualquer outro erro segue para o 500 genérico. */
+/** Códigos que não são 400. */
+const ERROR_STATUS: Record<string, number> = {
+  not_accountant: 403,
+  invalid_accounting_office: 422,
+  invalid_crc: 422,
+};
+
+/** `ProfileError` vira o status do código; qualquer outro erro segue para o 500 genérico. */
 function failure(reply: FastifyReply, error: unknown) {
-  if (error instanceof ProfileError) return reply.code(400).send(authError(400, error.code));
+  if (error instanceof ProfileError) {
+    const status = ERROR_STATUS[error.code] ?? 400;
+    return reply.code(status).send(authError(status, error.code));
+  }
   throw error;
 }

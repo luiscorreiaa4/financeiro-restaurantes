@@ -623,6 +623,43 @@ export const MEMBERS_ROUTE_MATRIX: readonly SettingsRouteCase[] = [
   },
 ];
 
+const MISSING_ACCOUNTANT_ID = "01900000-0000-7000-8000-000000000004";
+
+/**
+ * Contador (F13a, RF36, RF06.CA06): lê quem tem `user:view`, como os colaboradores; só o dono
+ * convida, revoga e reativa (`user:manage`), com a conta gravável. Roda em
+ * `settings-accountants.int.test.ts`.
+ */
+export const ACCOUNTANTS_ROUTE_MATRIX: readonly SettingsRouteCase[] = [
+  {
+    name: "GET /api/settings/accountants",
+    method: "GET",
+    url: () => "/api/settings/accountants",
+    expected: MEMBERS_READ,
+  },
+  {
+    name: "POST /api/settings/accountants",
+    method: "POST",
+    url: () => "/api/settings/accountants",
+    // Sem o aceite: quem pode convidar chega ao 422 sem gravar nada.
+    body: () => ({ name: "Matriz", email: "matriz@escritorio.com", acceptedPayrollNotice: false }),
+    expected: settingsWrite(422),
+  },
+  {
+    name: "POST /api/settings/accountants/:membershipId/revoke",
+    method: "POST",
+    url: () => `/api/settings/accountants/${MISSING_ACCOUNTANT_ID}/revoke`,
+    expected: settingsWrite(404),
+  },
+  {
+    name: "POST /api/settings/accountants/:membershipId/reactivate",
+    method: "POST",
+    url: () => `/api/settings/accountants/${MISSING_ACCOUNTANT_ID}/reactivate`,
+    body: () => ({ acceptedPayrollNotice: true }),
+    expected: settingsWrite(404),
+  },
+];
+
 /** Dono e gerente (com ou sem VER_FOLHA) escrevem fornecedores; contador só lê (RF10, RF06.CA06). */
 const supplierWrite = (status: number): SettingsRouteCase["expected"] => ({
   owner: status,

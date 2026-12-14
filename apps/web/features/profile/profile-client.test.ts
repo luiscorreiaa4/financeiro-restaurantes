@@ -13,6 +13,7 @@ const VALID_PROFILE = {
   name: "Maria",
   email: "maria@demo.dev",
   hasPassword: true,
+  accountantProfile: { office: "Contábil Silva", crc: null },
   sessions: [
     { device: "Chrome no Android", lastUsedAt: "2026-11-09T15:30:00.000Z", current: true },
     { device: "Safari no iPhone", lastUsedAt: "2026-11-08T10:00:00.000Z", current: false },
@@ -61,6 +62,19 @@ describe("cliente do perfil", () => {
     expect(calls[0]?.url).toBe("/api/profile/name");
     expect(calls[0]?.init?.method).toBe("PATCH");
     expect(calls[0]?.init?.body).toBe('{"name":"Maria Souza"}');
+  });
+
+  it("saveAccountant: PATCH /api/profile/accountant com escritório e CRC", async () => {
+    const { calls, fetchImpl } = recordingFetch(() => jsonResponse(VALID_PROFILE));
+
+    await createProfileClient(fetchImpl).saveAccountant({ office: "Contábil Silva", crc: null });
+
+    expect(calls[0]?.url).toBe("/api/profile/accountant");
+    expect(calls[0]?.init?.method).toBe("PATCH");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+      office: "Contábil Silva",
+      crc: null,
+    });
   });
 
   it("changePassword: POST /api/profile/password com a senha atual e a nova", async () => {

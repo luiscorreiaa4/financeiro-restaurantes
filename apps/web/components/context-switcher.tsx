@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { z } from "zod";
@@ -134,6 +135,12 @@ export function ContextSwitcher({ me, api }: { me: FullMe; api?: ApiClient }) {
               </option>
             ))}
           </select>
+          <Link
+            href="/empresas"
+            className="w-fit text-xs underline pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+          >
+            Todas as empresas
+          </Link>
         </div>
       )}
       {showUnits && (

@@ -15,6 +15,7 @@ import type { MemberSettings } from "@app/core/contracts";
 import { and, asc, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import { auditLog, memberships, membershipUnits, users, whatsappOptIns } from "../schema";
 import { type Database, type Transaction, withTenant } from "./client";
+import { assertContactUnchanged, ContactChangedError, type ExpectedContact } from "./user-contact";
 import { uuidv7 } from "./uuid";
 
 /** Quem lê e o que pode ver: gerente só as unidades dele e sem contato (RF05, RF06). */
@@ -45,12 +46,16 @@ export interface MembersRepo {
   list(tenantId: string, scope: MemberScope, filters: MemberFilters): Promise<MemberRecord[]>;
   /** `null`: inexistente, de outra empresa ou fora do alcance do `scope`. */
   get(tenantId: string, id: string, scope: MemberScope): Promise<MemberRecord | null>;
-  /** Vínculo (empresa, usuário) já existente: `created: false`, nada é sobrescrito. */
+  /**
+   * Vínculo (empresa, usuário) já existente: `created: false`, nada é sobrescrito.
+   * `contact_changed`: o usuário não tem mais o contato `expected` e nada foi gravado.
+   */
   insert(
     tenantId: string,
     userId: string,
     plan: { membership: MembershipDraft; audit: AuditDraft },
-  ): Promise<{ created: boolean; id: string }>;
+    expected: ExpectedContact,
+  ): Promise<{ created: boolean; id: string } | "contact_changed">;
   /**
    * Trava os donos e o alvo, lê o estado, chama `step` e, se `ok`, grava o `after` e a auditoria.
    * `null`: alvo inexistente na empresa. `actorId` entra na auditoria.
@@ -285,8 +290,8 @@ export function createMembersRepo(db: Database): MembersRepo {
       });
     },
 
-    insert(tenantId, userId, plan) {
-      return withTenant(db, tenantId, async (tx) => {
+    insert(tenantId, userId, plan, expected) {
+      const write = withTenant(db, tenantId, async (tx) => {
         const m = plan.membership;
         const id = uuidv7();
         const [created] = await tx
@@ -315,6 +320,7 @@ export function createMembersRepo(db: Database): MembersRepo {
           if (!existing) throw new Error("vínculo em conflito não encontrado");
           return { created: false, id: existing.id };
         }
+        await assertContactUnchanged(tx, userId, expected);
         if (!m.allUnits && m.unitIds.length > 0) {
           await tx
             .insert(membershipUnits)
@@ -324,6 +330,10 @@ export function createMembersRepo(db: Database): MembersRepo {
         }
         await audit(tx, tenantId, m.invitedBy, plan.audit, id);
         return { created: true, id };
+      });
+      return write.catch((error: unknown) => {
+        if (error instanceof ContactChangedError) return "contact_changed" as const;
+        throw error;
       });
     },
 

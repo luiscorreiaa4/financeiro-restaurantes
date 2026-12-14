@@ -101,7 +101,8 @@ export function buildInviteText(displayName: string, tenantName: string): string
   return `Olá, ${firstName}! Você foi convidado(a) para lançar as finanças de ${tenantName} pelo WhatsApp. Para começar, mande um "Oi" para o WhatsApp do produto e siga as instruções.`;
 }
 
-function validateName(raw: string): Result<string, DomainError> {
+/** Nome de pessoa no vínculo (colaborador e contador): aparado, entre 2 e 120 caracteres. */
+export function validateName(raw: string): Result<string, DomainError> {
   const name = raw.trim();
   if (name.length < MEMBER_NAME_MIN || name.length > MEMBER_NAME_MAX) {
     return fail("InvalidName", { min: MEMBER_NAME_MIN, max: MEMBER_NAME_MAX });

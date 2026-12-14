@@ -15,6 +15,7 @@ const TWO_SESSIONS: Profile = {
   name: "Maria",
   email: "maria@demo.dev",
   hasPassword: true,
+  accountantProfile: null,
   sessions: [
     { device: "Chrome no Android", lastUsedAt: "2026-11-09T15:30:00.000Z", current: true },
     { device: "Safari no iPhone", lastUsedAt: "2026-11-08T10:00:00.000Z", current: false },
@@ -28,6 +29,7 @@ function fakeClient(
   return {
     get: vi.fn(async () => profile),
     updateName: vi.fn(async () => {}),
+    saveAccountant: vi.fn(async () => {}),
     changePassword: vi.fn(async () => {}),
     requestPasswordLink: vi.fn(async () => {}),
     revokeOtherSessions: vi.fn(async () => {}),
@@ -97,6 +99,76 @@ describe("Meu perfil: nome", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Informe um nome de 1 a 120 caracteres.",
     );
+  });
+});
+
+describe("Meu perfil: dados do contador", () => {
+  const ACCOUNTANT: Profile = {
+    ...TWO_SESSIONS,
+    accountantProfile: { office: "Contábil Silva", crc: null },
+  };
+
+  it("mostra os campos do contador só com accountantProfile", async () => {
+    const { unmount } = renderView(fakeClient());
+    await screen.findByLabelText("Nome");
+    expect(screen.queryByLabelText("Escritório de contabilidade")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("CRC")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Salvar dados do contador" }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    renderView(fakeClient(ACCOUNTANT));
+    expect(await screen.findByLabelText("Escritório de contabilidade")).toHaveValue(
+      "Contábil Silva",
+    );
+    expect(screen.getByLabelText("CRC")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Salvar dados do contador" })).toBeEnabled();
+  });
+
+  it("salva escritório e CRC", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient(ACCOUNTANT);
+    renderView(client);
+
+    await user.type(await screen.findByLabelText("CRC"), "SP-123456/O");
+    await user.click(screen.getByRole("button", { name: "Salvar dados do contador" }));
+
+    expect(client.saveAccountant).toHaveBeenCalledWith({
+      office: "Contábil Silva",
+      crc: "SP-123456/O",
+    });
+    expect(await screen.findByText("Dados do contador salvos.")).toBeInTheDocument();
+    expect(client.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("campo apagado vai como null", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient(ACCOUNTANT);
+    renderView(client);
+
+    await user.clear(await screen.findByLabelText("Escritório de contabilidade"));
+    await user.click(screen.getByRole("button", { name: "Salvar dados do contador" }));
+
+    expect(client.saveAccountant).toHaveBeenCalledWith({ office: null, crc: null });
+  });
+
+  it("erro da API aparece em role=alert", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient(ACCOUNTANT, {
+      saveAccountant: vi.fn(async () => {
+        throw apiError(422, "invalid_crc", "O CRC pode ter no máximo 20 caracteres.");
+      }),
+    });
+    renderView(client);
+
+    await screen.findByLabelText("CRC");
+    await user.click(screen.getByRole("button", { name: "Salvar dados do contador" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "O CRC pode ter no máximo 20 caracteres.",
+    );
+    expect(screen.queryByText("Dados do contador salvos.")).not.toBeInTheDocument();
   });
 });
 

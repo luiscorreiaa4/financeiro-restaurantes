@@ -2,7 +2,8 @@
 
 > **Papel deste documento:** diz **o quê** o produto faz e quais são as regras de negócio. É a **fonte única** das regras. O porquê das escolhas fica em [`decisoes.md`](decisoes.md); o como (técnica) em [`arquitetura.md`](arquitetura.md); a ordem de execução nos planos de desenvolvimento.
 
-- **Versão:** 1.27 (08/12/2026). Extrato e conciliação (E14c): RF35.Obs5 (vários candidatos) e Obs9 (receita do extrato sem taxa, troca de tipo para extrato), DD-50.
+- **Versão:** 1.28 (10/12/2026). DD-51: ativação pelo painel, reativação do contador (RF05.R8, RF36.Obs3).
+- **Versão anterior:** 1.27 (08/12/2026). Extrato e conciliação (E14c): RF35.Obs5 (vários candidatos) e Obs9 (receita do extrato sem taxa, troca de tipo para extrato), DD-50.
 - **Versão anterior:** 1.26 (07/12/2026). Importação de planilha (E14b): RF35.Obs8 (leitura de valores e datas, linhas com erro, quem vê e confirma, mesmo arquivo em outro lote), DD-49.
 - **Versão anterior:** 1.25 (04/12/2026). Importações e XML de NF-e (E14): VALOR_A_REVISAR em RF12.R13 e RF22.R4, RF35 (conciliação, limite de 5.000 linhas, documento pelo WhatsApp, NOTA_FISCAL_XML), nota da E14 no RF31 (P18), "Enviar XML de NF-e" na matriz 2.3, P19 e a linha de captura por e-mail na decisão da seção 1, DD-48.
 - **Versão anterior:** 1.24 (02/12/2026). Consultas pelo WhatsApp (E12b): RF20.Obs7 (as quatro consultas "por" com e sem item, EVOLUCAO e casamento de nomes) e Obs8 (PRECO_INSUMO pela descrição, preço médio ponderado), DD-46.
@@ -375,7 +376,7 @@ Requisito responsável pela criação de uma nova conta (empresa cliente) pelo p
 - **Obs1:** Atores: Visitante (futuro Dono). Sistemas externos: serviço de envio de e-mail e, opcionalmente, consulta pública de CNPJ. A tela de cadastro é acessível sem login.
 - **Obs2:** A gravação acontece em uma única transação ao final: empresa, unidade, usuário Dono, vínculo do Dono com todas as unidades, formas de pagamento e canais de venda padrão (RF08 e RF09). Abandonar o cadastro ou falhar em qualquer etapa não deixa registro parcial.
 - **Obs3:** Ao concluir, o sistema exibe o número de WhatsApp do produto, com link direto e QR Code, e orienta o dono a enviar a primeira mensagem, que registra o consentimento para receber mensagens (opt-in, RF11). Em seguida oferece o assistente inicial: cadastrar colaboradores (RF05) e revisar as taxas (RF08).
-- **Obs4:** O autocadastro cria contas novas. Um usuário que já existe e foi convidado para outra conta entra por convite (RF05), não por este requisito. Quem já tem login e quer abrir outra empresa usa "Criar outra empresa" no painel: a mesma gravação do autocadastro, sem verificar e-mail nem pedir senha, com o usuário atual como Dono da nova empresa; o celular só é pedido se o usuário não tiver um (DD-25). Quem só tem vínculos desativados também pode criar empresa (DD-32): entra em modo restrito (RF02.R1) e usa "Criar outra empresa" ali; a empresa nova já nasce com uma unidade ativa, então a sessão passa a completa (DD-33).
+- **Obs4:** O autocadastro cria contas novas. Um usuário que já existe e foi convidado para outra conta entra por convite (RF05), não por este requisito. Quem já tem login e quer abrir outra empresa usa "Criar outra empresa" no painel: a mesma gravação do autocadastro, sem verificar e-mail nem pedir senha, com o usuário atual como Dono da nova empresa; o celular é sempre pedido e, se o usuário já tiver um, precisa ser o mesmo: número diferente interrompe a criação com orientação para falar com o suporte, sem mostrar nem alterar o número gravado, porque ele pode ter sido cadastrado por outro Dono e é a identidade no WhatsApp (DD-25, DD-51 j). Quem só tem vínculos desativados também pode criar empresa (DD-32): entra em modo restrito (RF02.R1) e usa "Criar outra empresa" ali; a empresa nova já nasce com uma unidade ativa, então a sessão passa a completa (DD-33).
 
 **Alteração:**
 
@@ -622,7 +623,7 @@ Requisito responsável pelo cadastro das pessoas que usam o produto em uma empre
 - **R5** Unidades de Acesso: TODAS (inclui unidades criadas no futuro) ou uma lista de unidades específicas. O colaborador só lança, consulta e recebe relatórios das unidades de acesso. O Dono tem sempre acesso a TODAS.
 - **R6** Unidade Padrão é a unidade usada quando o colaborador não diz em qual unidade foi o gasto ou a venda. Deve estar entre as Unidades de Acesso. Com uma única unidade de acesso, é preenchida automaticamente.
 - **R7** Permissões Adicionais ajustam o papel para cima, a critério do Dono: VER_FOLHA (ver e lançar folha de pagamento), EXPORTAR_DADOS, RECEBER_RESUMO_SEMANAL e CONSULTAR_RELATORIOS_WHATSAPP. Só se aplicam aos papéis em que fazem sentido (RF06).
-- **R8** Situação do Vínculo: CONVIDADO (cadastrado, ainda não enviou a primeira mensagem nem entrou no painel), ATIVO ou DESATIVADO. Desativar impede imediatamente o uso do WhatsApp e do painel naquela empresa; mensagens do número passam a receber a mesma resposta dada a um número desconhecido (RF11). Os lançamentos já feitos pelo colaborador continuam com o nome dele.
+- **R8** Situação do Vínculo: CONVIDADO (cadastrado, ainda não enviou a primeira mensagem nem entrou no painel), ATIVO ou DESATIVADO. Desativar impede imediatamente o uso do WhatsApp e do painel naquela empresa; mensagens do número passam a receber a mesma resposta dada a um número desconhecido (RF11). Os lançamentos já feitos pelo colaborador continuam com o nome dele. (DD-51: a entrada no painel ativa o vínculo naquela empresa.)
 - **R9** O consentimento é registrado automaticamente quando o colaborador envia a primeira mensagem ao número do produto (exigência da política do WhatsApp Business). O sistema guarda a mensagem que serviu de prova. O colaborador pode revogar o consentimento enviando "parar" (RF19); nesse caso, deixa de receber mensagens iniciadas pelo produto (resumos e avisos), mas continua podendo lançar.
 
 - **Obs1:** Atores: Dono (cadastra, altera e desativa). Gerente apenas consulta a lista de colaboradores das suas unidades, sem e-mail e sem celular completos.
@@ -632,7 +633,7 @@ Requisito responsável pelo cadastro das pessoas que usam o produto em uma empre
 
 **Alteração:**
 
-O Dono pode alterar nome, celular, e-mail, papel, unidades, unidade padrão, acesso ao painel e permissões adicionais. Trocar o celular de um colaborador exige confirmação e passa a valer para a próxima mensagem; o número antigo deixa de ser reconhecido naquela empresa. Rebaixar um papel ou retirar unidades vale na próxima requisição e encerra as sessões do colaborador no painel. Vale salientar que em todos os casos deve ser mantido o histórico dos registros, contendo quem realizou a operação, o valor anterior e o novo, com data e hora.
+O Dono pode alterar nome, celular, e-mail, papel, unidades, unidade padrão, acesso ao painel e permissões adicionais. Trocar o celular de um colaborador exige confirmação e passa a valer para a próxima mensagem; o número antigo deixa de ser reconhecido naquela empresa. Rebaixar um papel ou retirar unidades vale na próxima requisição e encerra as sessões do colaborador no painel. Trocar ou apagar o e-mail também encerra as sessões e apaga a senha e os links de recuperação pendentes: o acesso passa a valer só pelo e-mail novo (DD-51). Vale salientar que em todos os casos deve ser mantido o histórico dos registros, contendo quem realizou a operação, o valor anterior e o novo, com data e hora.
 
 **Exclusão:**
 
@@ -2305,6 +2306,7 @@ Requisito responsável por dar ao contador do restaurante acesso de leitura e ex
 
 - **Obs1:** O Dono pode revogar o acesso do contador a qualquer momento (RF05).
 - **Obs2:** O contador nunca lança nem edita; observações sobre lançamentos são uma evolução futura (comentários).
+- **Obs3 (DD-51):** escritório e CRC pertencem ao usuário e valem em todas as empresas; reativar o acesso pede o aviso de folha de novo; a busca da lista aceita nome ou CNPJ com ou sem pontuação. O Dono vê escritório e CRC só com o vínculo ATIVO; revogar o acesso não encerra as sessões do contador; o Gerente vê a lista de contadores sem o e-mail (RF05.Obs1).
 
 **Alteração:**
 

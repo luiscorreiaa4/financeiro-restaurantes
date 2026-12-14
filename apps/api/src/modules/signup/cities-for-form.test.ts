@@ -4,7 +4,7 @@ import { citiesForForm } from "./cities-for-form";
 import { createCreateCompany } from "./create-company";
 
 const form = (city: string, uf = "AL") => ({
-  owner: {},
+  owner: { phone: "(82) 99658-5647" },
   company: { tradeName: "Bar do Zé", segment: "bar" },
   unit: { name: "Centro", city, uf },
   terms: { accepted: true },

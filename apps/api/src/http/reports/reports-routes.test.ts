@@ -17,7 +17,9 @@ function membership(over: Partial<PanelMembership> = {}): PanelMembership {
     membershipId: "0198a000-0000-7000-8000-0000000000c1",
     tenantId: TENANT,
     tenantName: "Bistrô",
+    tenantCnpj: null,
     accountStatus: "active",
+    status: "active",
     role: "owner",
     permissions: [],
     panelAccess: true,
@@ -72,6 +74,7 @@ function build(setup: { memberships?: PanelMembership[]; rows?: unknown[] } = {}
   const checkSession: CheckSession = async () => ({ ok: true, session, setCookies: [] });
   const access: PanelAccessStore = {
     listPanelMemberships: async () => setup.memberships ?? [membership()],
+    activateInvited: async () => false,
   };
   const app = Fastify();
   app.register(reportsRoutes, {

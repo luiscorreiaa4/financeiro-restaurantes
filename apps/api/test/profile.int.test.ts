@@ -95,6 +95,7 @@ describe("perfil: acesso", () => {
       ["POST", "/api/profile/password", { currentPassword: "a1b2c3d4", newPassword: "novaSenha1" }],
       ["POST", "/api/profile/password/link"],
       ["POST", "/api/profile/sessions/revoke-others"],
+      ["PATCH", "/api/profile/accountant", { office: null, crc: null }],
     ];
     for (const [method, url, body] of routes) {
       const response = await call(method, url, undefined, body);
@@ -208,6 +209,154 @@ describe("perfil: nome", () => {
     expect(response.statusCode).toBe(200);
     const { rows } = await h.db.admin.query("select name from users where id = $1", [user.userId]);
     expect(rows[0].name).toBe("José");
+  });
+});
+
+describe("perfil: dados do contador (F13a, RF36)", () => {
+  async function signedIn(role: "owner" | "manager" | "accountant") {
+    const user = await h.createUser({ password: "senhaForte1", role });
+    return { ...user, cookie: await signIn(user.email, "senhaForte1") };
+  }
+
+  async function stored(userId: string) {
+    const { rows } = await h.db.admin.query<{ office: string | null; crc: string | null }>(
+      "select accounting_office as office, crc from users where id = $1",
+      [userId],
+    );
+    return rows[0];
+  }
+
+  const save = (cookie: string, body: unknown) =>
+    call("PATCH", "/api/profile/accountant", cookie, body);
+
+  const accountantProfileOf = async (cookie: string) =>
+    ((await call("GET", "/api/profile", cookie)).json() as { accountantProfile: unknown })
+      .accountantProfile;
+
+  it("GET /api/profile traz accountantProfile só para quem é contador", async () => {
+    const accountant = await signedIn("accountant");
+    const owner = await signedIn("owner");
+    const manager = await signedIn("manager");
+    expect(await accountantProfileOf(accountant.cookie)).toEqual({ office: null, crc: null });
+    expect(await accountantProfileOf(owner.cookie)).toBeNull();
+    expect(await accountantProfileOf(manager.cookie)).toBeNull();
+  });
+
+  it("PATCH /api/profile/accountant de quem não é contador → 403 not_accountant", async () => {
+    for (const role of ["owner", "manager"] as const) {
+      const user = await signedIn(role);
+      const response = await save(user.cookie, { office: "Escritório X", crc: "SP-1" });
+      expect(response.statusCode, role).toBe(403);
+      expect(response.json()).toMatchObject({ code: "not_accountant" });
+      expect(await stored(user.userId)).toEqual({ office: null, crc: null });
+    }
+    // Dado inválido de quem não é contador também é 403: o papel é conferido antes.
+    const owner = await signedIn("owner");
+    expect((await save(owner.cookie, { office: null, crc: "1".repeat(21) })).statusCode).toBe(403);
+  });
+
+  it("contador revogado que segue dono de outra empresa → 403 not_accountant", async () => {
+    const user = await signedIn("owner");
+    const tenantId = uuidv7();
+    await h.db.admin.query("insert into tenants (id, name) values ($1, 'Cliente')", [tenantId]);
+    await h.db.admin.query(
+      `insert into memberships (id, tenant_id, user_id, role, all_units, status, deactivated_at)
+       values ($1, $2, $3, 'accountant', true, 'deactivated', now())`,
+      [uuidv7(), tenantId, user.userId],
+    );
+    expect(await accountantProfileOf(user.cookie)).toBeNull();
+    const response = await save(user.cookie, { office: "Escritório X", crc: null });
+    expect(response.statusCode).toBe(403);
+    expect(await stored(user.userId)).toEqual({ office: null, crc: null });
+  });
+
+  it("PATCH grava e o vazio vira null", async () => {
+    const user = await signedIn("accountant");
+    const first = await save(user.cookie, {
+      office: "  Contábil Silva  ",
+      crc: " SP-123456/O ",
+    });
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({
+      email: user.email,
+      accountantProfile: { office: "Contábil Silva", crc: "SP-123456/O" },
+    });
+    expect(await stored(user.userId)).toEqual({ office: "Contábil Silva", crc: "SP-123456/O" });
+
+    const second = await save(user.cookie, { office: "   ", crc: null });
+    expect(second.statusCode).toBe(200);
+    expect(await stored(user.userId)).toEqual({ office: null, crc: null });
+    expect(await accountantProfileOf(user.cookie)).toEqual({ office: null, crc: null });
+  });
+
+  it("422 para CRC com 21 caracteres", async () => {
+    const user = await signedIn("accountant");
+    const crc = await save(user.cookie, { office: "Escritório", crc: "1".repeat(21) });
+    expect(crc.statusCode).toBe(422);
+    expect(crc.json()).toEqual({
+      code: "invalid_crc",
+      message: "O CRC pode ter no máximo 20 caracteres.",
+    });
+    const office = await save(user.cookie, { office: "a".repeat(121), crc: null });
+    expect(office.statusCode).toBe(422);
+    expect(office.json()).toEqual({
+      code: "invalid_accounting_office",
+      message: "O nome do escritório pode ter no máximo 120 caracteres.",
+    });
+    expect(await stored(user.userId)).toEqual({ office: null, crc: null });
+
+    const limit = await save(user.cookie, { office: "a".repeat(120), crc: "1".repeat(20) });
+    expect(limit.statusCode).toBe(200);
+  });
+
+  it("um usuário não altera o perfil de outro: userId no corpo é recusado", async () => {
+    const mine = await signedIn("accountant");
+    const other = await signedIn("accountant");
+    expect((await save(other.cookie, { office: "Do outro", crc: "RJ-9" })).statusCode).toBe(200);
+
+    const forged = await save(mine.cookie, { office: "Invasor", crc: null, userId: other.userId });
+    expect(forged.statusCode).toBe(400);
+    expect(await stored(other.userId)).toEqual({ office: "Do outro", crc: "RJ-9" });
+    expect(await stored(mine.userId)).toEqual({ office: null, crc: null });
+
+    const inUrl = await call(
+      "PATCH",
+      `/api/profile/accountant?userId=${other.userId}`,
+      mine.cookie,
+      {
+        office: "Meu",
+        crc: null,
+      },
+    );
+    expect(inUrl.statusCode).toBe(200);
+    expect(await stored(mine.userId)).toEqual({ office: "Meu", crc: null });
+    expect(await stored(other.userId)).toEqual({ office: "Do outro", crc: "RJ-9" });
+    expect(await accountantProfileOf(mine.cookie)).toEqual({ office: "Meu", crc: null });
+  });
+
+  it("corpo fora do formato → 400, sem gravar", async () => {
+    const user = await signedIn("accountant");
+    for (const body of [{}, { office: "x" }, { office: 1, crc: null }, null]) {
+      const response = await save(user.cookie, body);
+      expect(response.statusCode, JSON.stringify(body)).toBe(400);
+    }
+    expect(await stored(user.userId)).toEqual({ office: null, crc: null });
+  });
+
+  it("sessão restrita (dono sem unidade ativa) recebe 401", async () => {
+    const user = await h.createUser({ password: "senhaForte1", withUnit: false });
+    const cookie = await signIn(user.email, "senhaForte1");
+    expect((await h.me(cookie)).json()).toMatchObject({ access: "restricted" });
+    expect((await save(cookie, { office: "x", crc: null })).statusCode).toBe(401);
+  });
+
+  it("escritório e CRC não vão para o log", async () => {
+    const user = await signedIn("accountant");
+    await save(user.cookie, { office: "Escritório Sigiloso", crc: "CRC-SIGILOSO" });
+    await save(user.cookie, { office: null, crc: "CRC-SIGILOSO-LONGO-DEMAIS" });
+    const logs = h.logLines.join("\n");
+    expect(logs).not.toContain("Sigiloso");
+    expect(logs).not.toContain("CRC-SIGILOSO");
   });
 });
 
@@ -463,6 +612,7 @@ describe("perfil: segurança dos registros", () => {
           service: {
             get: boom,
             updateName: boom,
+            updateAccountant: boom,
             changePassword: boom,
             requestPasswordLink: boom,
             revokeOtherSessions: boom,

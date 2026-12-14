@@ -16,6 +16,7 @@ import { taxSettings } from "../schema/tax";
 import { memberships, tenants, units, users } from "../schema/tenants";
 import type { Database, Transaction } from "./client";
 import { createSignupStore } from "./signup-store";
+import { assertContactUnchanged, ContactChangedError } from "./user-contact";
 import { uuidv7 } from "./uuid";
 
 export interface SignupRepo {
@@ -32,7 +33,8 @@ export interface SignupRepo {
    * "Criar outra empresa" (F1b): a mesma gravação da empresa, na mesma forma de transação, para
    * o usuário da sessão, sem `users` nem `accounts` novos. Grava o celular do usuário quando
    * `phoneE164ToSet` vem preenchido (só se ele ainda não tiver um) e o vínculo de Dono com
-   * `preferred_at = now`.
+   * `preferred_at = now`. Se a conta não tiver mais o contato de `expectedContact`, desfaz tudo
+   * e devolve `contact_changed`.
    */
   createCompany(company: NewCompany): Promise<Result<{ tenantId: string }, CreateCompanyError>>;
 }
@@ -285,6 +287,8 @@ export function createSignupRepo(db: Database, options: SignupRepoOptions = {}):
             },
             options.afterUnitInsert,
           );
+          // Só depois do vínculo: o número no WhatsApp é a identidade do Dono (DD-51 j).
+          await assertContactUnchanged(tx, userId, company.expectedContact);
           await tx.insert(authAudit).values({
             id: uuidv7(),
             userId,
@@ -296,6 +300,7 @@ export function createSignupRepo(db: Database, options: SignupRepoOptions = {}):
           });
         });
       } catch (error) {
+        if (error instanceof ContactChangedError) return err("contact_changed");
         const mapped = mapUniqueViolation(error);
         if (mapped === "cnpj_taken" || mapped === "phone_taken") return err(mapped);
         throw error;

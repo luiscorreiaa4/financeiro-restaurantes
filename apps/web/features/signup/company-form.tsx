@@ -500,14 +500,13 @@ type Props = {
 };
 
 /**
- * "Criar outra empresa" (F1b, RF01): o usuário logado vira Dono de uma empresa nova.
- * Sem e-mail nem senha. O celular só aparece quando a API responde `phone_required`
- * (o `/api/me` não diz se o usuário tem celular).
+ * "Criar outra empresa" (F1b, RF01.Obs4): o usuário logado vira Dono de uma empresa nova.
+ * Sem e-mail nem senha. O celular é sempre pedido: se a conta já tem um, a API só aceita o
+ * mesmo e não conta qual é (DD-51 j).
  */
 export function CompanyForm({ api, onDone }: Props) {
   const [client] = useState<SignupApi>(() => api ?? createSignupApi());
   const [values, setValues] = useState<CompanyValues>(EMPTY_COMPANY);
-  const [needsPhone, setNeedsPhone] = useState(false);
   const [phone, setPhone] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
   const [alert, setAlert] = useState<string | null>(null);
@@ -523,11 +522,8 @@ export function CompanyForm({ api, onDone }: Props) {
 
   /** Mesmas regras do envio, para todos os campos; quem chama escolhe o que mostrar. */
   function validateAll(): FieldErrors {
-    const payload = { owner: needsPhone ? { phone } : {}, ...toCompanyPayload(values) };
-    const local = validateLocally(payload, "existing_user", municipalities.cities);
-    if (needsPhone && phone.trim() === "")
-      local["owner.phone"] = fieldErrorMessage("phone_required");
-    return local;
+    const payload = { owner: { phone }, ...toCompanyPayload(values) };
+    return validateLocally(payload, "existing_user", municipalities.cities);
   }
 
   /** Ao sair do campo: valida só ele (o aceite dos termos só é cobrado no envio). */
@@ -539,7 +535,7 @@ export function CompanyForm({ api, onDone }: Props) {
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     if (pending || done) return;
-    const payload = { owner: needsPhone ? { phone } : {}, ...toCompanyPayload(values) };
+    const payload = { owner: { phone }, ...toCompanyPayload(values) };
     const local = validateAll();
     setErrors(local);
     if (Object.keys(local).length > 0) {
@@ -556,14 +552,9 @@ export function CompanyForm({ api, onDone }: Props) {
       if (onDone) onDone();
       else window.location.assign("/bem-vindo");
     } catch (cause) {
-      const fields = signupFieldErrors(cause);
-      if (fields["owner.phone"]) setNeedsPhone(true);
-      const messages = toFieldMessages(fields);
+      const messages = toFieldMessages(signupFieldErrors(cause));
       const conflict = CONFLICT_FIELDS[signupErrorCode(cause) ?? ""];
-      if (conflict) {
-        messages[conflict.path] = conflict.message;
-        if (conflict.path === "owner.phone") setNeedsPhone(true);
-      }
+      if (conflict) messages[conflict.path] = conflict.message;
       setErrors(messages);
       setAlert(signupErrorMessage(cause));
       focusFirstInvalid();
@@ -579,22 +570,20 @@ export function CompanyForm({ api, onDone }: Props) {
       noValidate
       className="flex w-full max-w-md flex-col gap-6"
     >
-      {needsPhone ? (
-        <fieldset className="flex flex-col gap-4" disabled={pending || done}>
-          <legend className="mb-2 text-base font-semibold">Responsável</legend>
-          <PhoneField
-            id="company-owner-phone"
-            hint="O dono da empresa precisa de um celular para lançar pelo WhatsApp."
-            value={phone}
-            onChange={(v) => {
-              setPhone(v);
-              setErrors((current) => withoutError(current, "owner.phone"));
-            }}
-            onBlur={() => blurPath("owner.phone")}
-            error={errors["owner.phone"]}
-          />
-        </fieldset>
-      ) : null}
+      <fieldset className="flex flex-col gap-4" disabled={pending || done}>
+        <legend className="mb-2 text-base font-semibold">Responsável</legend>
+        <PhoneField
+          id="company-owner-phone"
+          hint="O mesmo celular da sua conta, se já tiver um. É o número que lança pelo WhatsApp."
+          value={phone}
+          onChange={(v) => {
+            setPhone(v);
+            setErrors((current) => withoutError(current, "owner.phone"));
+          }}
+          onBlur={() => blurPath("owner.phone")}
+          error={errors["owner.phone"]}
+        />
+      </fieldset>
 
       <CompanyFields
         idPrefix="company"

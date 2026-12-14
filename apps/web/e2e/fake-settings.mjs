@@ -336,6 +336,32 @@ function supplierSeed() {
   );
 }
 
+// Contadores (F13a): um ativo e um revogado.
+function accountantSeed() {
+  return [
+    {
+      membershipId: fixedId(1090),
+      name: "Carla Contadora",
+      email: "carla@escritorio.dev",
+      office: "Escritório Central",
+      crc: "SP-123456",
+      status: "active",
+      invitedAt: FIXED_TIME,
+      payrollNoticeAcceptedAt: FIXED_TIME,
+    },
+    {
+      membershipId: fixedId(1091),
+      name: "Davi Contador",
+      email: "davi@escritorio.dev",
+      office: null,
+      crc: null,
+      status: "deactivated",
+      invitedAt: FIXED_TIME,
+      payrollNoticeAcceptedAt: null,
+    },
+  ];
+}
+
 function stateOf(company) {
   if (!stateByTenant.has(company.tenantId)) {
     const units = unitSeed(company);
@@ -344,6 +370,7 @@ function stateOf(company) {
       salesChannels: channelSeed(),
       units,
       members: memberSeed(units),
+      accountants: accountantSeed(),
       categories: categorySeed(),
       suppliers: supplierSeed(),
       reapplications: [],
@@ -715,6 +742,61 @@ function answerMembers(method, id, action, searchParams, input, company) {
   return patchMember(s, id, input);
 }
 
+// Como a API real: o e-mail só vai para o dono, e escritório e CRC só com o vínculo ativo.
+function publicAccountant(a, owner) {
+  const active = a.status === "active";
+  return {
+    ...a,
+    email: owner ? a.email : null,
+    office: active ? a.office : null,
+    crc: active ? a.crc : null,
+  };
+}
+
+const payrollNoticeRequired = { status: 422, body: { code: "payroll_notice_required" } };
+
+function answerAccountants(method, id, action, input, company) {
+  if (method === "GET" && id) return notFound;
+  if (method !== "GET" && method !== "POST") return notFound;
+  if (method === "POST" && id && !action) return notFound;
+  const denied = gateFor(company, method !== "GET");
+  if (denied) return denied;
+
+  const s = stateOf(company);
+  const owner = company.role === "owner";
+  if (method === "GET") return ok({ items: s.accountants.map((a) => publicAccountant(a, owner)) });
+
+  if (!id) {
+    if (input.acceptedPayrollNotice !== true) return payrollNoticeRequired;
+    const email = String(input.email ?? "")
+      .trim()
+      .toLowerCase();
+    if (s.accountants.some((a) => a.email === email)) return alreadyMember;
+    const item = {
+      membershipId: nextId(s),
+      name: String(input.name ?? "").trim(),
+      email,
+      office: null,
+      crc: null,
+      status: "invited",
+      invitedAt: FIXED_TIME,
+      payrollNoticeAcceptedAt: FIXED_TIME,
+    };
+    s.accountants.push(item);
+    return created({ item: publicAccountant(item, true) });
+  }
+
+  const item = s.accountants.find((a) => a.membershipId === id);
+  if (!item) return notFound;
+  if (action === "revoke") item.status = "deactivated";
+  else {
+    if (input.acceptedPayrollNotice !== true) return payrollNoticeRequired;
+    if (item.status === "deactivated") item.status = "invited";
+    item.payrollNoticeAcceptedAt = FIXED_TIME;
+  }
+  return ok({ item: publicAccountant(item, true) });
+}
+
 function answerRestricted(method, pathname) {
   if (method === "GET" && pathname === "/api/restricted/units") return ok({ units: [] });
   return notFound;
@@ -1063,6 +1145,13 @@ export function answerSettings(method, url, body, company) {
   if (memberMatch) {
     const [, memberId, memberAction] = memberMatch;
     return answerMembers(method, memberId, memberAction, searchParams, input, company);
+  }
+
+  const accountantMatch =
+    /^\/api\/settings\/accountants(?:\/([^/]+)(?:\/(revoke|reactivate))?)?$/.exec(pathname);
+  if (accountantMatch) {
+    const [, accountantId, accountantAction] = accountantMatch;
+    return answerAccountants(method, accountantId, accountantAction, input, company);
   }
 
   const categoryMatch = /^\/api\/settings\/categories(?:\/([^/]+))?$/.exec(pathname);

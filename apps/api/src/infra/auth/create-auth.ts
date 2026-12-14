@@ -372,6 +372,17 @@ export function createAuth(deps: CreateAuthDeps) {
         const audit = { emailHash, ip: ipOf(ctx.headers), userAgent: uaOf(ctx.headers) };
         const signedInUserId = ctx.context.newSession?.user.id;
 
+        // O e-mail foi trocado enquanto o login conferia a credencial antiga (DD-51 i): a sessão
+        // recém-criada é apagada e a resposta vira a de credencial errada.
+        if (
+          !failed &&
+          signedInUserId !== undefined &&
+          !(await store.confirmEmailUnchanged(signedInUserId, email))
+        ) {
+          await store.recordAudit({ event: "login_failed", userId: signedInUserId, ...audit });
+          throw ctx.path === PASSWORD_SIGN_IN ? invalidPassword() : invalidOtp();
+        }
+
         if (ctx.path === PASSWORD_SIGN_IN) {
           const attempt = ctx.headers?.get(ATTEMPT_HEADER);
           // E-mail desconhecido já foi auditado na entrada; sem marca, o `before` não contou.
@@ -517,6 +528,8 @@ export function createAuthGateway(
         // Só o link mais recente vale (RF03.R2, DD-30): os anteriores deste usuário morrem aqui.
         await store.deleteResetTokens(user.id);
         await auth.api.requestPasswordReset({ body: { email: input.email } });
+        // E-mail trocado no meio do pedido: o link recém-gravado não pode ficar (DD-51 i).
+        await store.confirmEmailUnchanged(user.id, input.email);
       });
     },
 

@@ -48,6 +48,12 @@ function setup(
         audits.push({ event: event.event, ...(event.ip ? { ip: event.ip } : {}) });
       },
     },
+    accountantProfiles: {
+      readAccountantProfile: async () => null,
+      updateAccountantProfile: async () => {
+        calls.push("updateAccountantProfile");
+      },
+    },
     gateway: {
       hashPassword: async (password) => `hash(${password})`,
       verifyPassword: async ({ hash: stored, password }) => stored === `hash(${password})`,
@@ -75,6 +81,7 @@ describe("serviço de perfil", () => {
       name: "Maria",
       email: "Maria@Ex.com",
       hasPassword: true,
+      accountantProfile: null,
       sessions: [
         { device: "Navegador desconhecido", lastUsedAt: NOW.toISOString(), current: true },
         { device: "Safari no iPhone", lastUsedAt: NOW.toISOString(), current: false },

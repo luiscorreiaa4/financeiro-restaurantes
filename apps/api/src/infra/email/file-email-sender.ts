@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { AccessCodeMessage, EmailSender } from "@app/core";
 import { uuidv7 } from "@app/db";
 import {
+  accountantInviteText,
   accountExistsText,
   memberInviteText,
   passwordChangedText,
@@ -55,6 +56,17 @@ export function createFileEmailSender(dir: string): EmailSender {
             loginUrl: message.loginUrl,
             text: memberInviteText(message.tenantName, message.loginUrl),
           },
+          null,
+          2,
+        ),
+      );
+    },
+    async sendAccountantInvite(message) {
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, `${Date.now()}-${uuidv7()}.json`),
+        JSON.stringify(
+          { to: message.to, loginUrl: message.loginUrl, text: accountantInviteText(message) },
           null,
           2,
         ),

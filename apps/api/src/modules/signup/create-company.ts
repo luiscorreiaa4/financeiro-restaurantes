@@ -4,6 +4,7 @@ import {
   err,
   LEGAL_VERSIONS,
   type NewCompany,
+  normalizeBrazilianPhone,
   ok,
   type Result,
   type SignupFieldErrors,
@@ -31,7 +32,7 @@ export interface CreateCompanyInput {
   /** Usuário e e-mail da sessão já validada. */
   readonly userId: string;
   readonly email: string;
-  /** Corpo: `owner` (só `phone`, opcional), `company`, `unit`, `terms`. */
+  /** Corpo: `owner` (só `phone`, obrigatório), `company`, `unit`, `terms`. */
   readonly form: Record<string, unknown>;
   readonly ip: string | undefined;
   readonly userAgent: string | undefined;
@@ -39,16 +40,23 @@ export interface CreateCompanyInput {
 
 export type CreateCompanyFailure =
   | { readonly kind: "invalid_fields"; readonly fields: SignupFieldErrors }
-  | { readonly kind: CreateCompanyError };
+  | { readonly kind: Exclude<CreateCompanyError, "contact_changed"> };
 
 export type CreateCompany = (
   input: CreateCompanyInput,
 ) => Promise<Result<{ tenantId: string }, CreateCompanyFailure>>;
 
+/** A recusa não leva o número gravado (DD-51 j). */
+const phoneMismatch = (): CreateCompanyFailure => ({
+  kind: "invalid_fields",
+  fields: { "owner.phone": "phone_mismatch" },
+});
+
 /**
- * `POST /api/companies` ("Criar outra empresa", F1b, RF01): o usuário logado vira Dono de uma
- * empresa nova. O Dono precisa de celular: quem não tem (contador, DD-20) informa no formulário
- * e ele é gravado; quem já tem mantém o seu.
+ * `POST /api/companies` ("Criar outra empresa", F1b, RF01.Obs4): o usuário logado vira Dono de
+ * uma empresa nova. O celular é sempre pedido. Quem não tem (contador, DD-20) fica com o
+ * digitado; quem já tem precisa digitar o mesmo, porque ele pode ter sido cadastrado por outro
+ * Dono e é a identidade no WhatsApp (DD-51 j).
  */
 export function createCreateCompany(deps: CreateCompanyDeps): CreateCompany {
   return async (input) => {
@@ -58,16 +66,24 @@ export function createCreateCompany(deps: CreateCompanyDeps): CreateCompany {
     if (!validated.ok) return err({ kind: "invalid_fields", fields: validated.error });
     const form = validated.value;
 
-    const currentPhone = await deps.users.findUserPhone(input.userId);
-    if (currentPhone === null && form.owner.phoneE164 === null) {
+    // O core já exige o celular neste modo; aqui é só para o tipo, e falha fechado.
+    const phone = normalizeBrazilianPhone(form.owner.phoneE164 ?? "");
+    if (!phone.ok) {
       return err({ kind: "invalid_fields", fields: { "owner.phone": "phone_required" } });
+    }
+    const { lookupCandidates } = phone.value;
+
+    const currentPhone = await deps.users.findUserPhone(input.userId);
+    if (currentPhone !== null && !lookupCandidates.includes(currentPhone)) {
+      return err(phoneMismatch());
     }
 
     const now = deps.clock.now();
     const created = await deps.repo.createCompany({
       input: form,
       userId: input.userId,
-      phoneE164ToSet: currentPhone === null ? form.owner.phoneE164 : null,
+      phoneE164ToSet: currentPhone === null ? phone.value.e164 : null,
+      expectedContact: { email: input.email, phones: lookupCandidates },
       ids: { tenantId: deps.newId(), unitId: deps.newId(), membershipId: deps.newId() },
       now,
       trialEndsAt: new Date(now.getTime() + TRIAL_DAYS * DAY_MS),
@@ -77,7 +93,9 @@ export function createCreateCompany(deps: CreateCompanyDeps): CreateCompany {
       ip: input.ip,
       userAgent: input.userAgent,
     });
-    if (!created.ok) return err({ kind: created.error });
+    if (!created.ok) {
+      return err(created.error === "contact_changed" ? phoneMismatch() : { kind: created.error });
+    }
     return ok({ tenantId: created.value.tenantId });
   };
 }

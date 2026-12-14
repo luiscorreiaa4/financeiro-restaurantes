@@ -61,6 +61,7 @@ function profileOf(req) {
       name: "Dono Demo",
       email: "dono@demo.dev",
       password: FIXED_PASSWORD,
+      accountantProfile: { office: null, crc: null },
       sessions: [
         { device: "Chrome no Android", lastUsedAt: "2026-11-09T15:30:00.000Z", current: true },
         { device: "Safari no iPhone", lastUsedAt: "2026-11-08T10:00:00.000Z", current: false },
@@ -157,6 +158,7 @@ function company(tenantId, name, role, units, extra = {}) {
   return {
     tenantId,
     name,
+    cnpj: extra.cnpj ?? null,
     role,
     accountStatus: extra.accountStatus ?? "active",
     allUnits,
@@ -179,7 +181,10 @@ const PERSONAS = {
     company(T1, "Bistrô Demo", "manager", [MATRIZ, FILIAL], { allUnits: false, unitIds: [U1, U2] }),
   ],
   staff: [company(T1, "Bistrô Demo", "staff", [MATRIZ], { allUnits: false, unitIds: [U1] })],
-  accountant: [company(T1, "Bistrô Demo", "accountant", [MATRIZ, FILIAL])],
+  accountant: [
+    company(T1, "Bistrô Demo", "accountant", [MATRIZ, FILIAL], { cnpj: "12345678000190" }),
+    company(T2, "Pizzaria Sul", "accountant", [CENTRO], { cnpj: "98765432000110" }),
+  ],
   readonly: [company(T1, "Bistrô Demo", "owner", [MATRIZ], { accountStatus: "read_only" })],
 };
 const DEFAULT_PERSONA = [company(T1, "Bistrô Demo", "owner", [MATRIZ])];
@@ -285,6 +290,7 @@ function meBody(req) {
     companies: companies.map((c) => ({
       tenantId: c.tenantId,
       name: c.name,
+      cnpj: c.cnpj,
       role: c.role,
       accountStatus: c.accountStatus,
       startUnitId: c.startUnitId,
@@ -513,14 +519,24 @@ createServer(async (req, res) => {
   if (url?.startsWith("/api/profile")) {
     if (!hasFullSession(req)) return send(res, 401, UNAUTHORIZED);
     const profile = profileOf(req);
+    const isAccountant = personaCompanies(req).some((c) => c.role === "accountant");
+    const profileBody = () => ({
+      name: profile.name,
+      email: profile.email,
+      hasPassword: true,
+      accountantProfile: isAccountant ? profile.accountantProfile : null,
+      sessions: profile.sessions,
+    });
 
     if (method === "GET" && url === "/api/profile") {
-      return send(res, 200, {
-        name: profile.name,
-        email: profile.email,
-        hasPassword: true,
-        sessions: profile.sessions,
-      });
+      return send(res, 200, profileBody());
+    }
+
+    if (method === "PATCH" && url === "/api/profile/accountant") {
+      if (!isAccountant) return send(res, 403, { code: "not_accountant" });
+      const body = await readJson(req);
+      profile.accountantProfile = { office: body.office ?? null, crc: body.crc ?? null };
+      return send(res, 200, profileBody());
     }
 
     if (method === "PATCH" && url === "/api/profile/name") {
@@ -584,6 +600,14 @@ createServer(async (req, res) => {
     }
     if (url === "/api/signup" && body.receipt !== "comprovante-falso") {
       return send(res, 401, { code: "RECEIPT_INVALID" });
+    }
+    // "Criar outra empresa" sempre pede o celular (DD-51 j). A conferência com o da conta é da API.
+    if (url === "/api/companies" && !body.owner?.phone) {
+      return send(res, 400, {
+        code: "INVALID_FIELDS",
+        message: "Confira os campos marcados.",
+        fields: { "owner.phone": "phone_required" },
+      });
     }
     const cnpj = body.company?.cnpj ?? "";
     if (cnpj.trim() !== "" && !isValidCnpj(cnpj)) {

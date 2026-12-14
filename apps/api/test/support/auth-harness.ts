@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import {
+  createAccessRepo,
+  createAccountantProfileRepo,
   createAuthStore,
   createCatalogSettingsRepo,
   createCategoriesSettingsRepo,
@@ -160,7 +162,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
   const panel = {
     checkSession,
     checkEntry,
-    access: createPanelAccessStore(createDatabase(authPool)),
+    access: createPanelAccessStore(createDatabase(authPool), createDatabase(appPool)),
     appDb: createDatabase(appPool),
     secure: true,
   };
@@ -178,7 +180,14 @@ export async function startAuthHarness(): Promise<AuthHarness> {
       },
       profile: {
         checkSession,
-        service: createProfileService({ store, gateway, email, background: tasks, clock }),
+        service: createProfileService({
+          store,
+          accountantProfiles: createAccountantProfileRepo(createDatabase(authPool)),
+          gateway,
+          email,
+          background: tasks,
+          clock,
+        }),
       },
       panel,
       entries: { ...panel, clock, store: createEntryStore(panel.appDb), newId: uuidv7 },
@@ -196,6 +205,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
         clock,
         newId: uuidv7,
         members: createMembersRepo(panel.appDb),
+        accountants: createAccessRepo(panel.appDb),
         directory: createMemberDirectory(createDatabase(authPool)),
         productPhoneE164: PRODUCT_PHONE,
         email,
@@ -376,6 +386,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
       (email.sentLinks as unknown[]).length = 0;
       (email.sentNotices as unknown[]).length = 0;
       (email.sentInvites as unknown[]).length = 0;
+      (email.sentAccountantInvites as unknown[]).length = 0;
       ipCounter += 1;
     },
     async stop() {

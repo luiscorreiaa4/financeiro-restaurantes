@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { z } from "zod";
+import { startsAtCompanyList } from "@/features/companies/filter-companies";
 import { browserApi } from "@/lib/api/browser-client";
 import type { ApiClient } from "@/lib/api/client";
 import { type FullMe, meSchema } from "@/lib/api/me-contract";
@@ -50,8 +51,15 @@ export function SessionKeeper({ me, api, nav }: { me: FullMe; api?: ApiClient; n
       } catch {
         return;
       }
+      // Contador de várias empresas que entra pelo início escolhe a empresa primeiro (RF36.R4). A
+      // decisão mora aqui porque a casca só mostra a página depois desta gravação: um redirect na
+      // página `/` nunca chegaria ao navegador.
+      const toList = navigation.pathname === "/" && startsAtCompanyList(me.companies);
+      const target = toList ? "/empresas" : navigation.pathname;
       if (me.contextSource === "invalid_cookie") {
-        navigation.assign(`${navigation.pathname}?aviso=acesso-removido`);
+        navigation.assign(`${target}?aviso=acesso-removido`);
+      } else if (toList) {
+        navigation.assign(target);
       } else {
         navigation.reload();
       }

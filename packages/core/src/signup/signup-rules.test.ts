@@ -121,13 +121,20 @@ describe("validateSignupInput", () => {
     expect(res.ok && res.value.unit.city).toBe("Qualquer");
   });
   it("existing_user mode ignores owner name and password", () => {
-    const res = run((r) => ({ ...r, owner: { name: "123", password: "1" } }), "existing_user");
+    const res = run(
+      (r) => ({ ...r, owner: { name: "123", password: "1", phone: "82 9658-5647" } }),
+      "existing_user",
+    );
     expect(res.ok).toBe(true);
-    if (res.ok) expect(res.value.owner).toEqual({ name: null, phoneE164: null, password: null });
+    if (res.ok) {
+      expect(res.value.owner).toEqual({ name: null, phoneE164: "+5582996585647", password: null });
+    }
   });
-  it("existing_user mode validates optional phone", () => {
-    const good = run((r) => ({ ...r, owner: { phone: "82 9658-5647" } }), "existing_user");
-    expect(good.ok && good.value.owner.phoneE164).toBe("+5582996585647");
+  it("em 'Criar outra empresa' o celular é sempre obrigatório (DD-51 j)", () => {
+    for (const owner of [{}, { phone: "" }, { phone: "   " }]) {
+      const res = run((r) => ({ ...r, owner }), "existing_user");
+      expect(errs(res)["owner.phone"]).toBe("phone_required");
+    }
     const bad = run((r) => ({ ...r, owner: { phone: "1" } }), "existing_user");
     expect(errs(bad)["owner.phone"]).toBe("phone_invalid");
   });

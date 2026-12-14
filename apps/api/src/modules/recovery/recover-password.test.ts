@@ -22,6 +22,7 @@ function setup(
     resetError?: unknown;
     deleteError?: unknown;
     auditError?: unknown;
+    emailChanged?: boolean;
   } = {},
 ) {
   const calls: string[] = [];
@@ -54,6 +55,10 @@ function setup(
       },
       updatePasswordState: async (_u: string, state: unknown) => {
         calls.push(`state:${JSON.stringify(state)}`);
+      },
+      confirmEmailUnchanged: async () => {
+        calls.push("confirmEmail");
+        return options.emailChanged !== true;
       },
       recordAudit: async (event: unknown) => {
         calls.push("audit");
@@ -112,6 +117,8 @@ describe("recuperar senha pelo link: ordem das etapas (RF03)", () => {
       "deleteSessions:null",
       'state:{"failedAttempts":0,"lockedUntil":null}',
       "reset",
+      // O e-mail não pode ter mudado no meio (DD-51 i).
+      "confirmEmail",
       // Revoga de novo: fecha a janela de uma sessão aberta entre a revogação e a troca.
       "deleteSessions:null",
       "audit",
@@ -122,6 +129,13 @@ describe("recuperar senha pelo link: ordem das etapas (RF03)", () => {
     expect(t.notices).toHaveLength(0);
     await t.tasks[0]?.();
     expect(t.notices).toEqual([{ to: "dona1@ex.com", kind: "password-changed", at: NOW }]);
+  });
+
+  it("e-mail trocado durante a redefinição: INVALID_TOKEN, sem auditoria nem aviso", async () => {
+    const t = setup({ emailChanged: true });
+    expect(await codeOf(t.recover(input))).toBe("INVALID_TOKEN");
+    expect(t.audits).toHaveLength(0);
+    expect(t.tasks).toHaveLength(0);
   });
 
   it("token vazio ou link desconhecido/vencido: INVALID_TOKEN sem consultar o usuário", async () => {

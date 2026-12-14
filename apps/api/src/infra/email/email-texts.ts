@@ -1,3 +1,5 @@
+import type { AccountantInviteMessage } from "@app/core";
+
 /**
  * Texto do aviso do autocadastro para quem já tem conta (F1b, RF01, RF02.R1). O link vem da
  * configuração de URL pública (`APP_URL`), nunca do corpo da requisição.
@@ -38,4 +40,14 @@ export function passwordChangedText(at: Date): string {
 /** Convite do colaborador com acesso ao painel (RF05.Obs2). O link vem da configuração (`APP_URL`). */
 export function memberInviteText(tenantName: string, loginUrl: string): string {
   return `Você foi convidado(a) para acessar o painel financeiro de ${tenantName}. Entre em ${loginUrl} com este e-mail: o código de acesso chega por aqui. Se não esperava este convite, ignore a mensagem.`;
+}
+
+/**
+ * Convite do contador (RF36.CA03, DD-04): diz que o acesso inclui a folha. O texto é o mesmo
+ * quer o e-mail já tenha conta, quer não.
+ */
+export function accountantInviteText(
+  message: Pick<AccountantInviteMessage, "inviterName" | "tenantName" | "loginUrl">,
+): string {
+  return `${message.inviterName} convidou você como contador(a) de ${message.tenantName}. O acesso é de leitura e inclui a folha de pagamento. Entre em ${message.loginUrl} com este e-mail: o código de acesso chega por aqui. Se não esperava este convite, ignore a mensagem.`;
 }

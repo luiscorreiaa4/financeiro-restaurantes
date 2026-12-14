@@ -230,7 +230,7 @@ function workers() {
   const base = {
     imports: createImportRepo(appDb),
     store: createEntryStore(appDb),
-    access: createPanelAccessStore(createDatabase(h.authPool)),
+    access: createPanelAccessStore(createDatabase(h.authPool), appDb),
     clock: createSystemClock(),
     newId: uuidv7,
     logger: { info: () => {}, warn: () => {}, error: () => {} },
