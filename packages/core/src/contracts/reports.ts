@@ -22,6 +22,11 @@ export const indicatorSchema = z
   })
   .strict();
 
+// Estimativa de imposto (RF39). A F12b troca o schema aqui e o resumo e a DRE o acompanham.
+const estimatedTaxSchema = z
+  .object({ amountCents: z.int(), revenueSharePermille: z.int().nullable() })
+  .strict();
+
 export const dashboardSummarySchema = z
   .object({
     period: periodSchema,
@@ -47,10 +52,7 @@ export const dashboardSummarySchema = z
         breakEven: indicatorSchema,
       })
       .strict(),
-    estimatedTax: z
-      .object({ amountCents: z.int(), revenueSharePermille: z.int().nullable() })
-      .strict()
-      .optional(),
+    estimatedTax: estimatedTaxSchema.optional(),
   })
   .strict();
 
@@ -123,6 +125,103 @@ export const breakdownReportSchema = z
     ),
   })
   .strict();
+
+// DRE gerencial (RF28, F12). Nenhum campo carrega nome de categoria restrita (DD-41).
+const dreChangeSchema = z
+  .object({
+    changePermille: z.int().nullable(),
+    direction: z.enum(["up", "down", "flat"]).nullable(),
+  })
+  .strict();
+
+export interface DreLine {
+  key: string;
+  label: string;
+  kind: "line" | "subtotal" | "informative" | "restricted";
+  level: 0 | 1;
+  amountCents: number;
+  revenueSharePermille: number | null;
+  previousAmountCents: number | null;
+  change: { changePermille: number | null; direction: "up" | "down" | "flat" | null };
+  children?: DreLine[] | undefined;
+}
+
+/** Rótulos fixos das linhas restritas (RF28.Obs4, DD-41): o contrato recusa qualquer outro texto. */
+export const DRE_RESTRICTED_PAYROLL_LABEL = "Pessoal (restrito)";
+export const DRE_RESTRICTED_DEDUCTION_LABEL = "Dedução (restrita)";
+
+const DRE_MONTH_REGEX = /^(19|20)\d{2}-(0[1-9]|1[0-2])$/;
+
+export const dreLineSchema: z.ZodType<DreLine> = z.lazy(() =>
+  z
+    .object({
+      key: z.string(),
+      label: z.string(),
+      kind: z.enum(["line", "subtotal", "informative", "restricted"]),
+      level: z.union([z.literal(0), z.literal(1)]),
+      amountCents: z.int(),
+      revenueSharePermille: z.int().nullable(),
+      previousAmountCents: z.int().nullable(),
+      change: dreChangeSchema,
+      children: z.array(dreLineSchema).optional(),
+    })
+    .strict()
+    .superRefine((line, ctx) => {
+      if (line.kind === "restricted") {
+        if (line.children !== undefined) {
+          ctx.addIssue({ code: "custom", path: ["children"], message: "restricted_has_children" });
+        }
+        if (
+          line.label !== DRE_RESTRICTED_PAYROLL_LABEL &&
+          line.label !== DRE_RESTRICTED_DEDUCTION_LABEL
+        ) {
+          ctx.addIssue({ code: "custom", path: ["label"], message: "restricted_label" });
+        }
+      }
+      if (line.children !== undefined) {
+        if (line.level !== 0) {
+          ctx.addIssue({ code: "custom", path: ["children"], message: "children_only_level_0" });
+        }
+        if (line.children.some((child) => child.level !== 1)) {
+          ctx.addIssue({ code: "custom", path: ["children"], message: "child_level_1" });
+        }
+      }
+    }),
+);
+
+export const DRE_DETAILS = ["groups", "categories"] as const;
+
+export const dreReportSchema = z
+  .object({
+    month: z.string().regex(DRE_MONTH_REGEX),
+    detail: z.enum(DRE_DETAILS),
+    isEmpty: z.boolean(),
+    lines: z.array(dreLineSchema),
+    recurringMissing: z.array(
+      z
+        .object({ label: z.string(), restricted: z.boolean() })
+        .strict()
+        .refine((item) => !item.restricted || item.label === DRE_RESTRICTED_PAYROLL_LABEL, {
+          path: ["label"],
+          message: "restricted_label",
+        }),
+    ),
+    // Só existe com o RF39 ligado; a chave some quando desligado (RF39.CA01).
+    estimatedTax: estimatedTaxSchema.optional(),
+  })
+  .strict();
+
+export const dreQuerySchema = z
+  .object({
+    month: z.string().regex(DRE_MONTH_REGEX),
+    unitIds: queryList(idSchema),
+    detail: z.enum(DRE_DETAILS).default("groups"),
+  })
+  .strict();
+
+export type DreReport = z.infer<typeof dreReportSchema>;
+export type DreDetail = (typeof DRE_DETAILS)[number];
+export type DreQuery = z.infer<typeof dreQuerySchema>;
 
 export type Indicator = z.infer<typeof indicatorSchema>;
 export type DashboardSummary = z.infer<typeof dashboardSummarySchema>;
