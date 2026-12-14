@@ -8,7 +8,12 @@ import {
 } from "@app/core";
 import { z } from "zod";
 import { llmUsageRecord } from "../pricing";
-import { buildQuerySystem, buildQueryUserText, QUERY_TOOLS } from "../query/query-prompt";
+import {
+  buildQuerySystem,
+  buildQueryUserText,
+  fromToolInput,
+  QUERY_TOOLS,
+} from "../query/query-prompt";
 import type { LlmClient } from "./llm-client";
 
 export interface ClaudeQueryInterpreterDeps {
@@ -69,7 +74,7 @@ export function createClaudeQueryInterpreter(deps: ClaudeQueryInterpreterDeps): 
       }
       if (isQueryTool(tool)) {
         const parsed = WhatsappQuerySchema.safeParse({
-          ...(typeof response.input === "object" && response.input !== null ? response.input : {}),
+          ...fromToolInput(response.input),
           query: QUERY_BY_TOOL[tool],
         });
         if (!parsed.success) {
