@@ -87,12 +87,13 @@ test("no desktop o botão padrão continua com 32 px e o pequeno com 28 px", asy
   await page.goto("/lancamentos?from=2026-10-01&to=2026-11-30");
   const novo = page.getByRole("link", { name: "Novo lançamento" }).first();
   await expect(novo).toBeVisible();
-  expect((await novo.boundingBox())?.height).toBe(28); // size="sm"
+  // A altura é lida em espera: logo depois da hidratação o conteúdo ainda pode estar oculto por um instante.
+  await expect.poll(async () => (await novo.boundingBox())?.height).toBe(28); // size="sm"
 
   await page.goto("/lancamentos/novo");
   const salvar = page.getByRole("button", { name: "Salvar", exact: true });
   await expect(salvar).toBeVisible();
-  expect((await salvar.boundingBox())?.height).toBe(32); // size="default"
+  await expect.poll(async () => (await salvar.boundingBox())?.height).toBe(32); // size="default"
 });
 
 // Diálogos com grade de colunas (suspeitos da T8): abertos no celular, sem rolagem interna na

@@ -2,6 +2,7 @@
 import { createServer } from "node:http";
 import { answerEntries, resetEntries } from "./fake-entries.mjs";
 import { answerExports, resetExports } from "./fake-exports.mjs";
+import { answerImports, lastUploadBytes, resetImports } from "./fake-imports.mjs";
 import { answerReports } from "./fake-reports.mjs";
 import { answerSettings, createdUnits, resetSettings } from "./fake-settings.mjs";
 
@@ -88,6 +89,15 @@ function passwordProblem(password) {
   return null;
 }
 
+/** Corpo bruto da requisição (o arquivo enviado em POST /api/imports). */
+function readRaw(req) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+  });
+}
+
 function readJson(req) {
   return new Promise((resolve) => {
     let raw = "";
@@ -122,6 +132,8 @@ const ACTIONS_BY_ROLE = {
     "report:view",
     "export:data",
     "export:full",
+    "import:data",
+    "fiscal:send_xml",
     "catalog:view",
     "catalog:manage",
     "supplier:view",
@@ -135,13 +147,15 @@ const ACTIONS_BY_ROLE = {
     "entry:create",
     "entry:restore",
     "report:view",
+    "import:data",
+    "fiscal:send_xml",
     "catalog:view",
     "supplier:view",
     "supplier:manage",
     "user:view",
     "panel:access",
   ],
-  staff: ["entry:view", "entry:create", "entry:restore", "panel:access"],
+  staff: ["entry:view", "entry:create", "entry:restore", "fiscal:send_xml", "panel:access"],
   accountant: [
     "entry:view",
     "report:view",
@@ -421,6 +435,25 @@ createServer(async (req, res) => {
     return send(res, answer.status, answer.body);
   }
 
+  // Importações (F13b, RF35, RF31): mesmas checagens de sessão e contexto. O envio do arquivo chega
+  // como corpo bruto (`application/octet-stream`); o resto, como JSON.
+  if (pathname.startsWith("/api/imports")) {
+    const isUpload = method === "POST" && pathname === "/api/imports";
+    const body = isUpload ? await readRaw(req) : method === "GET" ? {} : await readJson(req);
+    if (!hasFullSession(req)) return send(res, 401, UNAUTHORIZED);
+    const { company, unitId, source } = resolveContext(req);
+    if (source === "invalid_cookie") return send(res, 403, { code: "context_invalid" });
+    if (req.headers["x-context"] !== `${company.tenantId}.${unitId}`) {
+      return send(res, 409, { code: "context_changed" });
+    }
+    const requestId = req.headers["x-client-request-id"];
+    const answer = answerImports(method, url, body, {
+      role: company.role,
+      requestId: typeof requestId === "string" ? requestId : undefined,
+    });
+    return send(res, answer.status, answer.body);
+  }
+
   // Configurações (F6a, RF05, RF08, RF09): mesmas checagens de sessão e contexto das exportações.
   if (pathname.startsWith("/api/settings")) {
     const body = method === "GET" ? {} : await readJson(req);
@@ -441,10 +474,16 @@ createServer(async (req, res) => {
     return send(res, answer.status, answer.body);
   }
 
+  // Rota de teste: quantos bytes chegaram no último envio de arquivo (o proxy do Next não pode cortar).
+  if (method === "GET" && url === "/__imports/last-upload-bytes") {
+    return send(res, 200, { bytes: lastUploadBytes() });
+  }
+
   // Rota de teste: volta os lançamentos, os fornecedores, as exportações e as configurações ao estado inicial.
   if (method === "POST" && url === "/__reset") {
     resetEntries();
     resetExports();
+    resetImports();
     resetSettings();
     res.statusCode = 204;
     return res.end();

@@ -8,6 +8,9 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ExportButton } from "@/features/exports/export-dialog";
 import type { ExportsScope } from "@/features/exports/use-exports";
+import { NfeUploadButton } from "@/features/imports/nfe-upload-dialog";
+import type { UnitOption } from "@/features/imports/upload-form";
+import type { ImportsScope } from "@/features/imports/use-imports";
 import { BatchBar } from "./batch-bar";
 import { EntriesTable } from "./entries-table";
 import { EntryCard } from "./entry-card";
@@ -34,6 +37,7 @@ export function EntriesView({
   canCreate = false,
   exportScope,
   canExportFull = false,
+  xmlUpload,
 }: {
   today: string;
   role: string;
@@ -45,6 +49,8 @@ export function EntriesView({
   exportScope?: ExportsScope;
   /** Só o dono (`export:full`) vê o conteúdo COMPLETO no diálogo (RF29.R3). */
   canExportFull?: boolean;
+  /** Só quem pode enviar XML (`fiscal:send_xml`, conta gravável) recebe isto, e com isso o botão (RF31). */
+  xmlUpload?: { scope: ImportsScope; units: readonly UnitOption[]; defaultUnitId: string };
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -107,6 +113,7 @@ export function EntriesView({
               Lixeira
             </Link>
           )}
+          {xmlUpload && <NfeUploadButton {...xmlUpload} />}
           {exportScope && (
             <ExportButton scope={exportScope} query={query} canFull={canExportFull} />
           )}

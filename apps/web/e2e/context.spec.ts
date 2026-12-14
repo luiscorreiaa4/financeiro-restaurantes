@@ -103,11 +103,18 @@ test("o cookie fr_ctx existe depois de abrir a casca (o rewrite repassa o Set-Co
 const MENU = [
   {
     persona: "default",
-    links: ["Lançamentos", "Dashboard", "Exportações", "Configurações", "Criar outra empresa"],
+    links: [
+      "Lançamentos",
+      "Dashboard",
+      "Exportações",
+      "Importações",
+      "Configurações",
+      "Criar outra empresa",
+    ],
   },
   {
     persona: "manager",
-    links: ["Lançamentos", "Dashboard", "Configurações", "Criar outra empresa"],
+    links: ["Lançamentos", "Dashboard", "Importações", "Configurações", "Criar outra empresa"],
   },
   { persona: "staff", links: ["Lançamentos", "Criar outra empresa"] },
   {

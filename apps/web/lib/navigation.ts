@@ -11,6 +11,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/lancamentos", label: "Lançamentos", action: "entry:view" },
   { href: "/dashboard", label: "Dashboard", action: "report:view" },
   { href: "/exportacoes", label: "Exportações", action: "export:data" },
+  { href: "/importacoes", label: "Importações", action: "import:data" },
   { href: "/configuracoes", label: "Configurações", action: "catalog:view" },
   // F1b: o usuário logado vira Dono de uma empresa nova (POST /api/companies).
   { href: "/nova-empresa", label: "Criar outra empresa" },

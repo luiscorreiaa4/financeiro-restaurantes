@@ -2,7 +2,7 @@
 // `lib/routes-list.test.ts` (Vitest) compara esta lista com as `page.tsx` de `app/(app)/` no disco:
 // página nova sem entrada aqui faz aquele teste falhar. Segmento dinâmico entra com o mesmo
 // colchete do disco (ex.: `/lancamentos/[id]`); o E2E troca `[id]` por um valor de exemplo
-// (`concreteRoute`). Hoje não há rota dinâmica em `(app)`.
+// (`concreteRoute`). Hoje a única rota dinâmica em `(app)` é `/importacoes/[id]`.
 export const APP_ROUTES = [
   "/",
   "/bem-vindo",
@@ -17,6 +17,9 @@ export const APP_ROUTES = [
   "/dashboard",
   "/empresas",
   "/exportacoes",
+  "/importacoes",
+  "/importacoes/[id]",
+  "/importacoes/nova",
   "/lancamentos",
   "/lancamentos/lixeira",
   "/lancamentos/novo",
