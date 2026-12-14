@@ -19,6 +19,16 @@ export type ApiClient = {
   patch<T>(path: string, body: unknown, schema: z.ZodType<T>): Promise<T>;
   /** DELETE com corpo JSON (motivo da exclusão, RF24). */
   delete<T>(path: string, body: unknown, schema: z.ZodType<T>): Promise<T>;
+  /**
+   * POST com o arquivo no corpo (`application/octet-stream`), sem `JSON.stringify`. Os parâmetros
+   * vão na query do `path` e a chave de tentativa em `options.headers`.
+   */
+  postBinary<T>(
+    path: string,
+    body: Blob,
+    options: { headers?: Record<string, string> },
+    schema: z.ZodType<T>,
+  ): Promise<T>;
 };
 
 export type ApiClientOptions = {
@@ -85,5 +95,15 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       request(path, { ...withBody("DELETE"), body: JSON.stringify(body) }, schema),
     patch: (path, body, schema) =>
       request(path, { ...withBody("PATCH"), body: JSON.stringify(body) }, schema),
+    postBinary: (path, body, options, schema) =>
+      request(
+        path,
+        {
+          method: "POST",
+          headers: { ...options.headers, "content-type": "application/octet-stream" },
+          body,
+        },
+        schema,
+      ),
   };
 }

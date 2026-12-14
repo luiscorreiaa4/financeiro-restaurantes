@@ -10,6 +10,8 @@ const ROUTES = [
   "/dashboard",
   "/empresas",
   "/exportacoes",
+  "/importacoes",
+  "/importacoes/nova",
   "/configuracoes",
   "/configuracoes/formas-de-pagamento",
   "/configuracoes/canais-de-venda",

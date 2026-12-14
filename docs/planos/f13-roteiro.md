@@ -1,6 +1,6 @@
 # F13: roteiro de teste à mão
 
-Roteiro para o Luís. A **parte A** é a F13a (contador). A parte B (importações e XML no painel) entra quando a F13b for feita. Critérios: RF36.CA01 a CA04, RF05.R8, DD-51.
+Roteiro para o Luís. A **parte A** é a F13a (contador) e a **parte B** é a F13b (importações e XML no painel). Critérios: RF36.CA01 a CA04, RF05.R8, DD-51 (parte A); RF35.CA01 a CA03, RF35.Obs5 e Obs8, RF31 (parte B).
 
 ## Preparação (parte A)
 
@@ -28,6 +28,36 @@ Use duas janelas: uma normal para o **dono** (`dono@demo.dev`) e uma anônima pa
 
 **"Pronto quando" do `painel.md`:** o Matheus faz os passos 2 a 6 com as duas empresas.
 
+## Preparação (parte B)
+
+A mesma da parte A (Docker, migrations até a 0031, `pnpm db:seed:dev`, `pnpm dev` e `pnpm dev:worker`: a análise e a gravação rodam no worker). Painel em `http://localhost:3000`. Usuários de exemplo: `dono@demo.dev`, `gerente@demo.dev` e `atendente@demo.dev` (lançador).
+
+Arquivos de teste que você precisa ter à mão:
+
+- Uma **planilha XLSX de 120 linhas** com cabeçalho `Data;Descrição;Valor` (valores negativos são despesa). Se preferir gerar um CSV e salvar como XLSX no Excel:
+
+```powershell
+$linhas = @("Data;Descrição;Valor") + (1..120 | ForEach-Object { "{0:dd/MM/yyyy};Compra de teste {1};-{2},{3:00}" -f (Get-Date "2026-12-01").AddDays($_ % 28), $_, (10 + $_), ($_ % 100) })
+$linhas | Set-Content -Encoding utf8 vendas-120.csv
+```
+
+- Um **CSV com cabeçalho estranho** (por exemplo `Dt;Hist;Vlr`, ou com linhas de título antes do cabeçalho).
+- Um **extrato OFX** do seu banco de teste, em que um lançamento já existente no painel tenha **1 centavo de diferença** do valor do extrato.
+- Um **XML de NF-e de compra** emitida para o CNPJ da empresa de teste.
+- Um arquivo qualquer **maior que 10 MB**.
+
+## Roteiro (parte B)
+
+1. **Planilha de 120 linhas (RF35.CA01).** Como dono, abra **Importações > Nova importação**, tipo **Planilha de lançamentos**, escolha a planilha e **Enviar**. A página do lote mostra "Analisando o arquivo…" e, em segundos, a prévia: totais por mês e direção, problemas e as linhas (50 por página, "Carregar mais"). Confira que o total da prévia é a soma da sua planilha. Clique em **Confirmar importação**: "Gravando os lançamentos…" e depois **Concluída**. Em **Lançamentos** (link "Ver lançamentos importados") a soma é a mesma da prévia.
+2. **A mesma planilha de novo (CA02).** Envie o mesmo arquivo: a página avisa que ele já foi importado (com data) e as 120 linhas vêm como **Duplicada** e "Não importar". Marque uma delas como **Importar** e veja o botão mudar; não confirme.
+3. **Desfazer (CA03).** Volte ao primeiro lote (**Importações**), clique em **Desfazer importação**: o diálogo mostra a quantidade e a data-limite (30 dias). Confirme: o lote vira **Desfeita** e os lançamentos somem de **Lançamentos** e do dashboard (estão na lixeira).
+4. **Mapeamento à mão.** Envie o CSV de cabeçalho estranho. Se a IA não achar as colunas, a seção **Mapeamento das colunas** abre destacada ("Indique as colunas do arquivo para continuar"). Escolha as colunas de data, descrição e valor, **Aplicar mapeamento**: o lote volta a "Analisando" e depois à prévia. O cabeçalho e as linhas de amostra aparecem como texto, nunca interpretados.
+5. **Extrato e conciliação (DD-14).** Envie o OFX (tipo **Extrato bancário**). A linha com 1 centavo de diferença mostra **Conciliar com** o lançamento existente (descrição, valor e data). Clique em **Conciliar** e confirme: o lançamento ganha o sinal **Valor a revisar**. Linha com mesmo valor já lançado mostra **Já lançado**; linha com mais de um candidato oferece **Conciliar com este** em cada um.
+6. **XML como lançador.** Entre como `atendente@demo.dev`. Em **Lançamentos**, **Enviar nota (XML)**, escolha o XML e **Enviar**: aparece "Nota registrada: N lançamentos criados" (e, se a empresa não tem CNPJ, o aviso para cadastrá-lo). Envie o **mesmo XML** de novo: "Esta nota já foi registrada em DD/MM/AAAA HH:mm por <nome>." O menu do lançador não tem **Importações**.
+7. **Link do WhatsApp.** Com `pnpm dev:chat`, mande `/documento planilha.xlsx` como dono e abra o link `/importacoes/<id>` que o chat devolve: a página do lote abre direto. Aberto em **outra empresa**, mostra "Importação não encontrada nesta empresa. Troque de empresa no seletor e tente de novo."
+8. **Arquivo de 11 MB.** Em **Nova importação**, escolha o arquivo grande: "O arquivo passa de 10 MB." sem enviar nada.
+9. **Visão restrita (RF35.Obs8).** Como dono, importe uma planilha com coluna de categoria "Salários" e confirme. Como `gerente@demo.dev` sem VER_FOLHA, abra o lote: só situação, contagens e quem enviou, sem mapeamento, linhas nem "Confirmar"; **Desfazer importação** mostra o texto de que só quem vê a folha desfaz.
+
 ## Verificação automática
 
 Parte A, em 10/12/2026:
@@ -36,3 +66,10 @@ Parte A, em 10/12/2026:
 - `pnpm test:int`: db 768, api 1393.
 - E2E com `CI=true`: a suíte completa teve 494 aprovados e 1 falha (dois "Carregando…" em colaboradores), corrigida; as specs afetadas (`routes`, `settings-members`, `accountant`, `mobile-review`) passaram depois (316 aprovados, 6 pulados).
 - Depois da correção do celular em "Criar outra empresa" (DD-51 j): `pnpm typecheck`, `pnpm lint`, `pnpm test` e `pnpm test:int` verdes; E2E das specs tocadas (`signup`, `routes`, `fake-api-restrito`, `context`) com 286 aprovados e 2 pulados.
+
+Parte B, em 14/12/2026:
+
+- `pnpm typecheck`, `pnpm lint` (954 arquivos) e `pnpm test` (raiz): verdes. web 768 (unitários, 101 arquivos); core, api (638), ai, whatsapp e db sem mudança.
+- `pnpm test:int`: db 772, api 1396 (nada de banco ou API foi tocado na F13b).
+- E2E com `CI=true`: a suíte completa teve 538 aprovados, 23 pulados e 5 falhas (o item "Importações" no menu por papel de `context.spec.ts`, em dois projetos, e uma leitura de altura em `mobile-review.spec.ts` que falhava depois de `imports.spec.ts`); corrigidas, `context` e `mobile-review` passaram nos dois projetos (79 aprovados, 5 pulados). `imports.spec.ts`: 9 de 9 no Desktop Chrome e 9 de 9 no Mobile Chrome.
+- O E2E prova que um arquivo de 10 MiB + 1 byte, enviado sem passar pela tela, chega inteiro à API (o limite do proxy do Next em 12 MB funciona; o plano B do Route Handler não foi preciso).

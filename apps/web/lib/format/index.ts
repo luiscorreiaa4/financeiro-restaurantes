@@ -64,3 +64,20 @@ const businessDay = new Intl.DateTimeFormat("en-CA", {
 export function todayBusinessDate(now: Date = new Date()): string {
   return businessDay.format(now);
 }
+
+const instantFormat = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "America/Sao_Paulo",
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/** Instante ISO 8601 (não é data de negócio) como `dd/MM/yyyy HH:mm` em America/Sao_Paulo. */
+export function formatInstant(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  return instantFormat.format(date).replace(",", "");
+}

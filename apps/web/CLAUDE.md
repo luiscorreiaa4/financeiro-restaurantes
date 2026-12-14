@@ -68,6 +68,19 @@ Regras deste módulo. As gerais estão no `CLAUDE.md` da raiz; a ordem das etapa
 - O contador de duas ou mais empresas que entra em `/` sem empresa escolhida vai para `/empresas`. A decisão mora no `SessionKeeper`, não em `app/(app)/page.tsx`: no primeiro acesso a casca só mostra a página depois de gravar o contexto, e um `redirect()` ali nunca chega ao navegador.
 - Bloco novo numa página não usa `role="status"` para "Carregando…" se a página já tem um: os E2E procuram esse papel e falham com dois.
 
+## Importações (`features/imports`, F13b)
+
+- Contrato em `@app/core/contracts` (`imports.ts`, `.strict()`); cliente `imports-api.ts` (`ImportsApi`, que inclui `entrySummary` para os candidatos da conciliação sem importar `features/entries`), hooks em `use-imports.ts` com escopo explícito (`ImportsScope`, `useImportsScope(me)`) e chave `tenantKey(ctx, "imports", ...)`. As páginas `/importacoes`, `/importacoes/nova` e `/importacoes/[id]` são do grupo `(app)` e exigem `import:data` (`PageGuard`).
+- **O arquivo vai como corpo bruto**: `ApiClient.postBinary` (`application/octet-stream`), com a query `kind`, `unitId` e `fileName` e o cabeçalho `X-Client-Request-Id`. O proxy do Next (rewrite de `/api/*`) **corta o corpo em silêncio** acima de `experimental.proxyClientMaxBodySize` (10 MiB por padrão): `next.config.ts` sobe para 12 mb, a tela recusa arquivo acima de `DOCUMENT_MAX_BYTES` e arquivo vazio antes de enviar, e a API recusa com 413. O E2E `imports.spec.ts` prova que 10 MiB + 1 byte chega inteiro (a API falsa registra o tamanho em `GET /__imports/last-upload-bytes`).
+- **Chave de tentativa** (`use-upload.ts`): uma por pedido exato (tipo, unidade e arquivo); só troca depois de um pedido que a API registrou (lote enfileirado, XML registrado ou recusado); erro de rede, 5xx e 409 `already_submitted` reenviam a mesma. Trava `useRef` e promessa em andamento contra duplo clique.
+- **Polling** só com o lote `analyzing` ou `importing` (`useImportDetail`, 3 s); depois de "Aplicar mapeamento" o lote volta a `analyzing` e o polling recomeça sozinho. A lista não tem polling.
+- **Visão restrita** (`canSeeRows` falso, RF35.Obs8): a tela mostra só situação, contagens e quem enviou (mais "Desfazer" no lote concluído; a API decide). Não monta mapeamento, prévia, linhas nem "Confirmar" e não chama `rows` nem `/api/entries/:id`. As linhas só são pedidas com `enabled = canSeeRows` e o lote fora de `analyzing` e `importing`.
+- **Texto puro**: nome do arquivo, descrição, cabeçalho e células do arquivo, nomes de candidatos e `registeredBy` entram só como filhos de JSX. Erro vira texto fixo por código (`import-texts.ts`, mapas exaustivos por código; `apiErrorCode` e `actionErrorText` em `api-error-code.ts`), nunca a mensagem da API.
+- **A tela não soma**: totais por mês e direção vêm de `detail.totals`; valores por `formatCents`, datas por `formatBusinessDate`. O resultado do XML mostra só a quantidade de lançamentos (a resposta do upload não traz o total).
+- Candidatos da conciliação: `GET /api/entries/:id` um a um (`entrySummary`; 404 vira "Lançamento indisponível"), com a chave sob `tenantKey(ctx, "entries", "summary", id)`. `useUndoImport` e `useRefreshEntryDataOnCompleted` invalidam `entries` e `reports`.
+- A API falsa do E2E (`e2e/fake-imports.mjs`) é mantida fiel ao contrato por `features/imports/fake-imports-contract.test.ts`. O gerente dela vê o lote `...0003` sem linhas (`canSeeRows` falso).
+- O `input type="file"` leva `pointer-coarse:min-h-11` próprio: a regra global de `min-height` do `globals.css` exclui `type="file"`. `formatInstant` mora em `lib/format` (reexportado por `features/entries/field-labels.ts`).
+
 ## Estrutura e UI
 
 - `app/(app)/` é a área com a casca (`components/app-shell.tsx`); `app/(public)/` é para login (F1). Navegação em `lib/navigation.ts` (`NAV_ITEMS`).

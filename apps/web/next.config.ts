@@ -10,6 +10,10 @@ const nextConfig: NextConfig = {
   // Dois flags explícitos (a doc manda definir partialPrefetching para não gerar aviso).
   cacheComponents: true,
   partialPrefetching: true,
+  // O proxy do Next (rewrite de /api/*) corta em silêncio o corpo acima de 10 MiB; o arquivo de
+  // importação pode ter até DOCUMENT_MAX_BYTES (10 MiB). Com 12 MB o corte nunca acontece antes da
+  // API, que é quem recusa o que passa do limite (413 `file_too_large`).
+  experimental: { proxyClientMaxBodySize: "12mb" },
   async headers() {
     return securityHeadersConfig();
   },

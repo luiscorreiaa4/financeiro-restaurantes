@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { exportFixture, fakeExportsApi, scopeOf } from "@/features/exports/exports-test-helpers";
+import { fakeImportsApi, scopeOf as importsScopeOf } from "@/features/imports/imports-test-helpers";
 import type { EntriesApi } from "./entries-api";
 import {
   CATEGORY,
@@ -406,5 +407,27 @@ describe("botão de exportar (RF29)", () => {
     await user.click(screen.getByRole("button", { name: "Exportar" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("radio", { name: /Completo/ })).toBeInTheDocument();
+  });
+});
+
+describe("botão de enviar nota XML (RF31)", () => {
+  const xmlUpload = {
+    scope: importsScopeOf(fakeImportsApi()),
+    units: [{ id: "0193a1b2-0000-7000-8000-000000000384", name: "Unidade Centro" }],
+    defaultUnitId: "0193a1b2-0000-7000-8000-000000000384",
+  };
+
+  it("lançador com o escopo de XML vê o botão", async () => {
+    const role = "staff";
+    renderWithEntries(<EntriesView today={TODAY} role={role} xmlUpload={xmlUpload} />);
+    await screen.findByText(EMPTY_MESSAGE);
+    expect(screen.getByRole("button", { name: "Enviar nota (XML)" })).toBeInTheDocument();
+  });
+
+  it("sem o escopo de XML (sem permissão ou conta somente leitura) não há botão", async () => {
+    const role = "staff";
+    renderWithEntries(<EntriesView today={TODAY} role={role} />);
+    await screen.findByText(EMPTY_MESSAGE);
+    expect(screen.queryByRole("button", { name: "Enviar nota (XML)" })).toBeNull();
   });
 });
