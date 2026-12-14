@@ -34,7 +34,6 @@ Cada plano tem uma tabela de progresso no topo: "próxima etapa" é a primeira c
 Regra de manutenção:
 
 - Decisão nova ou mudança de regra entra primeiro em `docs/decisoes.md` e `docs/requisitos.md` (subindo a versão no topo), e depois nos planos, que só referenciam.
-- O `.docx` v1.0 (`docs/Documento_de_Requisitos_v1.0.docx`) é um retrato e não deve ser editado. Uma versão nova é gerada a partir do `.md` (pandoc) quando os sócios pedirem.
 - Pendência `[PROVISÓRIO – Pxx]` em `requisitos.md`: vale a proposta escrita ao lado. Isole o valor em configuração ou constante única, com o ID no comentário, e não trate como bloqueio (a decisão final é do Matheus).
 
 ## Stack (decisões; a lista completa está em `docs/arquitetura.md`)
@@ -81,7 +80,7 @@ Cada regra aponta para o requisito que a detalha em `docs/requisitos.md`.
 
 - **Fluxo de cada etapa (DD-18):** use o Superpowers. `superpowers:brainstorming` (ou `mattpocock-skills:grilling`, para ser questionado a fundo) fecha o desenho, `superpowers:writing-plans` gera o plano, `superpowers:test-driven-development` guia a implementação e `superpowers:verification-before-completion` vale antes de dar por pronto. O desenho aprovado fica em `docs/superpowers/specs/` e o plano em `docs/superpowers/plans/`. Esses documentos **citam** os RF/CA de `docs/requisitos.md` e **não copiam** regra; regra nova entra antes em `decisoes.md` e `requisitos.md`. O OpenSpec foi abandonado (DD-18); não use `/opsx:*`.
 - Regras por área ficam em `.claude/rules/` (carregam quando se mexe nos arquivos do caminho) e `CLAUDE.md` de módulo: leia `apps/web/CLAUDE.md` antes de mexer no painel (cache, dinheiro, testes, E2E).
-- Antes de mudar schema: editar `packages/db/schema`, gerar migration com drizzle-kit, revisar o SQL gerado, incluir política RLS.
+- Mudança de schema: edite `packages/db/schema`, gere a migration com drizzle-kit e revise o SQL; tabela nova segue `.claude/rules/tabela-nova.md` (RLS, GRANT, testes).
 - Migration nova: os testes de integração (Testcontainers) aplicam sozinhos, mas `pnpm db:migrate` no banco de desenvolvimento precisa das variáveis do `.env`, que o Claude não lê. Deixe o comando como pendência para o Luís rodar (ou use as variáveis que ele informar no chat).
 - Mudou prompt ou schema de extração em `packages/ai`: rodar os evals (`pnpm --filter @app/ai eval`, gasta crédito) e não deixar a taxa de acerto cair.
 - Toda regra nova em `packages/core` vem com teste.
@@ -100,6 +99,7 @@ pnpm db:migrate     # aplica migrations
 pnpm db:seed        # categorias padrão e dados de exemplo
 pnpm db:seed:dev    # restaurantes e usuários de exemplo para o chat (recusa NODE_ENV=production)
 pnpm test
+pnpm test:int      # integração (Testcontainers; precisa do Docker)
 pnpm typecheck
 pnpm lint
 pnpm --filter @app/ai eval   # mede a IA (gasta crédito)
