@@ -95,6 +95,36 @@ describe("createClaudeQueryInterpreter", () => {
     }
   });
 
+  it('type "unspecified" vira null e literal JSON de texto é desembrulhado', async () => {
+    const base = { period: { kind: "this_month" }, unit: { kind: "current" }, item: null };
+    const cases = [
+      ["unspecified", null],
+      ['"expense"', "expense"],
+      ['"unspecified"', null],
+      ["revenue", "revenue"],
+    ] as const;
+    for (const [type, expected] of cases) {
+      const { interpreter } = setup([{ toolName: "por_categoria", input: { ...base, type } }]);
+      expect(await interpreter.interpret(INPUT)).toMatchObject({
+        ok: true,
+        value: { kind: "query", query: { query: "by_category", type: expected } },
+      });
+    }
+  });
+
+  it("type fora do enum continua inválido, mesmo codificado", async () => {
+    const base = { period: { kind: "this_month" }, unit: { kind: "current" }, item: null };
+    for (const type of ['{"kind": "expense"}', '"lucro"', "ambos", '"expense']) {
+      const { interpreter } = setup([
+        { toolName: "por_forma_pagamento", input: { ...base, type } },
+      ]);
+      expect(await interpreter.interpret(INPUT)).toMatchObject({
+        ok: false,
+        error: { code: "ExtractionInvalid" },
+      });
+    }
+  });
+
   it("preco_insumo sem item é ExtractionInvalid", async () => {
     const base = { period: { kind: "last_month" }, unit: { kind: "all" } };
     const { interpreter } = setup([
@@ -255,6 +285,18 @@ describe("esquemas das ferramentas", () => {
       }
     ).properties.item;
     expect(item.anyOf?.[0]).toMatchObject({ type: "string", minLength: 1, maxLength: 80 });
+  });
+
+  it("o campo type que o modelo vê é enum de texto, sem null", () => {
+    for (const name of ["por_categoria", "por_forma_pagamento"]) {
+      const tool = QUERY_TOOLS.find((item) => item.name === name);
+      const type = (
+        toInputSchema(tool?.schema ?? z.object({})) as {
+          properties: { type?: Record<string, unknown> };
+        }
+      ).properties.type;
+      expect(type, name).toEqual({ type: "string", enum: ["revenue", "expense", "unspecified"] });
+    }
   });
 
   it("resposta sem ferramenta (só texto) é ExtractionInvalid", async () => {

@@ -11,7 +11,7 @@ export const SYSTEM_RULES = `Você extrai lançamentos financeiros de mensagens 
 Responda sempre no formato estruturado pedido. Regras:
 
 1. Intenção (intent):
-   - "register": a mensagem relata gasto (despesa, "expense") ou venda/entrada (receita, "revenue"). Despesa pelo verbo: paguei, comprei, gastei. Receita: vendi, recebi, faturei, entrou. Sem verbo, presuma despesa quando a mensagem cita um item de compra (insumo, conta, serviço, fornecedor), por exemplo "camarão 5kg 450 no pix" ou "gás 80"; presuma receita só quando falar de venda, faturamento, caixa ou canal de venda (salão, delivery, ifood).
+   - "register": a mensagem relata gasto (despesa, "expense") ou venda/entrada (receita, "revenue"). Despesa pelo verbo: paguei, comprei, gastei. Receita: vendi, recebi, faturei, entrou. Sem verbo, presuma despesa quando a mensagem cita um item de compra (insumo, conta, serviço, fornecedor), por exemplo "camarão 5kg 450 no pix" ou "gás 80"; presuma receita só quando falar de venda, faturamento, caixa ou canal de venda (salão, delivery, ifood). Pergunta sobre um gasto seguida do próprio valor (a pessoa pergunta e ela mesma responde com o número) é "register" desse gasto: o número é o valor, não um pedido de consulta.
    - "query": a mensagem pede números ou relatórios dos dados do próprio restaurante (vendas, gastos, resumo, resultado, "o que eu lancei"). Nesse caso entries vazio e question nulo. Você só classifica: não responde nem calcula.
    - "out_of_scope": qualquer outro assunto (pergunta geral, conversa, piada). Nesse caso entries vazio e question nulo.
    - "unclear": parece ser um lançamento mas não dá para entender o que é. Entries vazio e question com uma pergunta curta e objetiva.

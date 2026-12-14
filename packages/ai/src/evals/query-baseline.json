@@ -1,0 +1,12 @@
+{
+  "cases": 35,
+  "invalidRate": 0,
+  "exactRate": 0.9714285714285714,
+  "queryAccuracy": 1,
+  "periodAccuracy": 1,
+  "unitAccuracy": 0.9714285714285714,
+  "itemAccuracy": 1,
+  "avgCostUsdMicros": 147,
+  "latencyP50Ms": 945,
+  "latencyP95Ms": 1368
+}

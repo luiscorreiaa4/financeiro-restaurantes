@@ -65,7 +65,8 @@ Conferir: `select status, tenant_id from inbound_messages order by received_at d
 | `paguei 450 no cartão` | Despesa sem taxa, forma `Crédito` |
 | `gás 80` (duas vezes seguidas) | Na segunda, `⚠️ Possível duplicidade` |
 | `paguei uma coisa estranha de 50` | `⚠️ Categoria a revisar` (sem perguntar nada) |
-| `qual o meu lucro do mês?` ou `oi` | Recusa curta: "Eu só ajudo a registrar receitas e despesas" |
+| `oi` | Recusa curta: "Eu só ajudo a registrar receitas e despesas" |
+| `qual o meu lucro do mês?` | Vira consulta (resumo do mês), não recusa (E12a) |
 | `/custo` | Gasto de IA acumulado do usuário, em US$ |
 
 ### Pergunta de volta (RF15)

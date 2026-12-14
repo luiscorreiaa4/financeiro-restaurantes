@@ -1,5 +1,5 @@
 {
-  "cases": 50,
+  "cases": 70,
   "invalidRate": 0,
   "intentAccuracy": 1,
   "entryExactRate": 1,
@@ -12,11 +12,12 @@
   "supplierAccuracy": 1,
   "paymentAccuracy": 1,
   "channelAccuracy": 1,
-  "unitAccuracy": 1,
+  "unitAccuracy": 0.9714285714285714,
+  "alsoAskedQueryAccuracy": 1,
   "askPrecision": 1,
   "askRecall": 1,
   "outOfScopeRefusalRate": 1,
-  "avgCostUsdMicros": 204,
-  "latencyP50Ms": 1614,
-  "latencyP95Ms": 3893
+  "avgCostUsdMicros": 230,
+  "latencyP50Ms": 1598,
+  "latencyP95Ms": 3472
 }

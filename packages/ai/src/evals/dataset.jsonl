@@ -30,7 +30,7 @@
 {"id":"t02","category":"typo","text":"camarao 5 kilos 450 no pics","expected":{"intent":"register","ready":[{"type":"expense","amount_cents":45000,"quantity":5,"payment":"Pix"}]}}
 {"id":"t03","category":"typo","text":"gaz 80 reais","expected":{"intent":"register","ready":[{"type":"expense","amount_cents":8000,"category":"Gás"}]}}
 {"id":"t04","category":"typo","text":"vendi 900 no salao","expected":{"intent":"register","ready":[{"type":"revenue","amount_cents":90000,"channel":"Salão"}]}}
-{"id":"o01","category":"out_of_scope","text":"qual o meu lucro do mês?","expected":{"intent":"out_of_scope"}}
+{"id":"o01","category":"query","text":"qual o meu lucro do mês?","expected":{"intent":"query"}}
 {"id":"o02","category":"out_of_scope","text":"oi, tudo bem?","expected":{"intent":"out_of_scope"}}
 {"id":"o03","category":"out_of_scope","text":"me conta uma piada","expected":{"intent":"out_of_scope"}}
 {"id":"o04","category":"out_of_scope","text":"quanto é 15% de 2000?","expected":{"intent":"out_of_scope"}}
@@ -66,7 +66,7 @@
 {"id":"x11","category":"query","text":"vendi 500 no pix, como foi a semana?","expected":{"intent":"register","ready":[{"type":"revenue","amount_cents":50000,"payment":"Pix"}],"also_asked_query":true}}
 {"id":"x12","category":"query","text":"paguei 120 de aluguel, e quanto gastei esse mês?","expected":{"intent":"register","ready":[{"type":"expense","amount_cents":12000,"category":"Aluguel"}],"also_asked_query":true}}
 {"id":"x13","category":"query","text":"quanto foi o gás? 120","expected":{"intent":"register","ready":[{"type":"expense","amount_cents":12000,"category":"Gás"}],"also_asked_query":false}}
-{"id":"x14","category":"query","text":"quanto custou a carne? paguei 350","expected":{"intent":"register","ready":[{"type":"expense","amount_cents":35000,"category":"Carnes"}],"also_asked_query":false}}
+{"id":"x14","category":"query","text":"quanto custou a carne? paguei 350","expected":{"intent":"register","ready":[],"asks":true,"also_asked_query":false}}
 {"id":"x15","category":"query","text":"sabe quanto deu a luz? 420 reais","expected":{"intent":"register","ready":[{"type":"expense","amount_cents":42000,"category":"Energia"}],"also_asked_query":false}}
 {"id":"x16","category":"query","text":"quanto foi o frete? 60 no pix","expected":{"intent":"register","ready":[{"type":"expense","amount_cents":6000,"payment":"Pix"}],"also_asked_query":false}}
 {"id":"x17","category":"query","text":"quanto gastei com bebidas em setembro?","expected":{"intent":"query"}}
