@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseDashboardParams, serializeDashboardParams } from "./url-state";
+import { dreMonthOf, parseDashboardParams, serializeDashboardParams } from "./url-state";
 
 const TODAY = "2026-11-17";
 const UNIT_A = "0193a1b2-0000-7000-8000-00000000000a";
@@ -66,5 +66,16 @@ describe("estado do dashboard na URL (RF27.R1)", () => {
     expect(parse(serializeDashboardParams(state))).toEqual(state);
     const padrao = parse("");
     expect(parse(serializeDashboardParams(padrao))).toEqual(padrao);
+  });
+});
+
+describe("dreMonthOf (link Ver DRE)", () => {
+  it("abre o mês quando o período começa no dia 1 e fica no mesmo mês", () => {
+    expect(dreMonthOf({ from: "2026-11-01", to: "2026-11-17" })).toBe("2026-11");
+    expect(dreMonthOf({ from: "2026-11-01", to: "2026-11-30" })).toBe("2026-11");
+  });
+  it("não abre quando o período não é de um mês só", () => {
+    expect(dreMonthOf({ from: "2026-11-02", to: "2026-11-17" })).toBeNull();
+    expect(dreMonthOf({ from: "2026-10-01", to: "2026-11-17" })).toBeNull();
   });
 });

@@ -15,4 +15,10 @@ describe("menu por permissão", () => {
     const item = visibleNavItems(["import:data"]).find((entry) => entry.label === "Importações");
     expect(item?.href).toBe("/importacoes");
   });
+
+  it("DRE aparece com report:view, logo depois do Dashboard", () => {
+    const items = labels(["report:view"]);
+    expect(items.indexOf("DRE")).toBe(items.indexOf("Dashboard") + 1);
+    expect(labels(["entry:view"])).not.toContain("DRE");
+  });
 });
