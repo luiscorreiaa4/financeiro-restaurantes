@@ -198,3 +198,75 @@ describe("cliente da API: DELETE com corpo", () => {
     await expect(api.delete("/api/entries/1", {}, healthSchema)).rejects.toBeInstanceOf(ApiError);
   });
 });
+
+describe("cliente da API: envio binário", () => {
+  it("postBinary manda o Blob sem JSON.stringify, com octet-stream e os cabeçalhos dados", async () => {
+    let called: { url: string; init?: RequestInit } | undefined;
+    const api = createApiClient({
+      baseUrl: "http://api.local",
+      fetch: async (url, init) => {
+        called = { url: String(url), init };
+        return jsonResponse({ ok: true }, 202);
+      },
+    });
+    const file = new Blob(["a,b\n1,2"]);
+
+    await expect(
+      api.postBinary(
+        "/api/imports?kind=sales_report",
+        file,
+        { headers: { "X-Client-Request-Id": "k1" } },
+        healthSchema,
+      ),
+    ).resolves.toEqual({ ok: true });
+
+    expect(called?.url).toBe("http://api.local/api/imports?kind=sales_report");
+    expect(called?.init?.method).toBe("POST");
+    expect(called?.init?.credentials).toBe("include");
+    expect(called?.init?.body).toBe(file);
+    const headers = new Headers(called?.init?.headers);
+    expect(headers.get("content-type")).toBe("application/octet-stream");
+    expect(headers.get("x-client-request-id")).toBe("k1");
+  });
+
+  it("postBinary leva X-Context", async () => {
+    let headers: Headers | undefined;
+    const api = createApiClient({
+      baseUrl: "",
+      contextHeader: () => "t1.all",
+      fetch: async (_url, init) => {
+        headers = new Headers(init?.headers);
+        return jsonResponse({ ok: true });
+      },
+    });
+
+    await api.postBinary("/api/imports", new Blob(["x"]), {}, healthSchema);
+
+    expect(headers?.get("x-context")).toBe("t1.all");
+  });
+
+  it("erro 413 vira ApiError com body {code:'file_too_large'}", async () => {
+    const seen: ApiError[] = [];
+    const api = createApiClient({
+      baseUrl: "",
+      onError: (e) => seen.push(e),
+      fetch: async () => jsonResponse({ code: "file_too_large" }, 413),
+    });
+
+    await expect(
+      api.postBinary("/api/imports", new Blob(["x"]), {}, healthSchema),
+    ).rejects.toMatchObject({ name: "ApiError", status: 413, body: { code: "file_too_large" } });
+    expect(seen).toHaveLength(1);
+  });
+
+  it("resposta fora do schema vira ApiError", async () => {
+    const api = createApiClient({
+      baseUrl: "",
+      fetch: async () => jsonResponse({ ok: "sim" }, 202),
+    });
+
+    await expect(
+      api.postBinary("/api/imports", new Blob(["x"]), {}, healthSchema),
+    ).rejects.toBeInstanceOf(ApiError);
+  });
+});
