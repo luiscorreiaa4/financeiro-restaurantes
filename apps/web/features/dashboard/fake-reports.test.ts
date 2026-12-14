@@ -2,6 +2,7 @@ import {
   type BreakdownDimension,
   breakdownReportSchema,
   dashboardSummarySchema,
+  dreReportSchema,
   monthlyReportSchema,
 } from "@app/core/contracts";
 import { describe, expect, it } from "vitest";
@@ -148,5 +149,26 @@ describe("API falsa de relatórios (T10, RF27)", () => {
     ]) {
       expect(get(STAFF, path)).toEqual({ status: 403, body: { code: "forbidden" } });
     }
+  });
+
+  it("DRE: resposta válida; gerente só vê Pessoal (restrito), sem nome de folha; lançador 403", () => {
+    const owner = get(OWNER, "/api/reports/dre?month=2026-11&detail=categories");
+    expect(owner.status).toBe(200);
+    const ownerReport = dreReportSchema.parse(owner.body);
+    expect(JSON.stringify(ownerReport)).toContain("Salários");
+
+    const manager = get(MANAGER, "/api/reports/dre?month=2026-11&detail=categories");
+    const managerReport = dreReportSchema.parse(manager.body);
+    const raw = JSON.stringify(managerReport);
+    expect(raw).toContain("Pessoal (restrito)");
+    expect(raw).not.toContain("Salários");
+    expect(raw).not.toContain('"key":"pessoal"');
+
+    expect(get(ACCOUNTANT, "/api/reports/dre?month=2026-11").status).toBe(200);
+    expect(get(STAFF, "/api/reports/dre?month=2026-11").status).toBe(403);
+    expect(get(OWNER, "/api/reports/dre?month=2026-13").status).toBe(400);
+    expect(dreReportSchema.parse(get(OWNER, "/api/reports/dre?month=2026-01").body).isEmpty).toBe(
+      true,
+    );
   });
 });
