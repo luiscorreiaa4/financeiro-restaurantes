@@ -1,5 +1,19 @@
-import type { PeriodSums, ReportScope } from "@app/core";
-import type { BreakdownDimension, Period } from "@app/core/contracts";
+import {
+  DRE_OPERATING_GROUPS,
+  type DreBucket,
+  type DreDetail,
+  type DreSums,
+  dreGroupLabel,
+  type PeriodSums,
+  RECURRING_LOOKBACK_MONTHS,
+  type ReportScope,
+} from "@app/core";
+import {
+  type BreakdownDimension,
+  DRE_RESTRICTED_DEDUCTION_LABEL,
+  DRE_RESTRICTED_PAYROLL_LABEL,
+  type Period,
+} from "@app/core/contracts";
 import { sql } from "drizzle-orm";
 import type { Transaction } from "./client";
 import { arrayLiteral, sensitiveExpression, toCents } from "./entry-reader";
@@ -48,6 +62,19 @@ function unitFilter(scope: ReportScope) {
   return scope.unitIds === "all"
     ? sql`true`
     : sql`e.unit_id = any(${arrayLiteral(scope.unitIds)}::uuid[])`;
+}
+
+/** Grupos da DRE com linha própria; qualquer outro (inclusive `impostos`) cai em "other". */
+const DRE_KNOWN_GROUPS: ReadonlySet<string> = new Set(DRE_OPERATING_GROUPS);
+
+/**
+ * Despesa restrita para o ator: sem VER_FOLHA, categoria sensível (falha fechado) ou do grupo
+ * "pessoal". Nunca nula. Texto fixo do código.
+ */
+function restrictedExpression(scope: ReportScope): string {
+  return scope.canSeePayroll
+    ? "false"
+    : `(${sensitiveExpression("e", "c")} or c.dre_group is not distinct from 'pessoal')`;
 }
 
 /** Soma `expr` nas linhas que casam, sempre inteiro (nunca nulo). */
@@ -175,9 +202,7 @@ export const reportReader = {
     if (by === "category") {
       // Sem VER_FOLHA, o grupo "pessoal" também é restrito, mesmo em categoria não marcada como
       // sensível. `is not distinct from` evita nulo: a expressão nunca é nula.
-      const restricted = scope.canSeePayroll
-        ? "false"
-        : `(${sensitiveExpression("e", "c")} or c.dre_group is not distinct from 'pessoal')`;
+      const restricted = restrictedExpression(scope);
       const result = await tx.execute<{ key: string; amount: string }>(sql`
         select key, sum(amount)::bigint::text as amount from (
           select
@@ -227,5 +252,169 @@ export const reportReader = {
       name: row.name,
       amountCents: toCents(row.amount),
     }));
+  },
+
+  /**
+   * Somas da DRE por chave de linha (F12, RF28), com as mesmas definições de `periodSums`: a soma
+   * das chaves bate com ele no mesmo período e recorte. Sem VER_FOLHA, despesa sensível ou do
+   * grupo pessoal vai ao balde "restricted" (e a dedução sensível a "restricted_deduction"), sem
+   * nenhum nome de categoria (a coluna `name` nem é lida nesses casos).
+   */
+  async dreSums(
+    tx: Transaction,
+    scope: ReportScope,
+    period: Period,
+    detail: DreDetail,
+  ): Promise<DreSums> {
+    const window = sql`e.deleted_at is null
+      and e.occurred_on between ${period.from}::date and ${period.to}::date
+      and ${unitFilter(scope)}`;
+    const restricted = sql.raw(restrictedExpression(scope));
+
+    const revenue = await tx.execute<{
+      channel_id: string | null;
+      name: string | null;
+      amount: string;
+      fees: string;
+    }>(sql`
+      select e.sales_channel_id::text as channel_id, sc.name as name,
+        sum(e.amount_cents)::bigint::text as amount, sum(e.fee_cents)::bigint::text as fees
+      from entries e
+      left join sales_channels sc on sc.id = e.sales_channel_id
+      where e.type = 'revenue' and ${window}
+      group by e.sales_channel_id, sc.name
+      order by sum(e.amount_cents) desc, e.sales_channel_id::text nulls last
+    `);
+    let feesCents = 0;
+    const revenueByChannel: DreBucket[] = revenue.rows.map((row) => {
+      feesCents += toCents(row.fees);
+      return {
+        key: row.channel_id ?? "none",
+        label: row.name ?? "Sem canal",
+        amountCents: toCents(row.amount),
+      };
+    });
+
+    const expenses = await tx.execute<{
+      section: "investment" | "deduction" | "operating";
+      restricted: boolean;
+      category_id: string | null;
+      dre_group: string | null;
+      name: string | null;
+      amount: string;
+    }>(sql`
+      select
+        case when c.kind = 'investment' then 'investment'
+             when c.kind = 'deduction' then 'deduction'
+             else 'operating' end as section,
+        ${restricted} as restricted,
+        c.id::text as category_id,
+        c.dre_group as dre_group,
+        case when ${restricted} then null else c.name end as name,
+        sum(e.amount_cents)::bigint::text as amount
+      from entries e
+      left join categories c on c.id = e.category_id
+      where e.type = 'expense' and ${window}
+      group by 1, 2, 3, 4, 5
+      order by 1, 2, 5 nulls last, 3 nulls last
+    `);
+
+    const deductions = new Map<string, DreBucket>();
+    const operating = new Map<
+      string,
+      { key: string; label: string; amountCents: number; children: Map<string, DreBucket> }
+    >();
+    let investmentsCents = 0;
+    for (const row of expenses.rows) {
+      const amountCents = toCents(row.amount);
+      if (row.section === "investment") {
+        investmentsCents += amountCents;
+      } else if (row.section === "deduction") {
+        const key = row.restricted ? "restricted_deduction" : (row.category_id ?? "uncategorized");
+        const label = row.restricted
+          ? DRE_RESTRICTED_DEDUCTION_LABEL
+          : (row.name ?? "Sem categoria");
+        const found = deductions.get(key);
+        if (found) found.amountCents += amountCents;
+        else deductions.set(key, { key, label, amountCents });
+      } else {
+        const key = row.restricted
+          ? "restricted"
+          : row.category_id === null
+            ? "uncategorized"
+            : DRE_KNOWN_GROUPS.has(row.dre_group ?? "")
+              ? (row.dre_group as string)
+              : "other";
+        const label = row.restricted
+          ? DRE_RESTRICTED_PAYROLL_LABEL
+          : key === "uncategorized"
+            ? "Sem categoria"
+            : dreGroupLabel(key);
+        const bucket = operating.get(key) ?? { key, label, amountCents: 0, children: new Map() };
+        bucket.amountCents += amountCents;
+        if (detail === "categories" && !row.restricted && row.category_id !== null) {
+          const child = bucket.children.get(row.category_id);
+          if (child) child.amountCents += amountCents;
+          else {
+            bucket.children.set(row.category_id, {
+              key: row.category_id,
+              label: row.name ?? "Sem categoria",
+              amountCents,
+            });
+          }
+        }
+        operating.set(key, bucket);
+      }
+    }
+
+    return {
+      revenueByChannel,
+      feesCents,
+      deductions: [...deductions.values()],
+      operating: [...operating.values()].map(({ children, ...bucket }) =>
+        detail === "categories" && children.size > 0
+          ? { ...bucket, children: [...children.values()] }
+          : bucket,
+      ),
+      investmentsCents,
+    };
+  },
+
+  /**
+   * Categorias de despesa (operacional ou dedução) com lançamento em cada um dos
+   * `RECURRING_LOOKBACK_MONTHS` meses anteriores e nenhum em `month` (AAAA-MM), no recorte de
+   * unidades (RF28.R2). Categoria restrita para o ator entra uma vez só, sem nome.
+   */
+  async recurringMissing(
+    tx: Transaction,
+    scope: ReportScope,
+    month: string,
+  ): Promise<readonly { label: string; restricted: boolean }[]> {
+    const start = `${month}-01`;
+    const restricted = sql.raw(restrictedExpression(scope));
+    const result = await tx.execute<{ restricted: boolean; name: string | null }>(sql`
+      select ${restricted} as restricted,
+        case when ${restricted} then null else c.name end as name
+      from entries e
+      left join categories c on c.id = e.category_id
+      where e.type = 'expense'
+        and e.category_id is not null
+        and c.kind is distinct from 'investment'
+        and e.deleted_at is null
+        and ${unitFilter(scope)}
+        and e.occurred_on >= (${start}::date - make_interval(months => ${RECURRING_LOOKBACK_MONTHS}))
+        and e.occurred_on < (${start}::date + interval '1 month')
+      group by e.category_id, c.name, 1
+      having count(distinct date_trunc('month', e.occurred_on))
+          filter (where e.occurred_on < ${start}::date) = ${RECURRING_LOOKBACK_MONTHS}
+        and count(*) filter (where e.occurred_on >= ${start}::date) = 0
+      order by 2 nulls last
+    `);
+    const named = result.rows
+      .filter((row) => !row.restricted && row.name !== null)
+      .map((row) => ({ label: row.name as string, restricted: false }));
+    return result.rows.some((row) => row.restricted)
+      ? [...named, { label: DRE_RESTRICTED_PAYROLL_LABEL, restricted: true }]
+      : named;
   },
 };

@@ -61,3 +61,9 @@ export function serializeDashboardParams(p: DashboardParams): string {
   params.set("compare", p.compare);
   return params.toString();
 }
+
+/** Mês (AAAA-MM) que a DRE abre quando o período começa no dia 1 e fica dentro de um mês só. */
+export function dreMonthOf(p: Pick<DashboardParams, "from" | "to">): string | null {
+  const month = p.from.slice(0, 7);
+  return p.from.endsWith("-01") && p.to.slice(0, 7) === month ? month : null;
+}

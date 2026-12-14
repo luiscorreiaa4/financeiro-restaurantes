@@ -1,8 +1,10 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo } from "react";
+import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { entriesApi } from "@/features/entries/entries-api";
 import { browserApi } from "@/lib/api/browser-client";
@@ -16,7 +18,12 @@ import { EmptyState } from "./empty-state";
 import { IndicatorCards } from "./indicator-cards";
 import { ResultChart, RevenueExpenseChart } from "./monthly-chart";
 import { reportsApi } from "./reports-api";
-import { type DashboardParams, parseDashboardParams, serializeDashboardParams } from "./url-state";
+import {
+  type DashboardParams,
+  dreMonthOf,
+  parseDashboardParams,
+  serializeDashboardParams,
+} from "./url-state";
 import { prefetchChartBlocks, ReportsProvider, useSummary } from "./use-reports";
 
 function Body({ params, whatsappNumber }: { params: DashboardParams; whatsappNumber?: string }) {
@@ -63,6 +70,8 @@ function View({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `text` é o texto de `search`; o objeto muda a cada render.
   const params = useMemo(() => parseDashboardParams(search, today), [text, today]);
 
+  const dreMonth = dreMonthOf(params);
+
   // Unidades para o filtro: mesma fonte da lista (`/api/entries/options`), mesma chave.
   const ctx = { tenantId: me.context.tenantId, unitId: me.context.unitId };
   const client = useQueryClient();
@@ -79,7 +88,17 @@ function View({
 
   return (
     <section className="flex min-w-0 flex-col gap-4">
-      <h1 className="text-2xl font-semibold">Dashboard</h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-semibold">Dashboard</h1>
+        {dreMonth !== null ? (
+          <Link
+            href={`/dre?month=${dreMonth}`}
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            Ver DRE
+          </Link>
+        ) : null}
+      </div>
       <DashboardFilters
         params={params}
         today={today}

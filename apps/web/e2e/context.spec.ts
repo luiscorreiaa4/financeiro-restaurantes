@@ -106,6 +106,7 @@ const MENU = [
     links: [
       "Lançamentos",
       "Dashboard",
+      "DRE",
       "Exportações",
       "Importações",
       "Configurações",
@@ -114,12 +115,26 @@ const MENU = [
   },
   {
     persona: "manager",
-    links: ["Lançamentos", "Dashboard", "Importações", "Configurações", "Criar outra empresa"],
+    links: [
+      "Lançamentos",
+      "Dashboard",
+      "DRE",
+      "Importações",
+      "Configurações",
+      "Criar outra empresa",
+    ],
   },
   { persona: "staff", links: ["Lançamentos", "Criar outra empresa"] },
   {
     persona: "accountant",
-    links: ["Lançamentos", "Dashboard", "Exportações", "Configurações", "Criar outra empresa"],
+    links: [
+      "Lançamentos",
+      "Dashboard",
+      "DRE",
+      "Exportações",
+      "Configurações",
+      "Criar outra empresa",
+    ],
   },
 ];
 

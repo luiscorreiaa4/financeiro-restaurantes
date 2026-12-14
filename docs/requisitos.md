@@ -2,7 +2,8 @@
 
 > **Papel deste documento:** diz **o quê** o produto faz e quais são as regras de negócio. É a **fonte única** das regras. O porquê das escolhas fica em [`decisoes.md`](decisoes.md); o como (técnica) em [`arquitetura.md`](arquitetura.md); a ordem de execução nos planos de desenvolvimento.
 
-- **Versão:** 1.28 (10/12/2026). DD-51: ativação pelo painel, reativação do contador (RF05.R8, RF36.Obs3).
+- **Versão:** 1.29 (14/12/2026). F12, DD-52: DRE na tela com linha estimada, sublinhas das deduções e recorrentes pelo histórico (RF28.R2, CA02, Obs3), RF27.R3 sem a proposta da P05, "Configurar imposto estimado" só do Dono na matriz 2.3, RF39.R3 (RBT12 pelo histórico, valor informado como reserva) e RF39.R6 (aba do XLSX).
+- **Versão anterior:** 1.28 (10/12/2026). DD-51: ativação pelo painel, reativação do contador (RF05.R8, RF36.Obs3).
 - **Versão anterior:** 1.27 (08/12/2026). Extrato e conciliação (E14c): RF35.Obs5 (vários candidatos) e Obs9 (receita do extrato sem taxa, troca de tipo para extrato), DD-50.
 - **Versão anterior:** 1.26 (07/12/2026). Importação de planilha (E14b): RF35.Obs8 (leitura de valores e datas, linhas com erro, quem vê e confirma, mesmo arquivo em outro lote), DD-49.
 - **Versão anterior:** 1.25 (04/12/2026). Importações e XML de NF-e (E14): VALOR_A_REVISAR em RF12.R13 e RF22.R4, RF35 (conciliação, limite de 5.000 linhas, documento pelo WhatsApp, NOTA_FISCAL_XML), nota da E14 no RF31 (P18), "Enviar XML de NF-e" na matriz 2.3, P19 e a linha de captura por e-mail na decisão da seção 1, DD-48.
@@ -252,6 +253,7 @@ Referência para o RF06 e para os testes de permissão. Valores entre papéis po
 | Gerenciar unidades, categorias, formas de pagamento e canais | Sim | Consulta | Não | Consulta |
 | Gerenciar fornecedores (editar e mesclar, RF10) | Sim | Sim | Não | Consulta |
 | Configurar captura de notas e certificado | Sim | Não | Não | Não |
+| Configurar imposto estimado (RF39) | Sim | Não | Não | Não |
 | Assinatura, plano e encerramento | Sim | Não | Não | Não |
 
 ¹ Com a permissão CONSULTAR_RELATORIOS_WHATSAPP, o Lançador recebe os relatórios das suas unidades, sem folha. "Suas unidades" = Unidades de Acesso do colaborador (RF05). Categorias sensíveis seguem o RF06, regra 3, em todas as linhas.
@@ -1833,7 +1835,7 @@ Receita por canal de venda e por forma de pagamento. (R6)
 
 - **R1** Padrão: mês corrente até hoje.
 - **R2** Comparar com: PERIODO_ANTERIOR (mesmo número de dias imediatamente antes) ou MESMO_PERIODO_ANO_ANTERIOR. Cada indicador mostra a variação percentual e a direção.
-- **R3** Resultado = Receita Bruta − Deduções − Despesas Operacionais. Investimentos não entram no resultado e aparecem em indicador próprio. O tratamento dos impostos sobre faturamento depende da pendência P05. **[PROVISÓRIO – P05]** Proposta adotada: impostos sobre faturamento lançados como despesa da categoria própria, sem cálculo automático no MVP.
+- **R3** Resultado = Receita Bruta − Deduções − Despesas Operacionais. Investimentos não entram no resultado e aparecem em indicador próprio. Os impostos sobre faturamento entram como despesa lançada na categoria própria (dedução). A estimativa do RF39 é informativa e nunca entra no Resultado (DD-05, DD-52).
 - **R4** Margem = Resultado ÷ Receita Bruta. CMV sobre a Receita = despesas do grupo CMV ÷ Receita Bruta. Percentuais são calculados pelo servidor e exibidos com uma casa decimal. Sem receita no período, os percentuais aparecem como "—".
 - **R5** Somente para quem pode ver categorias sensíveis. Para os demais, o indicador não é enviado pela API (não basta esconder na tela).
 - **R6** Receitas sem forma de pagamento aparecem como "Não informada". Toda receita nova tem canal (RF09, Obs3); receitas antigas sem canal aparecem como "Não informado".
@@ -1890,16 +1892,16 @@ Requisito responsável pelo relatório de resultado do mês no formato de DRE ge
 
 **Estrutura do DRE:**
 
-Receita Bruta (por canal); (−) Deduções; (=) Receita Líquida; (−) CMV; (=) Lucro Bruto; (−) Pessoal; (−) Ocupação; (−) Utilidades; (−) Operacionais; (−) Marketing; (−) Financeiras; (=) Resultado Operacional; Investimentos do mês (informativo); Despesas recorrentes ainda sem lançamento no mês (informativo). (R2)
+Receita Bruta (por canal); (−) Deduções (sublinhas: taxas sobre as vendas e as categorias de dedução); Impostos sobre faturamento (estimado), informativa e fora da soma, só com o RF39 ligado; (=) Receita Líquida; (−) CMV; (=) Lucro Bruto; (−) Pessoal; (−) Ocupação; (−) Utilidades; (−) Operacionais; (−) Marketing; (−) Financeiras; (=) Resultado Operacional; Investimentos do mês (informativo); Despesas recorrentes ainda sem lançamento no mês (informativo). (R2)
 
 **Regras e observações do preenchimento dos campos:**
 
 - **R1** Detalhamento: GRUPOS (só os grupos do DRE) ou CATEGORIAS (abre as categorias e subcategorias).
-- **R2** Lista as despesas recorrentes de valor variável que costumam aparecer todo mês e ainda não foram lançadas (por exemplo, "Energia: sem lançamento em outubro"), de forma informativa, sem lembrete ativo (RF33).
+- **R2** Lista as despesas recorrentes de valor variável que costumam aparecer todo mês e ainda não foram lançadas (por exemplo, "Energia: sem lançamento em outubro"), de forma informativa, sem lembrete ativo (RF33). No MVP a lista sai do histórico: categoria de despesa com lançamento em cada um dos 3 meses anteriores e nenhum no mês (DD-52).
 
 - **Obs1:** Cada linha mostra o valor, o percentual sobre a Receita Bruta e a comparação com o mês anterior.
 - **Obs2:** O PDF tem cabeçalho com a empresa, as unidades, o mês, a data de geração e o aviso "Relatório gerencial, sem valor fiscal".
-- **Obs3:** A estrutura final e o tratamento de impostos dependem das pendências P01 e P05 (sócio contador). **[PROVISÓRIO – P05]** Mesma proposta do RF27.R3.
+- **Obs3:** A estrutura final depende da pendência P01 (sócio contador). O imposto sobre faturamento lançado fica nas Deduções; a estimativa do RF39 aparece como linha informativa (RF27.R3, DD-52).
 - **Obs4:** Folha aparece consolidada como "Pessoal (restrito)" para quem não pode ver sensíveis.
 
 **Alteração:**
@@ -1917,7 +1919,7 @@ Lista dos PDFs gerados, por mês e unidade.
 **Critérios de aceite:**
 
 - **CA01** – Dado o seed de referência, quando o DRE de outubro é gerado, então o Resultado Operacional coincide com o Resultado do dashboard (RF27) para o mesmo período.
-- **CA02** – Dado um Gerente sem VER_FOLHA, quando gera o PDF, então a folha aparece só como linha consolidada restrita, sem valor.
+- **CA02** – Dado um Gerente sem VER_FOLHA, quando abre a DRE (ou gera o PDF), então a folha aparece só como linha consolidada "Pessoal (restrito)", com o valor e sem nome de categoria (DD-41).
 
 ### RF29 – Exportação de Dados (Excel e CSV)
 
@@ -2458,10 +2460,10 @@ Requisito responsável por mostrar, a quem escolher ver, uma **estimativa gerenc
 
 - **R1** Opcional por empresa. Só o Dono ativa ou desativa. Com a opção desligada, nenhum valor de imposto estimado é calculado nem exibido. Quem vê, quando ligada: os mesmos papéis que veem o dashboard e a DRE, inclusive o Contador (RF06).
 - **R2** Regime: MEI, SIMPLES_NACIONAL, LUCRO_PRESUMIDO ou LUCRO_REAL (os quatro calculam no MVP). NAO_SEI não permite ativar. O regime tem data de início; a troca de regime vale a partir da data informada e os meses anteriores continuam com o regime que valia.
-- **R3** Cada regime pede parâmetros próprios, informados pelo Dono ou responsável (por exemplo: faturamento dos 12 meses anteriores e anexo ou atividade no Simples; percentuais de presunção e alíquotas no Presumido; créditos informados no Real; valor fixo mensal no MEI). A lista exata de parâmetros e as fórmulas de cada regime são pendência do Matheus (P16). **[PROVISÓRIO – P16]**
+- **R3** Cada regime pede parâmetros próprios, informados pelo Dono (por exemplo: faturamento dos 12 meses anteriores e anexo ou atividade no Simples, mas o faturamento dos 12 meses (RBT12) sai do histórico da empresa e o valor informado pelo Dono só vale como reserva quando o histórico é incompleto (DD-52); percentuais de presunção e alíquotas no Presumido; créditos informados no Real; valor fixo mensal no MEI). A lista exata de parâmetros e as fórmulas de cada regime são pendência do Matheus (P16). **[PROVISÓRIO – P16]**
 - **R4** As regras de cálculo (alíquotas, faixas, percentuais, datas) ficam em **tabela versionada por data de vigência**, mantida pelo Matheus. Mudar regra cria uma linha nova; nunca se edita a antiga. O cálculo de um mês usa as regras vigentes naquele mês. A reforma tributária (CBS e IBS a partir de 2027, com transição até 2033, datas a confirmar) entra como novas linhas de vigência, sem mudar código. **[PROVISÓRIO – P17]**
 - **R5** O cálculo é feito no servidor, em `packages/core`, em centavos inteiros, com arredondamento meio-para-cima e testes por regime. A IA não participa do cálculo (RNF13.R3).
-- **R6** O imposto estimado é **informativo**: aparece no dashboard (RF27.R9), na DRE (linha "Impostos sobre faturamento (estimado)") e na exportação, ao lado do imposto efetivamente lançado como despesa. O Resultado continua usando o lançado (RF27.R3), para não contar duas vezes. **[PROVISÓRIO – P16]** O Matheus confirma se a estimativa deve, no futuro, entrar no Resultado.
+- **R6** O imposto estimado é **informativo**: aparece no dashboard (RF27.R9), na DRE (linha "Impostos sobre faturamento (estimado)") e na exportação (aba "Imposto estimado" do XLSX, só com a opção ligada; o CSV não muda), ao lado do imposto efetivamente lançado como despesa. O Resultado continua usando o lançado (RF27.R3), para não contar duas vezes. **[PROVISÓRIO – P16]** O Matheus confirma se a estimativa deve, no futuro, entrar no Resultado.
 - **R7** Todo valor exibido traz o aviso: "Estimativa gerencial. Não substitui a apuração do contador."
 - **R8** Ativar, desativar e alterar regime ou parâmetros ficam registrados na trilha de auditoria (RNF04).
 

@@ -187,6 +187,101 @@ const BREAKDOWNS = {
   ],
 };
 
+// DRE do mês (F12, RF28): números fixos e coerentes entre si. Dono e contador veem a folha por
+// nome; o gerente sem VER_FOLHA recebe só "Pessoal (restrito)", com valor e sem sublinhas nem
+// nomes de categoria de folha (DD-41). Meses fora de jun a nov de 2026 vêm vazios.
+const DRE_BASE = { revenue: 1000000, previousRevenue: 900000 };
+
+function dreShare(amountCents, isEmpty) {
+  return isEmpty ? null : Math.round((amountCents * 1000) / DRE_BASE.revenue);
+}
+
+function dreLine(isEmpty, key, label, amountCents, previousCents, extra = {}) {
+  const change =
+    isEmpty || previousCents === 0
+      ? { changePermille: null, direction: null }
+      : indicator(amountCents, previousCents);
+  return {
+    key,
+    label,
+    kind: "line",
+    level: 0,
+    amountCents,
+    revenueSharePermille: dreShare(amountCents, isEmpty),
+    previousAmountCents: previousCents,
+    change: { changePermille: change.changePermille, direction: change.direction },
+    ...extra,
+  };
+}
+
+function dreChild(isEmpty, key, label, amountCents) {
+  return {
+    key,
+    label,
+    kind: "line",
+    level: 1,
+    amountCents,
+    revenueSharePermille: dreShare(amountCents, isEmpty),
+    previousAmountCents: null,
+    change: { changePermille: null, direction: null },
+  };
+}
+
+function dreBody(month, detail, sensitive) {
+  const isEmpty = !/^2026-(0[6-9]|1[01])$/.test(month);
+  const z = (cents) => (isEmpty ? 0 : cents);
+  const p = (cents) => (isEmpty ? 0 : cents);
+  const categories = detail === "categories";
+  const pessoal = sensitive
+    ? dreLine(isEmpty, "pessoal", "Pessoal", z(300000), p(290000), {
+        children: categories ? [dreChild(isEmpty, "salarios", "Salários", z(300000))] : undefined,
+      })
+    : dreLine(isEmpty, "restricted", "Pessoal (restrito)", z(300000), p(290000), {
+        kind: "restricted",
+      });
+  if (pessoal.children === undefined) delete pessoal.children;
+  const lines = [
+    dreLine(isEmpty, "revenue", "Receita bruta", z(1000000), p(900000), {
+      children: [
+        dreChild(isEmpty, "salao", "Salão", z(450000)),
+        dreChild(isEmpty, "ifood", "iFood", z(300000)),
+        dreChild(isEmpty, "delivery", "Delivery próprio", z(150000)),
+        dreChild(isEmpty, "none", "Sem canal", z(100000)),
+      ],
+    }),
+    dreLine(isEmpty, "deductions", "Deduções", z(35000), p(30000), {
+      children: [dreChild(isEmpty, "fees", "Taxas sobre as vendas", z(35000))],
+    }),
+    {
+      ...dreLine(isEmpty, "net_revenue", "Receita líquida", z(965000), p(870000)),
+      kind: "subtotal",
+    },
+    dreLine(isEmpty, "cmv", "CMV", z(250000), p(240000), {
+      children: categories ? [dreChild(isEmpty, "insumos", "Insumos", z(250000))] : undefined,
+    }),
+    { ...dreLine(isEmpty, "gross_profit", "Lucro bruto", z(715000), p(630000)), kind: "subtotal" },
+    pessoal,
+    dreLine(isEmpty, "ocupacao", "Ocupação", z(100000), p(100000)),
+    dreLine(isEmpty, "utilidades", "Utilidades", z(15000), p(14000)),
+    {
+      ...dreLine(isEmpty, "result", "Resultado operacional", z(300000), p(226000)),
+      kind: "subtotal",
+    },
+    {
+      ...dreLine(isEmpty, "investments", "Investimentos do mês", z(320000), p(320000)),
+      kind: "informative",
+    },
+  ];
+  for (const line of lines) if (line.children === undefined) delete line.children;
+  return {
+    month,
+    detail,
+    isEmpty,
+    lines,
+    recurringMissing: isEmpty ? [] : [{ label: "Energia", restricted: false }],
+  };
+}
+
 const JSON_FORBIDDEN = { status: 403, body: { code: "forbidden" } };
 
 // Roteia /api/reports/* (só GET). Os guards de sessão e de contexto ficam em fake-api.mjs.
@@ -201,6 +296,15 @@ export function answerReports(method, url, company) {
   if (pathname === "/api/reports/summary") {
     const compare = searchParams.get("compare") ?? "previous_period";
     return { status: 200, body: summaryBody(from, to, compare, sensitive) };
+  }
+  if (pathname === "/api/reports/dre") {
+    const month = searchParams.get("month");
+    const detail = searchParams.get("detail") ?? "groups";
+    if (month === null || !/^(19|20)\d{2}-(0[1-9]|1[0-2])$/.test(month))
+      return { status: 400, body: { code: "invalid_request" } };
+    if (detail !== "groups" && detail !== "categories")
+      return { status: 400, body: { code: "invalid_request" } };
+    return { status: 200, body: dreBody(month, detail, sensitive) };
   }
   if (pathname === "/api/reports/monthly") return { status: 200, body: monthlyBody(to) };
   if (pathname === "/api/reports/breakdown") {
