@@ -14,4 +14,4 @@ Modelo de referência: `process-inbound` (E4). Leia antes `.claude/rules/pg-boss
 5. **Adaptador pg-boss.** Como `infra/pg-boss-worker.ts`: `work` com `batchSize`, `perJobResults: true`, e `stop({ graceful: true, timeout })`.
 6. **Composição.** Só em `apps/api/src/composition.ts` e `worker.ts`.
 7. **Testes.** Unitário do caso de uso com repositório em memória e checagem de que o log não vaza conteúdo. Integração em `apps/api/test/` com Postgres e pg-boss reais e config rápida (retryDelay 0, expireInSeconds 1): caminho feliz, retry transitório, esgotar tentativas até a DLQ, payload inválido, reenfileirar sem duplicar, dois workers, parada limpa no meio de um job, worker derrubado e retomado.
-8. **Fechamento.** `pnpm typecheck && pnpm lint && pnpm test && pnpm test:int` e atualizar o plano.
+8. **Fechamento.** Teste de integração do worker, typecheck do pacote e `pnpm exec biome check` dos arquivos tocados; a suíte inteira só nos gatilhos da skill `testes-direcionados` (schema, config, dependência, contrato compartilhado) e no fechamento da etapa. Atualizar o plano.

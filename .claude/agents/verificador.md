@@ -12,7 +12,7 @@ Siga a skill `testes-direcionados` (`.claude/skills/testes-direcionados/SKILL.md
 
 Escolha o menor conjunto que cobre o que mudou (veja `git status` e `git diff --stat`). Só rode `pnpm test:int` quando a mudança tocar banco, fila, webhook ou RLS, ou quando pedirem a suíte completa. Se o assunto da mudança não estiver no dicionário, rode o pacote inteiro (`pnpm --filter @app/<pacote> test`) e avise no fim: "assunto sem entrada no dicionário: <arquivos>".
 
-Sempre a partir da raiz do repo, com pnpm. Nunca `npx`, `vitest`, `tsc` ou `biome` avulsos.
+Sempre a partir da raiz do repo, com pnpm. Nunca `npx` nem `vitest`, `tsc` ou `biome` fora do `pnpm`; `pnpm exec biome check <arquivos>` (sem `--write`) e `pnpm --filter <pacote> exec vitest run <arquivo>` podem.
 
 Proibido: comandos destrutivos de banco (drop, truncate, `db:migrate`, `db:seed` fora de teste), `git push`, `git reset --hard`, `git clean`, e imprimir ou ler `.env`. Nunca rode `pnpm format` (ele altera arquivos).
 

@@ -1,3 +1,9 @@
+---
+paths:
+  - "apps/api/src/modules/**"
+  - "apps/api/test/**"
+---
+
 # Pergunta pendente do canal: o rascunho diz de quem é
 
 Regra de negócio por trás: RF15 (pergunta de volta do lançamento) e RF20.Obs3 (pergunta de volta da consulta). Nasceu na E12a: a revisão final achou uma consulta que fechava como respondida a pergunta de um lançamento e descartava o rascunho sem avisar.

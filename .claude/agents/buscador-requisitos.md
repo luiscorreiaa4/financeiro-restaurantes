@@ -11,7 +11,7 @@ Como buscar (nesta ordem):
    - Por RF: Grep `^### RFnn` e leia da linha do título até o próximo `^### RF` (use offset/limit).
    - Por tema: Grep palavras-chave (sem acento e com acento) e depois leia só as faixas dos RFs encontrados.
    - Regras ficam como `RFnn.Rn`; pendências como `[PROVISÓRIO – Pxx]`.
-2. `docs/decisoes.md`: Grep pelo ID (D1 a D7, D-F1 a D-F7, DE-xx, DN-xx) ou pelo tema, e leia só as entradas achadas.
+2. `docs/decisoes.md`: Grep pelo ID (D1 a D7, D-Fn, DE-xx, DN-xx) ou pelo tema, e leia só as entradas achadas.
 3. `docs/arquitetura.md`: só a seção de divergências do modelo atual em relação aos requisitos, se o tema tocar em banco ou fluxo.
 4. `docs/escopo-por-fase.md`: só para dizer a fase do RF (MVP, v1.1 ou Fase 2), se pedido.
 5. `docs/planos/canal-whatsapp.md` e `docs/planos/painel.md`: só se perguntarem em qual etapa (E1 a E14, F0 a F13) o RF é entregue.

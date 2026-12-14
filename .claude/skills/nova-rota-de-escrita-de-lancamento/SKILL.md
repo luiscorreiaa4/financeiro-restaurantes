@@ -16,4 +16,4 @@ Modelo de referência: `POST /api/entries` (F3c) e `PATCH /api/entries/:id` (F3b
 7. **Testes de integração** (`apps/api/test/`): caminho feliz, sem `Origin` → 403 e nada gravado, duas empresas (a outra não vê nem colide), gerente sem VER_FOLHA e lançador com categoria sensível, valores absurdos (data `2026-02-30`, número gigante) sem 500, texto com CPF.
 8. **Painel**: método em `entries-api.ts`, mutação em `use-entries.ts` (invalida `tenantKey(ctx, "entries")`), tela com trava síncrona contra duplo clique.
 9. **API falsa do E2E** (`apps/web/e2e/fake-entries.mjs`, `fake-api.mjs`) com o mesmo formato de `entryDetailSchema`, ids e datas fixos, personas `-manager`, `-staff`, `-accountant`, `-readonly`; spec em `apps/web/e2e/` (regras em `.claude/rules/e2e-painel.md`).
-10. **Fecho**: `.claude/dicionario-testes.md`, `docs/arquitetura.md` (se mudou o modelo), tabela do plano e `f3-como-testar.md`.
+10. **Fecho**: `.claude/dicionario-testes.md`, `docs/arquitetura.md` (se mudou o modelo), tabela do plano e o roteiro à mão da etapa (`docs/planos/<etapa>-roteiro.md`).

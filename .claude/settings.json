@@ -37,7 +37,16 @@
       "Bash(pnpm --filter @app/api test:int)",
       "Bash(pnpm --filter @app/api test:int *)",
       "Bash(pnpm --filter @app/db test:int)",
-      "Bash(pnpm --filter @app/db test:int *)"
+      "Bash(pnpm --filter @app/db test:int *)",
+      "Bash(pnpm exec biome check *)",
+      "Bash(pnpm --filter * exec vitest run *)",
+      "Bash(pnpm --filter @app/web exec playwright test *)",
+      "Bash(docker info)",
+      "Bash(git status)",
+      "Bash(git status *)",
+      "Bash(git diff)",
+      "Bash(git diff *)",
+      "Bash(git log *)"
     ],
     "deny": [
       "Read(./.env)",
@@ -52,7 +61,14 @@
       "Bash(git push * main)",
       "Bash(git push *:main)",
       "Bash(git reset --hard *)",
-      "Bash(git clean *)"
+      "Bash(git clean *)",
+      "PowerShell(git push --force *)",
+      "PowerShell(git push -f *)",
+      "PowerShell(git push --force-with-lease *)",
+      "PowerShell(git push * main)",
+      "PowerShell(git push *:main)",
+      "PowerShell(git reset --hard *)",
+      "PowerShell(git clean *)"
     ]
   },
   "hooks": {
