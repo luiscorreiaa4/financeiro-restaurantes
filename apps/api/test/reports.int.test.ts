@@ -3,7 +3,9 @@ import {
   type BreakdownReport,
   breakdownReportSchema,
   type DashboardSummary,
+  type DreReport,
   dashboardSummarySchema,
+  dreReportSchema,
   type MonthlyReport,
   monthlyReportSchema,
 } from "@app/core/contracts";
@@ -460,5 +462,214 @@ describe("unitIds repetido", () => {
     );
     expect(twice).toEqual(once);
     expect(twice.indicators.grossRevenue.value).toBe(1_150_000);
+  });
+});
+
+describe("GET /api/reports/dre", () => {
+  const dreUrl = (query: string) => `/api/reports/dre?${query}`;
+
+  async function dreOf(who: Who, query: string): Promise<DreReport> {
+    const response = await get(who, dreUrl(query));
+    expect(response.statusCode).toBe(200);
+    const parsed = dreReportSchema.parse(response.json());
+    expect(response.json()).toEqual(parsed);
+    return parsed;
+  }
+
+  const resultOf = (dre: DreReport) => dre.lines.find((line) => line.key === "result");
+
+  it("Resultado da DRE == Resultado do summary (RF28.CA01), para dono, gerente sem VER_FOLHA e contador", async () => {
+    const cases: [string, Who, string][] = [
+      ["dono, todas", owner, ""],
+      ["dono, A1", owner, `&unitIds=${ref.unitA1}`],
+      ["gerente sem VER_FOLHA", managerNoPayroll, ""],
+      ["contador", accountant, ""],
+    ];
+    for (const [name, who, unit] of cases) {
+      const dre = await dreOf(who, `month=2026-10${unit}`);
+      const summary = await summaryOf(who, `${OCTOBER}${unit}&compare=none`);
+      expect(resultOf(dre)?.amountCents, name).toBe(summary.indicators.result.value);
+      expect(dre.month).toBe("2026-10");
+    }
+    const dre = await dreOf(owner, `month=2026-10&unitIds=${ref.unitA1}`);
+    expect(resultOf(dre)?.amountCents).toBe(401_500);
+  });
+
+  it("o mês anterior é o mês civil anterior (setembro tem receita de 10000 em A1)", async () => {
+    const dre = await dreOf(owner, `month=2026-10&unitIds=${ref.unitA1}`);
+    const gross = dre.lines.find((line) => line.key === "revenue");
+    expect(gross?.amountCents).toBe(1_150_000);
+    expect(gross?.previousAmountCents).toBe(10_000);
+    expect((await dreOf(owner, "month=2026-10&detail=categories")).detail).toBe("categories");
+  });
+
+  it("gerente sem VER_FOLHA: corpo cru sem nomes de folha nem grupo Pessoal", async () => {
+    for (const detail of ["groups", "categories"]) {
+      for (const month of ["2026-10", "2026-09"]) {
+        const response = await get(
+          managerNoPayroll,
+          dreUrl(`month=${month}&detail=${detail}&unitIds=${ref.unitA1}`),
+        );
+        expect(response.statusCode).toBe(200);
+        for (const name of [
+          "Folha de pagamento",
+          "Taxa sensível",
+          "Categoria do outro tenant",
+          "payrollRatio",
+          '"label":"Pessoal"',
+          '"key":"pessoal"',
+        ]) {
+          expect(response.body, `${month} ${detail} ${name}`).not.toContain(name);
+        }
+        if (month === "2026-10") expect(response.body).toContain("Pessoal (restrito)");
+      }
+    }
+  });
+
+  it("quem vê a folha lê o grupo Pessoal", async () => {
+    const response = await get(owner, dreUrl(`month=2026-10&unitIds=${ref.unitA1}`));
+    expect(response.body).toContain('"label":"Pessoal"');
+    expect(response.body).not.toContain("Pessoal (restrito)");
+  });
+
+  it("estimatedTax ausente (a estimativa ainda não é enviada nesta rota)", async () => {
+    // Com a opção ligada para a empresa (tax_settings do teste CA08), a chave segue ausente (RF39.CA01).
+    for (const who of [owner, manager, accountant, managerNoPayroll]) {
+      const response = await get(who, dreUrl("month=2026-10"));
+      expect(response.statusCode).toBe(200);
+      expect("estimatedTax" in (response.json() as object)).toBe(false);
+      expect(response.body).not.toContain("estimatedTax");
+    }
+  });
+
+  it("unidade fora do acesso: 403 forbidden", async () => {
+    const response = await get(manager, dreUrl(`month=2026-10&unitIds=${ref.unitA2}`));
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toEqual({ code: "forbidden" });
+  });
+
+  it("duas empresas: a B não vê nada da A e a A não muda com a B", async () => {
+    const b = await dreOf(ownerB, "month=2026-10");
+    expect(JSON.stringify(b)).not.toContain("Folha de pagamento");
+    // B: 99999 do seed + 777777 inseridos no teste de isolamento.
+    const bSummary = await summaryOf(ownerB, `${OCTOBER}&compare=none`);
+    expect(resultOf(b)?.amountCents).toBe(bSummary.indicators.result.value);
+    const bGross = b.lines.find((line) => line.key === "revenue");
+    expect(bGross?.amountCents).toBe(99_999 + 777_777);
+    const channelsOfA = (
+      await admin("select id from sales_channels where tenant_id = $1", [ref.tenantA])
+    ).rows.map((row) => row.id as string);
+    for (const id of channelsOfA) expect(JSON.stringify(b)).not.toContain(id);
+    const aSummary = await summaryOf(owner, `${OCTOBER}&compare=none`);
+    expect(aSummary.indicators.grossRevenue.value).toBe(1_200_000);
+    const a = await dreOf(owner, "month=2026-10");
+    const summary = await summaryOf(owner, `${OCTOBER}&compare=none`);
+    expect(resultOf(a)?.amountCents).toBe(summary.indicators.result.value);
+    const [unit] = (await admin("select id from units where tenant_id = $1", [ref.tenantB])).rows;
+    const foreign = await dreOf(owner, `month=2026-10&unitIds=${unit.id}`);
+    expect(foreign.isEmpty).toBe(true);
+  });
+
+  it("month inválido ou ausente: 400 invalid_request", async () => {
+    for (const query of [
+      "month=2026-13",
+      "month=2026-1",
+      "month=0000-01",
+      "month=",
+      "",
+      "month=2026-10&detail=x",
+    ]) {
+      const response = await get(owner, dreUrl(query));
+      expect(response.statusCode, query).toBe(400);
+      expect(response.json(), query).toEqual({ code: "invalid_request" });
+    }
+  });
+
+  it("mês sem lançamento: isEmpty", async () => {
+    expect((await dreOf(owner, "month=2025-01")).isEmpty).toBe(true);
+  });
+});
+
+describe("GET /api/reports/dre: contas à mão do seed (A1, outubro/2026)", () => {
+  const dreUrl = (query: string) => `/api/reports/dre?${query}`;
+  const A1_OCTOBER = () => `month=2026-10&unitIds=${ref.unitA1}`;
+
+  async function dreOf(who: Who, query: string): Promise<DreReport> {
+    const response = await get(who, dreUrl(query));
+    expect(response.statusCode).toBe(200);
+    return dreReportSchema.parse(response.json());
+  }
+  const amountOf = (dre: DreReport, key: string) =>
+    dre.lines.find((line) => line.key === key)?.amountCents;
+
+  it("o dono reconcilia cada linha com as contas do seed", async () => {
+    const dre = await dreOf(owner, A1_OCTOBER());
+    expect(amountOf(dre, "revenue")).toBe(1_150_000);
+    expect(amountOf(dre, "deductions")).toBe(57_500);
+    expect(amountOf(dre, "cmv")).toBe(309_000);
+    expect(amountOf(dre, "pessoal")).toBe(250_000);
+    expect(amountOf(dre, "ocupacao")).toBe(120_000);
+    expect(amountOf(dre, "other")).toBe(7_000);
+    expect(amountOf(dre, "uncategorized")).toBe(5_000);
+    expect(amountOf(dre, "investments")).toBe(320_000);
+    expect(amountOf(dre, "result")).toBe(401_500);
+  });
+
+  it("gerente sem VER_FOLHA: a folha vira restricted de 250000", async () => {
+    const dre = await dreOf(managerNoPayroll, A1_OCTOBER());
+    expect(amountOf(dre, "restricted")).toBe(250_000);
+    expect(amountOf(dre, "pessoal")).toBeUndefined();
+    expect(amountOf(dre, "result")).toBe(401_500);
+  });
+
+  it("detail=categories: CMV tem filhos; em groups não há children", async () => {
+    const detailed = await dreOf(owner, `${A1_OCTOBER()}&detail=categories`);
+    const cmv = detailed.lines.find((line) => line.key === "cmv");
+    const children = Object.fromEntries(
+      (cmv?.children ?? []).map((child) => [child.label, child.amountCents]),
+    );
+    expect(children).toMatchObject({ Insumos: 300_000, "Insumo contratado": 9_000 });
+    const grouped = await dreOf(owner, `${A1_OCTOBER()}&detail=groups`);
+    // Receita (por canal) e deduções sempre abrem; os grupos de despesa só em categories.
+    expect(grouped.lines.find((line) => line.key === "cmv")?.children).toBeUndefined();
+  });
+
+  it("virada de ano: janeiro/2027 traz dezembro/2026 em previousAmountCents", async () => {
+    await insertRevenue("2026-12-20", 33_333);
+    const dre = await dreOf(owner, `month=2027-01&unitIds=${ref.unitA1}`);
+    expect(dre.lines.find((line) => line.key === "revenue")?.previousAmountCents).toBe(33_333);
+    const december = await dreOf(owner, `month=2026-12&unitIds=${ref.unitA1}`);
+    expect(amountOf(december, "revenue")).toBe(33_333);
+  });
+
+  it("ano bissexto: fevereiro/2028 inclui o dia 29 e não o 1º de março", async () => {
+    await insertRevenue("2028-02-29", 44_444);
+    await insertRevenue("2028-03-01", 55_555);
+    const dre = await dreOf(owner, `month=2028-02&unitIds=${ref.unitA1}`);
+    expect(amountOf(dre, "revenue")).toBe(44_444);
+  });
+
+  async function insertRevenue(on: string, amount: number): Promise<void> {
+    const [user] = (await admin("select id from users order by id limit 1")).rows;
+    await admin(
+      `insert into entries (id, tenant_id, unit_id, type, occurred_on, paid_on, description,
+         amount_cents, net_cents, sales_channel_id, created_by)
+       values ($1, $2, $3, 'revenue', $4, $4, 'DRE', $5, $5, $6, $7)`,
+      [uuidv7(), ref.tenantA, ref.unitA1, on, amount, ref.channelA, user.id],
+    );
+  }
+
+  it("recortes: gerente com A1 e A2 → 403; dono com lista de 2 unidades soma as duas; seletor em todas → context_invalid", async () => {
+    const outside = await get(
+      manager,
+      dreUrl(`month=2026-10&unitIds=${ref.unitA1}&unitIds=${ref.unitA2}`),
+    );
+    expect(outside.statusCode).toBe(403);
+    expect(outside.json()).toEqual({ code: "forbidden" });
+    const both = await dreOf(owner, `month=2026-10&unitIds=${ref.unitA1}&unitIds=${ref.unitA2}`);
+    expect(amountOf(both, "revenue")).toBe(1_200_000);
+    const all = await get(managerAll, dreUrl("month=2026-10"));
+    expect(all.statusCode).toBe(403);
+    expect(all.json()).toEqual({ code: "context_invalid" });
   });
 });

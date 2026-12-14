@@ -100,6 +100,13 @@ export const ROUTE_MATRIX: readonly RouteCase[] = [
     expected: REPORT_READ,
   },
   {
+    name: "GET /api/reports/dre",
+    method: "GET",
+    // O lançador recebe 403 mesmo com query inválida: o guard roda antes do parse.
+    url: (_f, persona) => `/api/reports/dre?month=${persona === "staff" ? "invalido" : "2026-11"}`,
+    expected: REPORT_READ,
+  },
+  {
     name: "GET /api/entries",
     method: "GET",
     url: (f) => `/api/entries?${f.period}`,

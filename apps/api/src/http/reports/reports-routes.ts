@@ -1,4 +1,5 @@
 import {
+  buildDre,
   changeOf,
   computeIndicators,
   dreGroupLabel,
@@ -13,13 +14,18 @@ import {
   breakdownReportSchema,
   comparisonPeriod,
   dashboardSummarySchema,
+  dreQuerySchema,
+  dreReportSchema,
   type Indicator,
   type MonthlyReport,
   monthlyQuerySchema,
   monthlyReportSchema,
   monthsOf,
   monthsWindow,
+  type Period,
   reportQuerySchema,
+  shiftMonth,
+  wholeMonth,
 } from "@app/core/contracts";
 import { reportReader, withTenant } from "@app/db";
 import type { FastifyError, FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
@@ -50,6 +56,14 @@ function categoryLabel(key: string): string {
     default:
       return dreGroupLabel(key);
   }
+}
+
+/** Primeiro ao último dia de "AAAA-MM" e do mês civil anterior, em datas de negócio (texto). */
+function monthPeriods(month: string): { current: Period; previous: Period } {
+  const year = Number(month.slice(0, 4));
+  const number = Number(month.slice(5, 7));
+  const before = shiftMonth(year, number, -1);
+  return { current: wholeMonth(year, number), previous: wholeMonth(before.year, before.month) };
 }
 
 function indicator(
@@ -232,5 +246,21 @@ export const reportsRoutes: FastifyPluginAsync<{ deps: ReportsRoutesDeps }> = as
         sharePermille: ratioPermille(item.amountCents, totalCents),
       })),
     });
+  });
+  app.get("/api/reports/dre", { preHandler: guards }, async (request, reply) => {
+    const parsed = dreQuerySchema.safeParse(request.query);
+    if (!parsed.success) return invalidRequest(reply);
+    const query = parsed.data;
+    const scope = scopeOf(request, query.unitIds);
+    if (scope === null) return forbidden(reply);
+    const panel = panelOf(request);
+
+    const periods = monthPeriods(query.month);
+    const body = await withTenant(deps.appDb, panel.tenantId, async (tx) => ({
+      current: await reportReader.dreSums(tx, scope, periods.current, query.detail),
+      previous: await reportReader.dreSums(tx, scope, periods.previous, query.detail),
+      recurringMissing: await reportReader.recurringMissing(tx, scope, query.month),
+    }));
+    return dreReportSchema.parse(buildDre({ month: query.month, detail: query.detail, ...body }));
   });
 };
