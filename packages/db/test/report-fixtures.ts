@@ -7,6 +7,8 @@ export interface DashboardReference {
   tenantB: string;
   unitA1: string;
   unitA2: string;
+  /** Canal de venda "Salão" do tenant A. */
+  channelA: string;
   /** Soma de outubro/2026 na unidade A1 do tenant A, calculada à mão (nunca pelo reader). */
   expected: PeriodSums;
 }
@@ -261,6 +263,7 @@ export async function seedDashboardReference(admin: pg.Pool): Promise<DashboardR
     tenantB,
     unitA1,
     unitA2,
+    channelA,
     expected: {
       grossRevenueCents: 1150000,
       revenueWithOrdersCents: 750000,

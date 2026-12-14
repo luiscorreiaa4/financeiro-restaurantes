@@ -525,3 +525,365 @@ describe("reportReader.periodSums com excludeSensitive", () => {
     expect(await sums(ref.tenantA, [ref.unitA1])).toEqual(ref.expected);
   });
 });
+
+describe("reportReader.dreSums", () => {
+  const dre = (
+    tenantId: string,
+    unitIds: ReportScope["unitIds"],
+    canSeePayroll: boolean,
+    period: Period = OCTOBER,
+    detail: "groups" | "categories" = "groups",
+  ) =>
+    withTenant(appDb, tenantId, (tx) =>
+      reportReader.dreSums(tx, { unitIds, canSeePayroll }, period, detail),
+    );
+  const amounts = (rows: readonly { key: string; amountCents: number }[]) =>
+    Object.fromEntries(rows.map((r) => [r.key, r.amountCents]));
+
+  it("dreSums reconcilia com periodSums (dono e gerente sem VER_FOLHA)", async () => {
+    for (const canSee of [true, false]) {
+      for (const unitIds of [[ref.unitA1], [ref.unitA2], "all"] as const) {
+        const scope = { unitIds, canSeePayroll: canSee };
+        const got = await dre(ref.tenantA, unitIds, canSee);
+        const base = await withTenant(appDb, ref.tenantA, (tx) =>
+          reportReader.periodSums(tx, scope, OCTOBER),
+        );
+        expect(sumOf(got.revenueByChannel)).toBe(base.grossRevenueCents);
+        expect(got.feesCents + sumOf(got.deductions)).toBe(
+          base.feesCents + base.deductionExpensesCents,
+        );
+        expect(sumOf(got.operating)).toBe(base.operatingExpensesCents);
+        expect(got.investmentsCents).toBe(base.investmentsCents);
+      }
+    }
+  });
+
+  it("números à mão de A1 em outubro, com e sem VER_FOLHA", async () => {
+    const owner = await dre(ref.tenantA, [ref.unitA1], true);
+    expect(amounts(owner.revenueByChannel)).toEqual({ [ref.channelA]: 1150000 });
+    expect(owner.revenueByChannel[0]?.label).toBe("Salão");
+    expect(owner.feesCents).toBe(37500);
+    expect(owner.deductions.map((d) => [d.label, d.amountCents])).toEqual([
+      ["Comissão de plataforma", 20000],
+    ]);
+    expect(amounts(owner.operating)).toEqual({
+      pessoal: 250000,
+      cmv: 309000,
+      ocupacao: 120000,
+      other: 7000,
+      uncategorized: 5000,
+    });
+    expect(owner.investmentsCents).toBe(320000);
+    const manager = await dre(ref.tenantA, [ref.unitA1], false);
+    expect(amounts(manager.operating)).toEqual({
+      restricted: 250000,
+      cmv: 309000,
+      ocupacao: 120000,
+      other: 7000,
+      uncategorized: 5000,
+    });
+  });
+
+  it("gerente sem VER_FOLHA: pessoal e sensível no balde restricted, sem name", async () => {
+    for (const detail of ["groups", "categories"] as const) {
+      const got = await dre(ref.tenantA, [ref.unitA1], false, OCTOBER, detail);
+      const raw = JSON.stringify(got);
+      expect(raw).not.toContain("Folha de pagamento");
+      expect(raw).not.toContain("pessoal");
+      const restricted = got.operating.find((b) => b.key === "restricted");
+      expect(restricted?.amountCents).toBe(250000);
+      expect(restricted?.children).toBeUndefined();
+    }
+  });
+
+  it("dedução sensível vira restricted_deduction, sem name", async () => {
+    const september: Period = { from: "2026-09-01", to: "2026-09-30" };
+    const hidden = await dre(ref.tenantA, [ref.unitA1], false, september, "categories");
+    expect(hidden.deductions).toEqual([
+      { key: "restricted_deduction", label: expect.any(String), amountCents: 3000 },
+    ]);
+    expect(JSON.stringify(hidden)).not.toContain("Taxa sensível");
+    // categoria de outro tenant (junção vazia) é restrita sem VER_FOLHA; com VER_FOLHA é sem categoria.
+    expect(amounts(hidden.operating)).toEqual({ cmv: 22222, restricted: 4000 });
+    const visible = await dre(ref.tenantA, [ref.unitA1], true, september, "categories");
+    expect(visible.deductions.map((d) => d.label)).toEqual(["Taxa sensível"]);
+    expect(amounts(visible.operating)).toEqual({ cmv: 22222, uncategorized: 4000 });
+  });
+
+  it("duas empresas: B não soma nada de A", async () => {
+    const b = await dre(ref.tenantB, "all", true);
+    expect(sumOf(b.revenueByChannel)).toBe(99999);
+    expect(amounts(b.operating)).toEqual({ cmv: 88888 });
+    expect(b.deductions).toEqual([]);
+    expect(b.feesCents).toBe(0);
+    const empty = await dre(ref.tenantA, [], true);
+    expect(sumOf(empty.revenueByChannel)).toBe(0);
+    expect(empty.operating).toEqual([]);
+  });
+
+  it("lixeira fora: o insumo apagado de 11111 não entra", async () => {
+    const got = await dre(ref.tenantA, [ref.unitA1], true);
+    expect(got.operating.find((b) => b.key === "cmv")?.amountCents).toBe(309000);
+  });
+
+  it("modo categories abre children por nome; groups não", async () => {
+    const groups = await dre(ref.tenantA, [ref.unitA1], true, OCTOBER, "groups");
+    expect(groups.operating.every((b) => b.children === undefined)).toBe(true);
+    const cats = await dre(ref.tenantA, [ref.unitA1], true, OCTOBER, "categories");
+    const cmv = cats.operating.find((b) => b.key === "cmv");
+    expect(cmv?.children?.map((c) => [c.label, c.amountCents])).toEqual(
+      expect.arrayContaining([
+        ["Insumos", 300000],
+        ["Insumo contratado", 9000],
+      ]),
+    );
+    expect(cmv?.children).toHaveLength(2);
+    const lodging = cats.operating.find((b) => b.key === "ocupacao");
+    expect(lodging?.children?.map((c) => c.label)).toEqual(["Aluguel"]);
+  });
+
+  it("reconciliação com SQL independente (admin, tenant_id explícito)", async () => {
+    const got = await dre(ref.tenantA, [ref.unitA1], false);
+    const restricted = await scalar(
+      `select coalesce(sum(e.amount_cents),0)::text v from entries e
+         left join categories c on c.id = e.category_id
+        where e.tenant_id = $1 and e.unit_id = $2 and e.deleted_at is null
+          and e.occurred_on between '2026-10-01' and '2026-10-31' and e.type = 'expense'
+          and (c.kind is null or c.kind not in ('deduction','investment'))
+          and (e.category_id is not null and (c.is_sensitive is not false or c.dre_group = 'pessoal'))`,
+      [ref.tenantA, ref.unitA1],
+    );
+    expect(got.operating.find((b) => b.key === "restricted")?.amountCents).toBe(restricted);
+    const channel = await scalar(
+      `select coalesce(sum(amount_cents),0)::text v from entries
+        where tenant_id = $1 and unit_id = $2 and deleted_at is null and type = 'revenue'
+          and sales_channel_id = $3 and occurred_on between '2026-10-01' and '2026-10-31'`,
+      [ref.tenantA, ref.unitA1, ref.channelA],
+    );
+    expect(amounts(got.revenueByChannel)[ref.channelA]).toBe(channel);
+    expect(got.feesCents).toBe(
+      await scalar(
+        `select coalesce(sum(fee_cents),0)::text v from entries
+          where tenant_id = $1 and unit_id = $2 and deleted_at is null and type = 'revenue'
+            and occurred_on between '2026-10-01' and '2026-10-31'`,
+        [ref.tenantA, ref.unitA1],
+      ),
+    );
+  });
+});
+
+describe("reportReader.recurringMissing", () => {
+  const missing = (canSeePayroll: boolean, unitIds: ReportScope["unitIds"] = [ref.unitA1]) =>
+    withTenant(appDb, ref.tenantA, (tx) =>
+      reportReader.recurringMissing(tx, { unitIds, canSeePayroll }, "2024-12"),
+    );
+
+  it("lista só categoria com os 3 meses anteriores e nenhum no mês; folha vira uma linha sem nome", async () => {
+    const mk = (name: string, sensitive: boolean, kind: NewCategory["kind"] = "expense") =>
+      newCategory({ name, kind, dreGroup: sensitive ? "pessoal" : "operacionais", sensitive });
+    const rec = await mk("Recorrente completa", false);
+    const partial = await mk("Recorrente parcial", false);
+    const trashed = await mk("Recorrente na lixeira", false);
+    const paid = await mk("Recorrente paga em dez", false);
+    const ded = await mk("Recorrente dedução", false, "deduction");
+    const invest = await mk("Recorrente investimento", false, "investment");
+    const folhaA = await mk("Folha secreta A", true);
+    const folhaB = await mk("Folha secreta B", true);
+    for (const month of ["09", "10", "11"]) {
+      for (const category of [rec, trashed, paid, ded, invest, folhaA, folhaB]) {
+        await newEntry({ type: "expense", on: `2024-${month}-10`, amount: 1000, category });
+      }
+    }
+    for (const month of ["10", "11"]) {
+      await newEntry({ type: "expense", on: `2024-${month}-10`, amount: 1000, category: partial });
+    }
+    await newEntry({ type: "expense", on: "2024-12-05", amount: 1000, category: paid });
+    await db.admin.query(
+      `update entries set deleted_at = now(), deleted_by = created_by, restorable_until = current_date + 30
+        where tenant_id = $1 and category_id = $2 and occurred_on = '2024-11-10'`,
+      [ref.tenantA, trashed],
+    );
+
+    const owner = await missing(true);
+    expect(owner.map((r) => r.label).sort()).toEqual([
+      "Folha secreta A",
+      "Folha secreta B",
+      "Recorrente completa",
+      "Recorrente dedução",
+    ]);
+    expect(owner.every((r) => !r.restricted)).toBe(true);
+
+    const manager = await missing(false);
+    expect(manager.filter((r) => r.restricted)).toEqual([
+      { label: "Pessoal (restrito)", restricted: true },
+    ]);
+    expect(manager.map((r) => r.label).sort()).toEqual([
+      "Pessoal (restrito)",
+      "Recorrente completa",
+      "Recorrente dedução",
+    ]);
+    expect(JSON.stringify(manager)).not.toContain("Folha secreta");
+
+    expect(await missing(true, [ref.unitA2])).toEqual([]);
+    expect(await missing(true, [])).toEqual([]);
+    const other = await withTenant(appDb, ref.tenantB, (tx) =>
+      reportReader.recurringMissing(tx, { unitIds: "all", canSeePayroll: true }, "2024-12"),
+    );
+    expect(other).toEqual([]);
+  });
+});
+
+describe("reportReader.dreSums e recurringMissing: restrito sem is_sensitive e receita sem canal", () => {
+  const JUNE23: Period = { from: "2023-06-01", to: "2023-06-30" };
+  const dreOf = (canSeePayroll: boolean, detail: "groups" | "categories") =>
+    withTenant(appDb, ref.tenantA, (tx) =>
+      reportReader.dreSums(tx, { unitIds: [ref.unitA1], canSeePayroll }, JUNE23, detail),
+    );
+  const missingOf = (canSeePayroll: boolean, month: string) =>
+    withTenant(appDb, ref.tenantA, (tx) =>
+      reportReader.recurringMissing(tx, { unitIds: [ref.unitA1], canSeePayroll }, month),
+    );
+  let proLabore = "";
+  let sigilosa = "";
+  let normal = "";
+
+  it("grupo pessoal sem is_sensitive e sensível fora de pessoal vão ao balde restricted", async () => {
+    proLabore = await newCategory({
+      name: "Pró-labore",
+      kind: "expense",
+      dreGroup: "pessoal",
+      sensitive: false,
+    });
+    sigilosa = await newCategory({
+      name: "Consultoria sigilosa",
+      kind: "expense",
+      dreGroup: "operacionais",
+      sensitive: true,
+    });
+    normal = await newCategory({
+      name: "Compras gerais",
+      kind: "expense",
+      dreGroup: "operacionais",
+      sensitive: false,
+    });
+    for (const month of ["04", "05", "06"]) {
+      await newEntry({
+        type: "expense",
+        on: `2023-${month}-10`,
+        amount: 15000,
+        category: proLabore,
+      });
+      await newEntry({ type: "expense", on: `2023-${month}-11`, amount: 8000, category: sigilosa });
+    }
+    await newEntry({ type: "expense", on: "2023-06-12", amount: 5000, category: normal });
+
+    for (const detail of ["groups", "categories"] as const) {
+      const hidden = await dreOf(false, detail);
+      expect(amounts23(hidden.operating)).toEqual({ restricted: 23000, operacionais: 5000 });
+      const raw = JSON.stringify(hidden);
+      expect(raw).not.toContain("Pró-labore");
+      expect(raw).not.toContain("Consultoria sigilosa");
+      const visible = await dreOf(true, detail);
+      expect(amounts23(visible.operating)).toEqual({ pessoal: 15000, operacionais: 13000 });
+    }
+    const visible = await dreOf(true, "categories");
+    expect(
+      visible.operating
+        .find((b) => b.key === "operacionais")
+        ?.children?.map((c) => c.label)
+        .sort(),
+    ).toEqual(["Compras gerais", "Consultoria sigilosa"]);
+  });
+
+  it("recorrentes: as duas categorias restritas viram uma linha sem nome", async () => {
+    // Abril, maio e junho com lançamento; julho sem nenhum.
+    const hidden = await missingOf(false, "2023-07");
+    expect(hidden).toEqual([{ label: "Pessoal (restrito)", restricted: true }]);
+    expect(JSON.stringify(hidden)).not.toContain("Pró-labore");
+    expect(JSON.stringify(hidden)).not.toContain("Consultoria");
+    const owner = await missingOf(true, "2023-07");
+    expect(owner.map((r) => r.label).sort()).toEqual(["Consultoria sigilosa", "Pró-labore"]);
+  });
+
+  it("recorrentes na virada do ano: janeiro olha out, nov e dez do ano anterior", async () => {
+    const cat = await newCategory({
+      name: "Virada de ano",
+      kind: "expense",
+      dreGroup: "utilidades",
+      sensitive: false,
+    });
+    const partial = await newCategory({
+      name: "Virada incompleta",
+      kind: "expense",
+      dreGroup: "utilidades",
+      sensitive: false,
+    });
+    for (const month of ["10", "11", "12"]) {
+      await newEntry({ type: "expense", on: `2024-${month}-15`, amount: 900, category: cat });
+    }
+    for (const month of ["10", "11"]) {
+      await newEntry({ type: "expense", on: `2024-${month}-15`, amount: 900, category: partial });
+    }
+    const labels = (await missingOf(true, "2025-01")).map((r) => r.label);
+    expect(labels).toContain("Virada de ano");
+    expect(labels).not.toContain("Virada incompleta");
+    // Em dezembro de 2024 a categoria já tem lançamento no mês, então não está faltando.
+    expect((await missingOf(true, "2024-12")).map((r) => r.label)).not.toContain("Virada de ano");
+  });
+
+  it("receita sem canal vira a chave none", async () => {
+    // O CHECK é tirado e recolocado NOT VALID só para este insert.
+    await db.admin.query("alter table entries drop constraint entries_revenue_channel_check");
+    try {
+      await db.admin.query(
+        `insert into entries (id, tenant_id, unit_id, type, occurred_on, paid_on, description,
+           amount_cents, fee_cents, net_cents, created_by)
+         select $1, $2, $3, 'revenue', '2023-02-10', '2023-02-10', 'Sem canal', 7000, 500, 6500,
+                created_by from entries where tenant_id = $2 limit 1`,
+        [uuidv7(), ref.tenantA, ref.unitA1],
+      );
+    } finally {
+      await db.admin.query(
+        `alter table entries add constraint entries_revenue_channel_check
+           check (type <> 'revenue' or sales_channel_id is not null) not valid`,
+      );
+    }
+    const feb: Period = { from: "2023-02-01", to: "2023-02-28" };
+    const got = await withTenant(appDb, ref.tenantA, (tx) =>
+      reportReader.dreSums(tx, { unitIds: [ref.unitA1], canSeePayroll: true }, feb, "groups"),
+    );
+    expect(got.revenueByChannel).toEqual([{ key: "none", label: "Sem canal", amountCents: 7000 }]);
+    expect(got.feesCents).toBe(500);
+  });
+
+  it("reconciliação com SQL independente: deduções, grupos e investimentos de outubro", async () => {
+    const got = await withTenant(appDb, ref.tenantA, (tx) =>
+      reportReader.dreSums(tx, { unitIds: [ref.unitA1], canSeePayroll: true }, OCTOBER, "groups"),
+    );
+    const e = ref.expected;
+    const expense = (cond: string) =>
+      scalar(
+        `select coalesce(sum(e.amount_cents),0)::text v from entries e
+           left join categories c on c.id = e.category_id
+          where e.tenant_id = $1 and e.unit_id = $2 and e.deleted_at is null
+            and e.occurred_on between '2026-10-01' and '2026-10-31' and e.type = 'expense' and ${cond}`,
+        [ref.tenantA, ref.unitA1],
+      );
+    expect(sumOf(got.deductions)).toBe(await expense("c.kind = 'deduction'"));
+    expect(sumOf(got.deductions)).toBe(e.deductionExpensesCents);
+    expect(got.investmentsCents).toBe(await expense("c.kind = 'investment'"));
+    expect(got.investmentsCents).toBe(e.investmentsCents);
+    const op = "(c.kind is null or c.kind not in ('deduction','investment'))";
+    const bucket = (key: string) => got.operating.find((b) => b.key === key)?.amountCents ?? 0;
+    expect(bucket("cmv")).toBe(await expense(`${op} and c.dre_group = 'cmv'`));
+    expect(bucket("cmv")).toBe(e.cmvCents);
+    expect(bucket("pessoal")).toBe(await expense(`${op} and c.dre_group = 'pessoal'`));
+    expect(bucket("pessoal")).toBe(e.payrollCents);
+    expect(bucket("ocupacao")).toBe(await expense(`${op} and c.dre_group = 'ocupacao'`));
+    expect(bucket("uncategorized")).toBe(await expense("e.category_id is null"));
+    expect(sumOf(got.operating)).toBe(e.operatingExpensesCents);
+  });
+});
+
+const amounts23 = (rows: readonly { key: string; amountCents: number }[]) =>
+  Object.fromEntries(rows.map((r) => [r.key, r.amountCents]));
