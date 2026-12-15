@@ -243,13 +243,7 @@ export async function createTenant(admin: pg.Pool, name = "Restaurante"): Promis
      values ($1, $2, 'code', 'hash', '127.0.0.1', now() + interval '10 minutes')`,
     [uuidv7(), `cadastro.${uuidv7()}@exemplo.com`],
   );
-  // Regra de EXEMPLO (global): os valores reais dependem de P16 e P17 [PROVISÓRIO].
-  await run(
-    `insert into tax_rules (id, regime, valid_from, components)
-     values ($1, 'mei', '2020-01-01', '[{"label":"DAS-MEI","formula":{"kind":"fixed_monthly","amountCents":7190}}]')
-     on conflict (regime, valid_from) do nothing`,
-    [uuidv7()],
-  );
+  // `tax_rules` é global e vem da migration 0032 (regras provisórias, P16): a fixture não insere.
   return f;
 }
 
