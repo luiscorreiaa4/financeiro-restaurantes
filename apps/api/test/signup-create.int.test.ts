@@ -584,7 +584,10 @@ describe("gravação da conta no autocadastro (RF01)", () => {
         [simples.response.json().tenantId],
       )
     ).rows;
-    expect(rows).toEqual([{ regime: "simples_nacional", enabled: false, valid_from: today }]);
+    // A vigência é o dia 1 do mês do cadastro: o PUT do imposto só aceita esse dia (RF39.R2).
+    expect(rows).toEqual([
+      { regime: "simples_nacional", enabled: false, valid_from: `${today.slice(0, 7)}-01` },
+    ]);
 
     const notSure = await signup({ taxRegime: "not_sure" });
     expect(notSure.response.statusCode).toBe(201);

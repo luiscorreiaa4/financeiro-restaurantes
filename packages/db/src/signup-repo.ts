@@ -170,7 +170,8 @@ async function insertCompany(
     await tx.insert(taxSettings).values({
       id: uuidv7(),
       tenantId: ids.tenantId,
-      validFrom: rows.signupDate,
+      // A vigência é sempre o dia 1 do mês (RF39.R2): o PUT de `/api/settings/tax` só aceita esse dia.
+      validFrom: `${rows.signupDate.slice(0, 7)}-01`,
       enabled: false,
       regime,
       createdBy: ownerId,

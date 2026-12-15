@@ -58,7 +58,8 @@ export interface BreakdownRow {
 /** Despesa que entra no total mensal: dedução ou operacional (investimento fora). */
 const EXPENSE_COUNTED = `e.type = 'expense' and (c.kind is null or c.kind <> 'investment')`;
 
-function unitFilter(scope: ReportScope) {
+/** Filtro de unidades do recorte (`e.unit_id`); lista vazia não casa nada. */
+export function unitFilter(scope: ReportScope) {
   return scope.unitIds === "all"
     ? sql`true`
     : sql`e.unit_id = any(${arrayLiteral(scope.unitIds)}::uuid[])`;
@@ -71,7 +72,7 @@ const DRE_KNOWN_GROUPS: ReadonlySet<string> = new Set(DRE_OPERATING_GROUPS);
  * Despesa restrita para o ator: sem VER_FOLHA, categoria sensível (falha fechado) ou do grupo
  * "pessoal". Nunca nula. Texto fixo do código.
  */
-function restrictedExpression(scope: ReportScope): string {
+export function restrictedExpression(scope: ReportScope): string {
   return scope.canSeePayroll
     ? "false"
     : `(${sensitiveExpression("e", "c")} or c.dre_group is not distinct from 'pessoal')`;
@@ -378,6 +379,40 @@ export const reportReader = {
       ),
       investmentsCents,
     };
+  },
+
+  /**
+   * Receita bruta por mês civil do período, no recorte de unidades, com a mesma definição de
+   * `periodSums` (todo lançamento `revenue`, sem lixeira). Meses sem receita voltam com 0 (F12,
+   * RF39). Em ordem; `period` cobre os meses civis de `from` até `to`.
+   */
+  async revenueByMonth(
+    tx: Transaction,
+    scope: ReportScope,
+    period: Period,
+  ): Promise<readonly { month: string; grossRevenueCents: number }[]> {
+    const result = await tx.execute<{ month: string; gross: string }>(sql`
+      select to_char(m.month, 'YYYY-MM') as month,
+        coalesce(sum(e.amount_cents), 0)::bigint::text as gross
+      from generate_series(
+        date_trunc('month', ${period.from}::date)::date::timestamp,
+        date_trunc('month', ${period.to}::date)::date::timestamp,
+        interval '1 month'
+      ) as m(month)
+      left join entries e
+        on e.type = 'revenue'
+       and e.deleted_at is null
+       and e.occurred_on between ${period.from}::date and ${period.to}::date
+       and e.occurred_on >= m.month::date
+       and e.occurred_on < (m.month + interval '1 month')::date
+       and ${unitFilter(scope)}
+      group by m.month
+      order by m.month
+    `);
+    return result.rows.map((row) => ({
+      month: row.month,
+      grossRevenueCents: toCents(row.gross),
+    }));
   },
 
   /**
