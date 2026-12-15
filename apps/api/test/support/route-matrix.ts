@@ -407,6 +407,52 @@ export const SETTINGS_ROUTE_MATRIX: readonly SettingsRouteCase[] = [
   },
 ];
 
+/**
+ * Imposto estimado (F12, RF39.R1): ler e configurar são só do dono (`tax:configure`); gerente (com
+ * ou sem VER_FOLHA), lançador e contador recebem 403 no GET e no PUT, antes do parse do corpo. A
+ * conta somente leitura lê e é barrada no PUT. O corpo ativa o Simples sem RBT12 numa empresa sem
+ * histórico: quem pode gravar chega ao 422 sem gravar nada. Roda em `settings-tax.int.test.ts`.
+ */
+export interface TaxRouteCase {
+  readonly name: string;
+  readonly method: "GET" | "PUT";
+  readonly url: () => string;
+  readonly body?: () => unknown;
+  readonly expected: Readonly<Record<Persona, number>>;
+}
+
+const TAX_READ: TaxRouteCase["expected"] = {
+  owner: 200,
+  manager: 403,
+  managerNoPayroll: 403,
+  staff: 403,
+  accountant: 403,
+  restricted: 401,
+  readOnly: 200,
+  staffNoPanel: 401,
+};
+
+export const TAX_ROUTE_MATRIX: readonly TaxRouteCase[] = [
+  {
+    name: "GET /api/settings/tax",
+    method: "GET",
+    url: () => "/api/settings/tax",
+    expected: TAX_READ,
+  },
+  {
+    name: "PUT /api/settings/tax",
+    method: "PUT",
+    url: () => "/api/settings/tax",
+    body: () => ({
+      enabled: true,
+      regime: "simples_nacional",
+      validFrom: "2026-01-01",
+      params: {},
+    }),
+    expected: settingsWrite(422),
+  },
+];
+
 const MISSING_CATALOG_ID = "01900000-0000-7000-8000-000000000002";
 
 /**

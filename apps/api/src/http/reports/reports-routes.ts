@@ -27,8 +27,9 @@ import {
   shiftMonth,
   wholeMonth,
 } from "@app/core/contracts";
-import { reportReader, withTenant } from "@app/db";
+import { reportReader, type TaxRepo, withTenant } from "@app/db";
 import type { FastifyError, FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
+import { estimateForPeriod } from "../../modules/reports/tax-estimate";
 import {
   decoratePanelRequest,
   type PanelDeps,
@@ -37,7 +38,10 @@ import {
   requireTenantRoute,
 } from "../panel/panel-context";
 
-export type ReportsRoutesDeps = PanelDeps;
+export type ReportsRoutesDeps = PanelDeps & {
+  /** Imposto estimado (F12, RF39): configuração, regras e histórico do RBT12. */
+  readonly taxRepo: TaxRepo;
+};
 
 const NOT_INFORMED_CHANNEL = "Não informado";
 const NOT_INFORMED_PAYMENT = "Não informada";
@@ -106,7 +110,8 @@ function buildIndicators(
  * Relatórios do dashboard (F4, RF27). Guard `report:view` (e não `requireEntryAction`: relatório
  * não é lançamento; o lançador recebe 403). O recorte sai de `reportScopeFor`; um único
  * `withTenant` por requisição. Erros só com `{ code }`; nenhum valor ou nome em log (regra 9).
- * Os totais incluem a folha (DD-41); `estimatedTax` nunca é enviado na F4 (CA08).
+ * Os totais incluem a folha (DD-41). `estimatedTax` só sai no summary e na DRE, e só com a opção
+ * de imposto ligada: com ela desligada a chave some (RF39.CA01, RF27.CA08).
  */
 export const reportsRoutes: FastifyPluginAsync<{ deps: ReportsRoutesDeps }> = async (
   app,
@@ -125,6 +130,8 @@ export const reportsRoutes: FastifyPluginAsync<{ deps: ReportsRoutesDeps }> = as
     }
     return reply.code(status).send({ code: "invalid_request" });
   });
+
+  const taxDeps = { taxRepo: deps.taxRepo, reportReader };
 
   const guards = [
     requirePanelContext(deps),
@@ -168,6 +175,7 @@ export const reportsRoutes: FastifyPluginAsync<{ deps: ReportsRoutesDeps }> = as
       current: await reportReader.periodSums(tx, scope, period),
       previous:
         previousPeriod === null ? null : await reportReader.periodSums(tx, scope, previousPeriod),
+      estimatedTax: await estimateForPeriod(tx, taxDeps, panel.tenantId, scope, period),
     }));
     const current = computeIndicators(sums.current);
     const previous = sums.previous === null ? null : computeIndicators(sums.previous);
@@ -181,6 +189,8 @@ export const reportsRoutes: FastifyPluginAsync<{ deps: ReportsRoutesDeps }> = as
       isEmpty: sums.current.entryCount === 0,
       ticketCoveragePermille: current.ticketCoveragePermille,
       indicators: buildIndicators(current, previous, scope.canSeePayroll),
+      // A chave só existe com a opção de imposto ligada (RF39.CA01).
+      ...(sums.estimatedTax === null ? {} : { estimatedTax: sums.estimatedTax }),
     });
   });
 
@@ -260,7 +270,13 @@ export const reportsRoutes: FastifyPluginAsync<{ deps: ReportsRoutesDeps }> = as
       current: await reportReader.dreSums(tx, scope, periods.current, query.detail),
       previous: await reportReader.dreSums(tx, scope, periods.previous, query.detail),
       recurringMissing: await reportReader.recurringMissing(tx, scope, query.month),
+      estimatedTax: await estimateForPeriod(tx, taxDeps, panel.tenantId, scope, periods.current),
     }));
-    return dreReportSchema.parse(buildDre({ month: query.month, detail: query.detail, ...body }));
+    const { estimatedTax, ...sums } = body;
+    return dreReportSchema.parse({
+      ...buildDre({ month: query.month, detail: query.detail, ...sums }),
+      // A chave só existe com a opção de imposto ligada (RF39.CA01).
+      ...(estimatedTax === null ? {} : { estimatedTax }),
+    });
   });
 };

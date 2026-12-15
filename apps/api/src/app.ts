@@ -9,7 +9,7 @@ import type { PanelDeps } from "./http/panel/panel-context";
 import { panelRoutes } from "./http/panel/panel-routes";
 import { type ProfileRoutesDeps, profileRoutes } from "./http/profile/profile-routes";
 import { type RecoveryRoutesDeps, recoveryRoutes } from "./http/recovery/recovery-routes";
-import { reportsRoutes } from "./http/reports/reports-routes";
+import { type ReportsRoutesDeps, reportsRoutes } from "./http/reports/reports-routes";
 import {
   type RestrictedUnitsDeps,
   restrictedUnitsRoutes,
@@ -20,6 +20,7 @@ import { type CategoriesRoutesDeps, categoriesRoutes } from "./http/settings/cat
 import { type FeeReapplyRoutesDeps, feeReapplyRoutes } from "./http/settings/fee-reapply-routes";
 import { type MembersRoutesDeps, membersRoutes } from "./http/settings/members-routes";
 import { type SuppliersRoutesDeps, suppliersRoutes } from "./http/settings/suppliers-routes";
+import { type TaxRoutesDeps, taxRoutes } from "./http/settings/tax-routes";
 import { type UnitsRoutesDeps, unitsRoutes } from "./http/settings/units-routes";
 import { type SignupRoutesDeps, signupRoutes } from "./http/signup/signup-routes";
 import { type WhatsAppWebhookDeps, whatsappWebhookRoutes } from "./http/webhooks/whatsapp";
@@ -41,6 +42,8 @@ export interface AppDeps {
   readonly panel?: PanelDeps;
   /** Lançamentos do painel (F3a, RF22): `GET /api/entries`, `/api/entries/totals` e `/api/entries/options`. */
   readonly entries?: EntriesRoutesDeps;
+  /** Relatórios do dashboard e da DRE (F4, F12, RF27, RF28, RF39): `/api/reports/*`. */
+  readonly reports?: ReportsRoutesDeps;
   /** Exportação Excel/CSV (F5, RF29): `/api/exports*`. */
   readonly exports?: ExportsRoutesDeps;
   /** Importação de planilha e XML de NF-e (E14b, RF35): `/api/imports*`. */
@@ -52,7 +55,8 @@ export interface AppDeps {
     SuppliersRoutesDeps &
     FeeReapplyRoutesDeps &
     MembersRoutesDeps &
-    AccountantsRoutesDeps;
+    AccountantsRoutesDeps &
+    TaxRoutesDeps;
   /** Reativar unidade no acesso restrito (F6a, DD-33): `/api/restricted/units*`. */
   readonly restricted?: RestrictedUnitsDeps;
   /** Destino dos logs; o padrão é stdout. Existe para os testes lerem o que foi registrado. */
@@ -87,8 +91,7 @@ export function buildApp(env: Pick<Env, "LOG_LEVEL" | "APP_URL">, deps: AppDeps 
   if (deps.profile) app.register(profileRoutes, { deps: deps.profile });
   if (deps.panel) app.register(panelRoutes, { deps: deps.panel });
   if (deps.entries) app.register(entriesRoutes, { deps: deps.entries });
-  // Relatórios do dashboard (F4, RF27): só precisam do contexto do painel, as mesmas deps.
-  if (deps.entries) app.register(reportsRoutes, { deps: deps.entries });
+  if (deps.reports) app.register(reportsRoutes, { deps: deps.reports });
   if (deps.exports) app.register(exportsRoutes, { deps: deps.exports });
   if (deps.imports) app.register(importsRoutes, { deps: deps.imports });
   if (deps.settings) app.register(unitsRoutes, { deps: deps.settings });
@@ -98,6 +101,7 @@ export function buildApp(env: Pick<Env, "LOG_LEVEL" | "APP_URL">, deps: AppDeps 
   if (deps.settings) app.register(feeReapplyRoutes, { deps: deps.settings });
   if (deps.settings) app.register(membersRoutes, { deps: deps.settings });
   if (deps.settings) app.register(accountantsRoutes, { deps: deps.settings });
+  if (deps.settings) app.register(taxRoutes, { deps: deps.settings });
   if (deps.restricted) app.register(restrictedUnitsRoutes, { deps: deps.restricted });
 
   return app;

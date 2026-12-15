@@ -44,6 +44,7 @@ import {
   createSignupRepo,
   createSignupStore,
   createSuppliersSettingsRepo,
+  createTaxRepo,
   createTenantConversationRepo,
   createUnitSettingsRepo,
   createUsageGuardStore,
@@ -128,6 +129,7 @@ export async function compose(
       profile: auth.profile,
       panel: auth.panel,
       entries: auth.entries,
+      reports: auth.reports,
       exports: auth.exports,
       imports: auth.imports,
       settings: auth.settings,
@@ -154,6 +156,7 @@ function composeAuth(
   profile: NonNullable<AppDeps["profile"]>;
   panel: NonNullable<AppDeps["panel"]>;
   entries: NonNullable<AppDeps["entries"]>;
+  reports: NonNullable<AppDeps["reports"]>;
   exports: NonNullable<AppDeps["exports"]>;
   imports: NonNullable<AppDeps["imports"]>;
   settings: NonNullable<AppDeps["settings"]>;
@@ -280,6 +283,8 @@ function composeAuth(
     // Lançamentos (F3a, F3b): os mesmos guards e o mesmo banco do painel, mais o relógio, o
     // cadastro e a gravação da edição (o mesmo `EntryStore` do canal, pelo papel `app`).
     entries: { ...panel, clock, store: createEntryStore(appDb), newId: uuidv7 },
+    // Relatórios (F4, F12): os mesmos guards do painel, mais o imposto estimado (RF39).
+    reports: { ...panel, taxRepo: createTaxRepo(appDb) },
     // Importações (E14b): a mesma pasta de arquivos do worker; o XML é registrado na requisição.
     imports: {
       ...panel,
@@ -316,6 +321,8 @@ function composeAuth(
       directory: createMemberDirectory(authDb),
       // Contador (F13a): vínculos pelo `app` sob RLS.
       accountants: createAccessRepo(appDb),
+      // Imposto estimado (F12, RF39): configuração só do dono, gravada com auditoria.
+      taxRepo: createTaxRepo(appDb),
       productPhoneE164: productPhoneOf(env.PRODUCT_WHATSAPP_NUMBER),
       email,
       loginUrl: new URL("/login", env.APP_URL).toString(),
