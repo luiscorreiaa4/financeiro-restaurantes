@@ -284,8 +284,53 @@ function dreBody(month, detail, sensitive) {
 
 const JSON_FORBIDDEN = { status: 403, body: { code: "forbidden" } };
 
+// Imposto estimado (F12b, RF39): a chave `estimatedTax` só existe com a opção ligada na API falsa de
+// configurações (e2e/fake-settings.mjs). Valores fixos sobre a receita bruta de novembro (R$ 10.000,00
+// no resumo), sem regra de verdade; o aviso é o texto fixo do RF39.R7 (o teste de contrato confere).
+const TAX_DISCLAIMER = "Estimativa gerencial. Não substitui a apuração do contador.";
+const TAX_GROSS_CENTS = 1_000_000;
+const TAX_COMPONENTS = {
+  mei: [["DAS", 8205]],
+  simples_nacional: [["Simples Nacional (Anexo I)", 48_250]],
+  lucro_presumido: [
+    ["PIS", 6500],
+    ["COFINS", 30_000],
+    ["IRPJ", 12_000],
+    ["CSLL", 10_800],
+  ],
+  lucro_real: [["PIS e COFINS (não cumulativos)", 92_500]],
+};
+
+function estimatedTaxBody(config, to, isEmpty) {
+  if (config?.enabled !== true || !(config.regime in TAX_COMPONENTS)) return null;
+  const month = to.slice(0, 7);
+  const credits = config.regime === "lucro_real" ? (config.params.creditsCents ?? 0) : 0;
+  const components = TAX_COMPONENTS[config.regime].map(([label, cents]) => ({
+    label,
+    amountCents: isEmpty && config.regime !== "mei" ? 0 : Math.max(0, cents - credits),
+  }));
+  const amountCents = components.reduce((sum, c) => sum + c.amountCents, 0);
+  return {
+    amountCents,
+    revenueSharePermille: isEmpty ? null : Math.round((amountCents * 1000) / TAX_GROSS_CENTS),
+    regime: config.regime,
+    months: [
+      {
+        month,
+        regime: config.regime,
+        amountCents,
+        components,
+        ...(config.regime === "simples_nacional" ? { rbt12Source: "informed" } : {}),
+      },
+    ],
+    issues: [],
+    disclaimer: TAX_DISCLAIMER,
+  };
+}
+
 // Roteia /api/reports/* (só GET). Os guards de sessão e de contexto ficam em fake-api.mjs.
-export function answerReports(method, url, company) {
+// `taxConfig`: configuração do imposto da empresa (fake-settings.mjs), ou null se nunca configurada.
+export function answerReports(method, url, company, taxConfig = null) {
   if (!REPORT_ROLES.includes(company.role)) return JSON_FORBIDDEN;
   if (method !== "GET") return { status: 404, body: { error: "not_found" } };
   const { pathname, searchParams } = new URL(url, "http://localhost");
@@ -295,7 +340,9 @@ export function answerReports(method, url, company) {
 
   if (pathname === "/api/reports/summary") {
     const compare = searchParams.get("compare") ?? "previous_period";
-    return { status: 200, body: summaryBody(from, to, compare, sensitive) };
+    const summary = summaryBody(from, to, compare, sensitive);
+    const estimated = estimatedTaxBody(taxConfig, to, summary.isEmpty);
+    return { status: 200, body: estimated ? { ...summary, estimatedTax: estimated } : summary };
   }
   if (pathname === "/api/reports/dre") {
     const month = searchParams.get("month");
@@ -304,7 +351,9 @@ export function answerReports(method, url, company) {
       return { status: 400, body: { code: "invalid_request" } };
     if (detail !== "groups" && detail !== "categories")
       return { status: 400, body: { code: "invalid_request" } };
-    return { status: 200, body: dreBody(month, detail, sensitive) };
+    const dre = dreBody(month, detail, sensitive);
+    const estimated = estimatedTaxBody(taxConfig, `${month}-01`, dre.isEmpty);
+    return { status: 200, body: estimated ? { ...dre, estimatedTax: estimated } : dre };
   }
   if (pathname === "/api/reports/monthly") return { status: 200, body: monthlyBody(to) };
   if (pathname === "/api/reports/breakdown") {

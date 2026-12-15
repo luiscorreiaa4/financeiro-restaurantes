@@ -225,6 +225,13 @@
       "when": 1796932655436,
       "tag": "0031_f13_accountant",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797291656952,
+      "tag": "0032_f12_tax_rules",
+      "breakpoints": true
     }
   ]
 }

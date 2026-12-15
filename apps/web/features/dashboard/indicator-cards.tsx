@@ -1,6 +1,7 @@
 import type { DashboardSummary, Indicator } from "@app/core/contracts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCents, formatPermille } from "@/lib/format";
+import { EstimatedTaxCard } from "./estimated-tax-card";
 
 type Unit = "money" | "permille";
 /** Se subir é bom, ruim ou nem uma coisa nem outra. Mapa fixo por indicador (DD-41): não é conta. */
@@ -74,7 +75,8 @@ function toneClass(tone: Tone, direction: Indicator["direction"]): string {
 
 /**
  * Cartões do RF27. Mostra o que o servidor calculou: valor, variação e direção. O cartão de
- * folha só existe se `payrollRatio` veio na resposta (RF27.R5, CA02).
+ * folha só existe se `payrollRatio` veio na resposta (RF27.R5, CA02), e o do imposto estimado só
+ * se `estimatedTax` veio (RF27.R9, CA08).
  */
 export function IndicatorCards({ summary }: { summary: DashboardSummary }) {
   const { indicators, comparison } = summary;
@@ -110,6 +112,7 @@ export function IndicatorCards({ summary }: { summary: DashboardSummary }) {
           </Card>
         );
       })}
+      {summary.estimatedTax !== undefined && <EstimatedTaxCard estimate={summary.estimatedTax} />}
     </div>
   );
 }

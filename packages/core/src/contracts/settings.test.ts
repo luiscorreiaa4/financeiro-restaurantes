@@ -26,6 +26,8 @@ import {
   supplierListSchema,
   supplierPatchSchema,
   supplierSettingsSchema,
+  taxSettingsResponseSchema,
+  taxSettingsUpdateSchema,
   unitInputSchema,
   unitPatchSchema,
   unitSettingsSchema,
@@ -188,6 +190,93 @@ describe("contrato de configurações", () => {
         .success,
     ).toBe(true);
     expect(restrictedUnitsSchema.safeParse({ units: [], extra: 1 }).success).toBe(false);
+  });
+});
+
+describe("contrato do imposto estimado (F12, RF39)", () => {
+  const update = {
+    enabled: true,
+    regime: "simples_nacional",
+    validFrom: "2026-11-01",
+    params: { rbt12Cents: 24_000_000 },
+  };
+
+  it("aceita a atualização válida, com 'não sei' e sem parâmetros", () => {
+    expect(taxSettingsUpdateSchema.safeParse(update).success).toBe(true);
+    expect(
+      taxSettingsUpdateSchema.safeParse({ ...update, regime: "not_sure", params: {} }).success,
+    ).toBe(true);
+  });
+
+  it("recusa validFrom fora do dia 1, parâmetro desconhecido, negativo ou fracionário", () => {
+    expect(taxSettingsUpdateSchema.safeParse({ ...update, validFrom: "2026-11-15" }).success).toBe(
+      false,
+    );
+    expect(taxSettingsUpdateSchema.safeParse({ ...update, validFrom: "2026-13-01" }).success).toBe(
+      false,
+    );
+    expect(taxSettingsUpdateSchema.safeParse({ ...update, params: { other: 1 } }).success).toBe(
+      false,
+    );
+    expect(
+      taxSettingsUpdateSchema.safeParse({ ...update, params: { rbt12Cents: -1 } }).success,
+    ).toBe(false);
+    expect(
+      taxSettingsUpdateSchema.safeParse({ ...update, params: { creditsCents: 1.5 } }).success,
+    ).toBe(false);
+    expect(taxSettingsUpdateSchema.safeParse({ ...update, regime: "x" }).success).toBe(false);
+    expect(taxSettingsUpdateSchema.safeParse({ ...update, extra: 1 }).success).toBe(false);
+  });
+
+  const response = {
+    enabled: true,
+    current: { validFrom: "2026-01-01", regime: "simples_nacional", params: { rbt12Cents: 1 } },
+    periods: [{ validFrom: "2026-01-01", regime: "simples_nacional", params: { rbt12Cents: 1 } }],
+    requiredParams: {
+      mei: [],
+      simples_nacional: ["rbt12Cents"],
+      lucro_presumido: [],
+      lucro_real: ["creditsCents"],
+    },
+    historyComplete: false,
+  };
+
+  it("aceita a resposta com e sem configuração atual", () => {
+    expect(taxSettingsResponseSchema.safeParse(response).success).toBe(true);
+    expect(
+      taxSettingsResponseSchema.safeParse({
+        ...response,
+        enabled: false,
+        current: null,
+        periods: [],
+      }).success,
+    ).toBe(true);
+    expect(taxSettingsResponseSchema.safeParse({ ...response, extra: 1 }).success).toBe(false);
+  });
+
+  it("o histórico aceita um período desligado em 'não sei' (senão o GET do dono dá 500)", () => {
+    const withNotSure = {
+      ...response,
+      enabled: false,
+      current: { validFrom: "2026-06-01", regime: "not_sure", params: {} },
+      periods: [...response.periods, { validFrom: "2026-06-01", regime: "not_sure", params: {} }],
+    };
+    expect(taxSettingsResponseSchema.safeParse(withNotSure).success).toBe(true);
+  });
+
+  it("recusa vigência com mês ou ano impossível", () => {
+    const update = {
+      enabled: true,
+      regime: "mei",
+      validFrom: "2026-01-01",
+      params: {},
+    };
+    expect(taxSettingsUpdateSchema.safeParse(update).success).toBe(true);
+    for (const validFrom of ["2026-13-01", "0000-01-01", "2026-01-15"]) {
+      expect(taxSettingsUpdateSchema.safeParse({ ...update, validFrom }).success, validFrom).toBe(
+        false,
+      );
+    }
   });
 });
 

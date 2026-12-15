@@ -16,6 +16,7 @@ function recordingClient(response: unknown = {}) {
     get: (path) => answer({ method: "GET", path }),
     post: (path, body) => answer({ method: "POST", path, body }),
     patch: (path, body) => answer({ method: "PATCH", path, body }),
+    put: (path, body) => answer({ method: "PUT", path, body }),
     delete: (path, body) => answer({ method: "DELETE", path, body }),
     postBinary: (path, body, options) => answer({ method: "POST", path, body, options }),
   };

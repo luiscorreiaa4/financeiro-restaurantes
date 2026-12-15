@@ -4,7 +4,7 @@ import { answerEntries, resetEntries } from "./fake-entries.mjs";
 import { answerExports, resetExports } from "./fake-exports.mjs";
 import { answerImports, lastUploadBytes, resetImports } from "./fake-imports.mjs";
 import { answerReports } from "./fake-reports.mjs";
-import { answerSettings, createdUnits, resetSettings } from "./fake-settings.mjs";
+import { answerSettings, createdUnits, resetSettings, taxConfigFor } from "./fake-settings.mjs";
 
 const port = Number(process.env.FAKE_API_PORT ?? 4010);
 
@@ -140,6 +140,7 @@ const ACTIONS_BY_ROLE = {
     "supplier:manage",
     "user:view",
     "user:manage",
+    "tax:configure",
     "panel:access",
   ],
   manager: [
@@ -411,7 +412,7 @@ createServer(async (req, res) => {
     if (req.headers["x-context"] !== `${company.tenantId}.${unitId}`) {
       return send(res, 409, { code: "context_changed" });
     }
-    const answer = answerReports(method, url, company);
+    const answer = answerReports(method, url, company, taxConfigFor(company.tenantId));
     return send(res, answer.status, answer.body);
   }
 

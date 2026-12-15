@@ -37,6 +37,25 @@ describe("cliente da API", () => {
     expect(called?.init?.credentials).toBe("include");
   });
 
+  it("put envia JSON com o método PUT e valida a resposta", async () => {
+    let called: { url: string; init?: RequestInit } | undefined;
+    const api = createApiClient({
+      baseUrl: "http://api.local",
+      fetch: async (url, init) => {
+        called = { url: String(url), init };
+        return jsonResponse({ ok: true });
+      },
+    });
+
+    await expect(api.put("/api/settings/tax", { enabled: true }, healthSchema)).resolves.toEqual({
+      ok: true,
+    });
+
+    expect(called?.url).toBe("http://api.local/api/settings/tax");
+    expect(called?.init?.method).toBe("PUT");
+    expect(called?.init?.body).toBe(JSON.stringify({ enabled: true }));
+  });
+
   it("lança ApiError com o status quando a API responde erro", async () => {
     const api = createApiClient({
       baseUrl: "http://api.local",

@@ -15,6 +15,7 @@ import {
   createPanelAccessStore,
   createPool,
   createSuppliersSettingsRepo,
+  createTaxRepo,
   createUnitSettingsRepo,
   seedDevData,
   uuidv7,
@@ -191,6 +192,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
       },
       panel,
       entries: { ...panel, clock, store: createEntryStore(panel.appDb), newId: uuidv7 },
+      reports: { ...panel, taxRepo: createTaxRepo(panel.appDb) },
       settings: {
         ...panel,
         unitSettings: createUnitSettingsRepo(panel.appDb),
@@ -206,6 +208,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
         newId: uuidv7,
         members: createMembersRepo(panel.appDb),
         accountants: createAccessRepo(panel.appDb),
+        taxRepo: createTaxRepo(panel.appDb),
         directory: createMemberDirectory(createDatabase(authPool)),
         productPhoneE164: PRODUCT_PHONE,
         email,

@@ -16,11 +16,14 @@ import {
   type ExportErrorCode,
 } from "@app/core/contracts";
 import {
+  createTaxRepo,
   type Database,
   type ExportRecord,
   entryReader,
   exportsRepo,
   type PanelAccessStore,
+  reportReader,
+  type TaxRepo,
   withTenant,
 } from "@app/db";
 import {
@@ -33,6 +36,7 @@ import { type ExportFileExt, exportFileKey } from "../../infra/exports/local-exp
 import type { JobLogger } from "../../infra/logger";
 import { authorizeExport } from "./export-authorization";
 import { discardExportFile, failExport } from "./export-failure";
+import { loadTaxSheet } from "./export-tax-sheet";
 import {
   DELETE_EXPORT_FILE_QUEUE,
   type ExportJobAttempt,
@@ -57,6 +61,8 @@ export interface GenerateExportDeps {
   logger: JobLogger;
   /** Só os testes mudam isto (DD-42). */
   maxRows?: number;
+  /** Configuração e regras do imposto estimado; o padrão é o repositório real sobre `appDb`. */
+  taxRepo?: TaxRepo;
 }
 
 type Prepared = { actor: Actor; scope: EntryScope; filters: EntryFilters };
@@ -70,6 +76,7 @@ export function createGenerateExport(
   deps: GenerateExportDeps,
 ): (payload: unknown, attempt?: ExportJobAttempt) => Promise<ExportJobOutcome> {
   const maxRows = deps.maxRows ?? EXPORT_MAX_ROWS;
+  const taxDeps = { taxRepo: deps.taxRepo ?? createTaxRepo(deps.appDb), reportReader };
 
   const failWith = (record: ExportRecord, code: ExportErrorCode) =>
     failExport(deps.appDb, record, code);
@@ -86,16 +93,28 @@ export function createGenerateExport(
 
   async function build(
     record: ExportRecord,
-    { scope, filters }: Prepared,
+    { actor, scope, filters }: Prepared,
   ): Promise<{ bytes: Uint8Array; ext: ExportFileExt; rowCount: number }> {
     const full = record.content === "full";
+    const xlsx = record.format === "xlsx";
     const data = await withTenant(deps.appDb, record.tenantId, async (tx) => {
       const rows = await entryReader.exportRows(tx, scope, filters, {
         includeDeleted: full,
         limit: maxRows + 1,
       });
       if (rows.length > maxRows) throw new ExportDomainError("too_many_rows");
-      if (!full) return { rows, history: [] };
+      // Aba "Imposto estimado" (RF39): só no XLSX, no mesmo `withTenant` do pedido. CSV e ZIP não
+      // mudam. O recorte e a permissão são do ator recalculado (`report:view`), nunca do pedido.
+      const tax = xlsx
+        ? await loadTaxSheet(tx, taxDeps, {
+            tenantId: record.tenantId,
+            actor,
+            activeUnitId: record.unitChoice,
+            requestedUnitIds: filters.unitIds,
+            period: { from: filters.from, to: filters.to },
+          })
+        : null;
+      if (!full) return { rows, history: [], tax };
       const versions = await entryReader.exportVersions(
         tx,
         rows.map((r) => r.id),
@@ -105,6 +124,7 @@ export function createGenerateExport(
       return {
         rows,
         history: historyRows(versions, names, { includeSensitive: scope.includeSensitive }),
+        tax,
       };
     });
 
@@ -114,8 +134,9 @@ export function createGenerateExport(
     const entries = { name: "Lançamentos", columns, rows: data.rows };
     const history = { name: "Histórico", columns: HISTORY_EXPORT_COLUMNS, rows: data.history };
     const rowCount = data.rows.length;
-    if (record.format === "xlsx") {
+    if (xlsx) {
       const sheets: AnyExportSheet[] = full ? [entries, history] : [entries];
+      if (data.tax !== null) sheets.push(data.tax);
       return { bytes: await writeXlsx(sheets), ext: "xlsx", rowCount };
     }
     if (!full) return { bytes: writeCsv(entries), ext: "csv", rowCount };

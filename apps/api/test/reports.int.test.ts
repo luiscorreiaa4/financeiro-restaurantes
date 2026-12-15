@@ -10,7 +10,7 @@ import {
   monthlyReportSchema,
 } from "@app/core/contracts";
 import { uuidv7 } from "@app/db";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type DashboardReference,
   seedDashboardReference,
@@ -159,6 +159,37 @@ beforeAll(async () => {
 afterAll(async () => {
   await h?.stop();
 });
+
+/** Cada teste começa com a opção de imposto desligada nas duas empresas (RF39.CA01). */
+afterEach(async () => {
+  await admin("delete from tax_settings where tenant_id in ($1, $2)", [ref.tenantA, ref.tenantB]);
+});
+
+interface TaxRow {
+  validFrom: string;
+  regime: string;
+  enabled?: boolean;
+  params?: Record<string, number>;
+}
+
+/** Troca a configuração de imposto da empresa (conexão admin, `tenant_id` explícito). */
+async function setTax(tenantId: string, rows: TaxRow[]): Promise<void> {
+  await admin("delete from tax_settings where tenant_id = $1", [tenantId]);
+  for (const row of rows) {
+    await admin(
+      `insert into tax_settings (id, tenant_id, valid_from, enabled, regime, params)
+       values ($1, $2, $3, $4, $5, $6::jsonb)`,
+      [
+        uuidv7(),
+        tenantId,
+        row.validFrom,
+        row.enabled ?? true,
+        row.regime,
+        JSON.stringify(row.params ?? {}),
+      ],
+    );
+  }
+}
 
 /** Os indicadores esperados de `computeIndicators(sums)` no formato da rota, sem variação. */
 function expectedValues(sums: PeriodSums) {
@@ -348,15 +379,10 @@ describe("CA02 e Review Focus 5: quem não vê a folha", () => {
   });
 });
 
-describe("CA08: imposto estimado nunca sai na F4", () => {
-  it("mesmo com a estimativa ligada para a empresa, nenhuma resposta tem estimatedTax", async () => {
-    await admin(
-      `insert into tax_settings (id, tenant_id, valid_from, enabled, regime)
-       values ($1, $2, '2026-01-01', true, 'simples_nacional')`,
-      [uuidv7(), ref.tenantA],
-    );
+describe("CA08: monthly e breakdown nunca levam estimatedTax", () => {
+  it("mesmo com a estimativa ligada para a empresa, nenhuma das duas rotas a traz", async () => {
+    await setTax(ref.tenantA, [{ validFrom: "2026-01-01", regime: "simples_nacional" }]);
     const urls = [
-      `/api/reports/summary?${OCTOBER}`,
       "/api/reports/monthly?to=2026-10-31",
       `/api/reports/breakdown?${OCTOBER}&by=category`,
     ];
@@ -532,8 +558,7 @@ describe("GET /api/reports/dre", () => {
     expect(response.body).not.toContain("Pessoal (restrito)");
   });
 
-  it("estimatedTax ausente (a estimativa ainda não é enviada nesta rota)", async () => {
-    // Com a opção ligada para a empresa (tax_settings do teste CA08), a chave segue ausente (RF39.CA01).
+  it("estimatedTax ausente com a opção de imposto desligada (RF39.CA01)", async () => {
     for (const who of [owner, manager, accountant, managerNoPayroll]) {
       const response = await get(who, dreUrl("month=2026-10"));
       expect(response.statusCode).toBe(200);
@@ -671,5 +696,226 @@ describe("GET /api/reports/dre: contas à mão do seed (A1, outubro/2026)", () =
     const all = await get(managerAll, dreUrl("month=2026-10"));
     expect(all.statusCode).toBe(403);
     expect(all.json()).toEqual({ code: "context_invalid" });
+  });
+});
+
+describe("RF39: imposto estimado no summary e na DRE (F12)", () => {
+  const TAX_WHO = (): [string, Who][] => [
+    ["dono", owner],
+    ["gerente", manager],
+    ["gerente sem VER_FOLHA", managerNoPayroll],
+    ["contador", accountant],
+  ];
+  const SIMPLES_INFORMED: TaxRow = {
+    validFrom: "2026-01-01",
+    regime: "simples_nacional",
+    params: { rbt12Cents: 24_000_000 },
+  };
+
+  const taxOf = async (who: Who, query: string) => {
+    const response = await get(who, `/api/reports/summary?${query}`);
+    expect(response.statusCode).toBe(200);
+    return { body: response.body, tax: dashboardSummarySchema.parse(response.json()).estimatedTax };
+  };
+
+  const dreTaxOf = async (who: Who, query: string) => {
+    const response = await get(who, `/api/reports/dre?${query}`);
+    expect(response.statusCode).toBe(200);
+    return { body: response.body, tax: dreReportSchema.parse(response.json()).estimatedTax };
+  };
+
+  const insertedIds: string[] = [];
+  async function insertRevenueB(on: string, amount: number): Promise<void> {
+    const [unit] = (await admin("select id from units where tenant_id = $1", [ref.tenantB])).rows;
+    const [channel] = (
+      await admin("select id from sales_channels where tenant_id = $1", [ref.tenantB])
+    ).rows;
+    const [user] = (await admin("select id from users order by id limit 1")).rows;
+    const id = uuidv7();
+    insertedIds.push(id);
+    await admin(
+      `insert into entries (id, tenant_id, unit_id, type, occurred_on, paid_on, description,
+         amount_cents, net_cents, sales_channel_id, created_by)
+       values ($1, $2, $3, 'revenue', $4, $4, 'Imposto', $5, $5, $6, $7)`,
+      [id, ref.tenantB, unit.id, on, amount, channel.id, user.id],
+    );
+  }
+  afterEach(async () => {
+    if (insertedIds.length === 0) return;
+    await admin("delete from entries where id = any($1::uuid[])", [insertedIds]);
+    insertedIds.length = 0;
+  });
+
+  it("desligado: a chave estimatedTax não existe no summary nem na DRE (RF39.CA01, RF27.CA08)", async () => {
+    // Sem nenhuma configuração e com a opção salva como desligada.
+    for (const rows of [[], [{ ...SIMPLES_INFORMED, enabled: false }]]) {
+      await setTax(ref.tenantA, rows);
+      for (const [name, who] of TAX_WHO()) {
+        for (const url of [`/api/reports/summary?${OCTOBER}`, "/api/reports/dre?month=2026-10"]) {
+          const response = await get(who, url);
+          expect(response.statusCode, name).toBe(200);
+          expect("estimatedTax" in (response.json() as object), name).toBe(false);
+          expect(response.body, name).not.toContain("estimatedTax");
+        }
+      }
+    }
+  });
+
+  it("CA02: Simples, um mês, bate com a alíquota efetiva feita à mão; a empresa A não é afetada", async () => {
+    // RBT12 informado R$ 240.000 (2ª faixa, 7,30%, parcela R$ 5.940): efetiva
+    // (240000 × 7,30% − 5940) / 240000 = 4,825%. Receita do mês R$ 20.000 → R$ 965,00.
+    await setTax(ref.tenantB, [SIMPLES_INFORMED]);
+    await insertRevenueB("2026-06-10", 2_000_000);
+    const { body, tax } = await taxOf(ownerB, "from=2026-06-01&to=2026-06-30&compare=none");
+    expect(tax).toMatchObject({
+      amountCents: 96_500,
+      revenueSharePermille: 48,
+      regime: "simples_nacional",
+      issues: [],
+      months: [
+        {
+          month: "2026-06",
+          amountCents: 96_500,
+          regime: "simples_nacional",
+          rbt12Source: "informed",
+        },
+      ],
+    });
+    // O valor do RBT12 nunca sai, só a origem.
+    expect(body).not.toContain("rbt12Cents");
+    expect(body).not.toContain("24000000");
+    // A configuração da B não vaza para a A.
+    expect((await taxOf(owner, OCTOBER)).tax).toBeUndefined();
+  });
+
+  it("gerente: estimativa sobre a receita das unidades dele, corpo cru sem o RBT12", async () => {
+    await setTax(ref.tenantA, [SIMPLES_INFORMED]);
+    // Alíquota efetiva da empresa (4,825%) × receita de outubro: A1 R$ 11.500,00 → 55.487,5 →
+    // 55.488 (meio para cima); empresa toda R$ 12.000,00 → 57.900.
+    const cases: [string, Who, number][] = [
+      ["gerente A1", manager, 55_488],
+      ["gerente A1 sem VER_FOLHA", managerNoPayroll, 55_488],
+      ["dono", owner, 57_900],
+      ["contador", accountant, 57_900],
+    ];
+    for (const [name, who, expected] of cases) {
+      const { body, tax } = await taxOf(who, `${OCTOBER}&compare=none`);
+      expect(tax?.amountCents, name).toBe(expected);
+      expect(tax?.months, name).toHaveLength(1);
+      expect(tax?.months[0]?.rbt12Source, name).toBe("informed");
+      expect(body, name).not.toContain("rbt12Cents");
+      expect(body, name).not.toContain("24000000");
+    }
+  });
+
+  it("DRE traz a estimativa só com a opção ligada, e o resultado não muda", async () => {
+    const before = await dreTaxOf(owner, "month=2026-10");
+    expect(before.tax).toBeUndefined();
+    const resultBefore = dreReportSchema
+      .parse((await get(owner, "/api/reports/dre?month=2026-10")).json())
+      .lines.find((line) => line.key === "result")?.amountCents;
+
+    await setTax(ref.tenantA, [SIMPLES_INFORMED]);
+    const owned = await dreTaxOf(owner, "month=2026-10");
+    expect(owned.tax).toMatchObject({ amountCents: 57_900, regime: "simples_nacional" });
+    const scoped = await dreTaxOf(manager, `month=2026-10&unitIds=${ref.unitA1}`);
+    expect(scoped.tax?.amountCents).toBe(55_488);
+    expect(scoped.body).not.toContain("rbt12Cents");
+    // O imposto estimado é informativo: não mexe no resultado (RF28.CA01).
+    const resultAfter = dreReportSchema
+      .parse((await get(owner, "/api/reports/dre?month=2026-10")).json())
+      .lines.find((line) => line.key === "result")?.amountCents;
+    expect(resultAfter).toBe(resultBefore);
+  });
+
+  it("troca de regime no meio do período: setembro no Simples e outubro no Presumido", async () => {
+    await setTax(ref.tenantA, [
+      SIMPLES_INFORMED,
+      { validFrom: "2026-10-01", regime: "lucro_presumido" },
+    ]);
+    const september = Number(
+      (
+        await admin(
+          `select coalesce(sum(amount_cents), 0)::bigint::text as total from entries
+            where tenant_id = $1 and type = 'revenue' and deleted_at is null
+              and occurred_on between '2026-09-01' and '2026-09-30'`,
+          [ref.tenantA],
+        )
+      ).rows[0].total,
+    );
+    // Setembro: 4,825% da receita. Outubro (R$ 12.000,00), Presumido: PIS 7.800 + COFINS 36.000
+    // + IRPJ 14.400 + CSLL 12.960.
+    const septemberTax = Math.floor((2 * september * 4_825 + 100_000) / 200_000);
+    const { tax } = await taxOf(owner, "from=2026-09-01&to=2026-10-31&compare=none");
+    expect(tax?.months.map((month) => [month.month, month.amountCents])).toEqual([
+      ["2026-09", septemberTax],
+      ["2026-10", 71_160],
+    ]);
+    expect(tax?.regime).toBe("lucro_presumido");
+    expect(tax?.months.map((month) => month.regime)).toEqual([
+      "simples_nacional",
+      "lucro_presumido",
+    ]);
+    expect(tax?.amountCents).toBe(septemberTax + 71_160);
+    expect(tax?.months[1]).not.toHaveProperty("rbt12Source");
+  });
+
+  it("virada de 2026 para 2027 com regras reais: Simples 19,00% e 18,90%; MEI sem regra em 2027", async () => {
+    await insertRevenueB("2026-12-10", 1_000_000);
+    await insertRevenueB("2027-01-10", 1_000_000);
+    // RBT12 informado R$ 4.000.000 (6ª faixa): efetiva 9,55% em dezembro e 9,45% em janeiro.
+    await setTax(ref.tenantB, [
+      {
+        validFrom: "2026-01-01",
+        regime: "simples_nacional",
+        params: { rbt12Cents: 400_000_000 },
+      },
+    ]);
+    const period = "from=2026-12-01&to=2027-01-31&compare=none";
+    const simples = (await taxOf(ownerB, period)).tax;
+    expect(simples?.months.map((month) => [month.month, month.amountCents])).toEqual([
+      ["2026-12", 95_500],
+      ["2027-01", 94_500],
+    ]);
+    expect(simples?.amountCents).toBe(190_000);
+
+    await setTax(ref.tenantB, [{ validFrom: "2026-01-01", regime: "mei" }]);
+    const mei = (await taxOf(ownerB, period)).tax;
+    expect(mei?.issues).toEqual([{ month: "2027-01", reason: "rule_missing" }]);
+    expect(mei?.amountCents).toBeNull();
+    expect(mei?.revenueSharePermille).toBeNull();
+    expect(mei?.months.map((month) => [month.month, month.amountCents])).toEqual([
+      ["2026-12", 8205],
+    ]);
+  });
+
+  it("a estimativa usa a transação da rota: nenhuma conexão a mais do pool (I1)", async () => {
+    // Uma segunda conexão por requisição, segurada enquanto a rota segura a dela, trava o pool
+    // sob carga. O monthly tem um `withTenant` só e serve de referência da contagem.
+    await setTax(ref.tenantA, [SIMPLES_INFORMED]);
+    const connect = vi.spyOn(h.appPool, "connect");
+    const connectionsOf = async (url: string): Promise<number> => {
+      connect.mockClear();
+      const response = await get(owner, url);
+      expect(response.statusCode, url).toBe(200);
+      return connect.mock.calls.length;
+    };
+    try {
+      const baseline = await connectionsOf("/api/reports/monthly?to=2026-10-31");
+      expect(baseline).toBeGreaterThan(0);
+      expect(await connectionsOf(`/api/reports/summary?${OCTOBER}`)).toBe(baseline);
+      expect(await connectionsOf("/api/reports/dre?month=2026-10")).toBe(baseline);
+    } finally {
+      connect.mockRestore();
+    }
+  });
+
+  it("mês sem receita: Simples dá 0 e MEI dá o valor fixo do ano", async () => {
+    await setTax(ref.tenantB, [SIMPLES_INFORMED]);
+    const simples = await taxOf(ownerB, "from=2026-03-01&to=2026-03-31&compare=none");
+    expect(simples.tax).toMatchObject({ amountCents: 0, revenueSharePermille: null });
+    await setTax(ref.tenantB, [{ validFrom: "2026-01-01", regime: "mei" }]);
+    const mei = await taxOf(ownerB, "from=2026-03-01&to=2026-03-31&compare=none");
+    expect(mei.tax?.amountCents).toBe(8205);
   });
 });

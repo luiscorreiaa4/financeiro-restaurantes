@@ -7,6 +7,8 @@ export interface ExportSheet<R> {
   name: string;
   columns: readonly ExportColumn<R>[];
   rows: readonly R[];
+  /** Aviso fixo na primeira linha da aba, acima do cabeçalho (só no XLSX; o CSV não usa). */
+  notice?: string;
 }
 
 /**
@@ -17,6 +19,7 @@ export interface AnyExportSheet {
   name: string;
   columns: readonly ExportColumn<never>[];
   rows: readonly unknown[];
+  notice?: string;
 }
 
 const MONEY_FORMAT = '"R$" #,##0.00';
@@ -89,7 +92,11 @@ export async function writeXlsx(sheets: readonly AnyExportSheet[]): Promise<Uint
   const data = sheets.map((sheet) => {
     const header = sheet.columns.map((c) => ({ value: c.label, fontWeight: "bold" }) as Cell);
     const body = sheet.rows.map((row) => sheet.columns.map((c) => toCell(c, row)));
-    return { data: [header, ...body], sheet: sheet.name };
+    const notice =
+      sheet.notice === undefined
+        ? []
+        : [[{ value: neutralizeFormula(sheet.notice), type: String, fontWeight: "bold" } as Cell]];
+    return { data: [...notice, header, ...body], sheet: sheet.name };
   });
   const buffer = await writeXlsxFile(data as never).toBuffer();
   return new Uint8Array(buffer);

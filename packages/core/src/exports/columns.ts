@@ -2,6 +2,7 @@ import type { Channel, EntryType } from "../entry/entry";
 import type { EntryFlag } from "../entry/interpret";
 import { CHANNEL_LABELS, FLAG_LABELS, TYPE_LABELS } from "../entry/labels";
 import { dreGroupLabel } from "../reports/indicators";
+import type { TaxRegime } from "../tax/tax";
 
 // Colunas das exportações (RF29.R3). Cada coluna sabe o seu tipo: o CSV formata o texto e o
 // XLSX escolhe o formato da célula. O valor devolvido é o bruto (centavos, `AAAA-MM-DD`, ISO).
@@ -118,6 +119,74 @@ export const ENTRY_EXPORT_COLUMNS: readonly Column[] = [
   },
   { key: "createdAt", label: "Criado em", type: "datetime", value: (r) => r.createdAt },
 ];
+
+/**
+ * Uma linha da aba "Imposto estimado" do XLSX (RF39, F12): um mês do período. Nunca leva o RBT12,
+ * só o resultado. `totalCents` nulo = mês sem estimativa (veja `situation`), nunca zero.
+ */
+export interface TaxExportRow {
+  /** "AAAA-MM"; vazio só na linha de período acima do limite. */
+  readonly month: string;
+  readonly regime: TaxRegime | null;
+  /** Valor de cada componente do mês, pelo rótulo; o que o regime do mês não tem fica de fora. */
+  readonly components: Readonly<Record<string, number>>;
+  readonly totalCents: number | null;
+  readonly launchedCents: number | null;
+  /** Motivo de o mês não ter estimativa; vazio quando o mês foi calculado. */
+  readonly situation: string;
+}
+
+export const TAX_EXPORT_SHEET_NAME = "Imposto estimado";
+
+const TAX_REGIME_EXPORT_LABELS: Record<TaxRegime, string> = {
+  mei: "MEI",
+  simples_nacional: "Simples Nacional",
+  lucro_presumido: "Lucro Presumido",
+  lucro_real: "Lucro Real",
+};
+
+/** "AAAA-MM" vira "MM/AAAA". */
+function monthLabel(month: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(month);
+  return match === null ? month : `${match[2]}/${match[1]}`;
+}
+
+/**
+ * Colunas da aba: Mês, Regime, uma coluna por componente (`componentLabels`, o conjunto de
+ * rótulos do período), Total estimado, Imposto lançado e Situação.
+ */
+export function taxExportColumns(
+  componentLabels: readonly string[],
+): readonly ExportColumn<TaxExportRow>[] {
+  return [
+    { key: "month", label: "Mês", type: "text", value: (r) => monthLabel(r.month) },
+    {
+      key: "regime",
+      label: "Regime",
+      type: "text",
+      value: (r) => (r.regime === null ? "" : TAX_REGIME_EXPORT_LABELS[r.regime]),
+    },
+    ...componentLabels.map(
+      (label): ExportColumn<TaxExportRow> => ({
+        key: `component:${label}`,
+        label,
+        type: "money",
+        value: (r) => r.components[label] ?? null,
+      }),
+    ),
+    { key: "totalCents", label: "Total estimado", type: "money", value: (r) => r.totalCents },
+    {
+      key: "launchedCents",
+      label: "Imposto lançado",
+      type: "money",
+      value: (r) => r.launchedCents,
+    },
+    { key: "situation", label: "Situação", type: "text", value: (r) => r.situation },
+  ];
+}
+
+/** As colunas fixas, sem componente (cada período tem os seus componentes: `taxExportColumns`). */
+export const TAX_EXPORT_COLUMNS = taxExportColumns([]);
 
 /** Colunas a mais do COMPLETO, só do dono (RF29.Obs1). */
 export const FULL_EXPORT_EXTRA_COLUMNS: readonly Column[] = [

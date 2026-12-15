@@ -887,3 +887,95 @@ describe("reportReader.dreSums e recurringMissing: restrito sem is_sensitive e r
 
 const amounts23 = (rows: readonly { key: string; amountCents: number }[]) =>
   Object.fromEntries(rows.map((r) => [r.key, r.amountCents]));
+
+describe("reportReader.revenueByMonth", () => {
+  const revenueOf = (
+    tenantId: string,
+    unitIds: ReportScope["unitIds"],
+    period: Period,
+    canSeePayroll = true,
+  ) =>
+    withTenant(appDb, tenantId, (tx) =>
+      reportReader.revenueByMonth(tx, { unitIds, canSeePayroll }, period),
+    );
+  const WINDOW_26: Period = { from: "2026-08-01", to: "2026-11-30" };
+
+  it("devolve 0 em mês sem receita e respeita unidades", async () => {
+    // Agosto não tem lançamento; setembro e novembro só em A1; outubro em A1 e A2.
+    expect(await revenueOf(ref.tenantA, [ref.unitA1], WINDOW_26)).toEqual([
+      { month: "2026-08", grossRevenueCents: 0 },
+      { month: "2026-09", grossRevenueCents: 10000 },
+      { month: "2026-10", grossRevenueCents: 1150000 },
+      { month: "2026-11", grossRevenueCents: 77777 },
+    ]);
+    expect(await revenueOf(ref.tenantA, [ref.unitA2], WINDOW_26)).toEqual([
+      { month: "2026-08", grossRevenueCents: 0 },
+      { month: "2026-09", grossRevenueCents: 0 },
+      { month: "2026-10", grossRevenueCents: 50000 },
+      { month: "2026-11", grossRevenueCents: 0 },
+    ]);
+    const all = await revenueOf(ref.tenantA, "all", WINDOW_26);
+    expect(all.map((row) => row.grossRevenueCents)).toEqual([0, 10000, 1200000, 77777]);
+  });
+
+  it("bate com periodSums no mesmo período e recorte (receita bruta)", async () => {
+    const [october] = await revenueOf(ref.tenantA, [ref.unitA1], OCTOBER);
+    expect(october).toEqual({
+      month: "2026-10",
+      grossRevenueCents: ref.expected.grossRevenueCents,
+    });
+  });
+
+  it("lista vazia de unidades não soma nada, mas os meses continuam", async () => {
+    expect(await revenueOf(ref.tenantA, [], OCTOBER)).toEqual([
+      { month: "2026-10", grossRevenueCents: 0 },
+    ]);
+  });
+
+  it("lixeira fora, despesa fora e o período pode virar o ano", async () => {
+    await newEntry({ type: "revenue", on: "2022-12-20", amount: 5000 });
+    await newEntry({ type: "revenue", on: "2022-12-21", amount: 9999 });
+    await db.admin.query(
+      `update entries set deleted_at = now(), deleted_by = created_by, restorable_until = current_date + 30
+        where tenant_id = $1 and occurred_on = '2022-12-21'`,
+      [ref.tenantA],
+    );
+    await newEntry({ type: "expense", on: "2022-12-22", amount: 4000 });
+    await newEntry({ type: "revenue", on: "2023-01-05", amount: 3000 });
+    expect(
+      await revenueOf(ref.tenantA, [ref.unitA1], { from: "2022-11-01", to: "2023-01-31" }),
+    ).toEqual([
+      { month: "2022-11", grossRevenueCents: 0 },
+      { month: "2022-12", grossRevenueCents: 5000 },
+      { month: "2023-01", grossRevenueCents: 3000 },
+    ]);
+  });
+
+  it("período que corta o mês soma só os dias dentro, com os dois limites incluídos", async () => {
+    await newEntry({ type: "revenue", on: "2021-06-10", amount: 1000 });
+    await newEntry({ type: "revenue", on: "2021-07-20", amount: 2000 });
+    // Começa depois do dia 10 e termina no dia 20: junho perde o lançamento, julho o inclui.
+    expect(await revenueOf(ref.tenantA, "all", { from: "2021-06-11", to: "2021-07-20" })).toEqual([
+      { month: "2021-06", grossRevenueCents: 0 },
+      { month: "2021-07", grossRevenueCents: 2000 },
+    ]);
+    // Começa no dia 10 (incluído) e termina antes do dia 20: julho perde o lançamento.
+    expect(await revenueOf(ref.tenantA, "all", { from: "2021-06-10", to: "2021-07-19" })).toEqual([
+      { month: "2021-06", grossRevenueCents: 1000 },
+      { month: "2021-07", grossRevenueCents: 0 },
+    ]);
+  });
+
+  it("duas empresas: B não soma nada de A", async () => {
+    expect(await revenueOf(ref.tenantB, "all", WINDOW_26)).toEqual([
+      { month: "2026-08", grossRevenueCents: 0 },
+      { month: "2026-09", grossRevenueCents: 0 },
+      { month: "2026-10", grossRevenueCents: 99999 },
+      { month: "2026-11", grossRevenueCents: 0 },
+    ]);
+    // Unidade de A pedida por B: nada (RLS e recorte).
+    expect(await revenueOf(ref.tenantB, [ref.unitA1], OCTOBER)).toEqual([
+      { month: "2026-10", grossRevenueCents: 0 },
+    ]);
+  });
+});

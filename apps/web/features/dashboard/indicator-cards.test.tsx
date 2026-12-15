@@ -1,3 +1,5 @@
+import { TAX_DISCLAIMER } from "@app/core";
+import type { EstimatedTax } from "@app/core/contracts";
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { NO_INDICATOR, summaryFixture, withoutPayroll } from "./dashboard-fixtures";
@@ -107,5 +109,76 @@ describe("cartões de indicadores (RF27)", () => {
         "aumento, sem base para calcular o percentual",
       ),
     ).toBeDefined();
+  });
+
+  describe("imposto estimado (RF27.R9, RF39)", () => {
+    const estimate: EstimatedTax = {
+      amountCents: 295_000,
+      revenueSharePermille: 56,
+      regime: "simples_nacional",
+      months: [
+        {
+          month: "2026-11",
+          regime: "simples_nacional",
+          amountCents: 295_000,
+          components: [{ label: "Simples Nacional (Anexo I)", amountCents: 295_000 }],
+          rbt12Source: "history",
+        },
+      ],
+      issues: [],
+      disclaimer: TAX_DISCLAIMER,
+    };
+
+    it("sem a chave estimatedTax não há cartão (RF27.CA08)", () => {
+      render(<IndicatorCards summary={summaryFixture()} />);
+      expect(screen.queryByRole("group", { name: "Imposto estimado" })).toBeNull();
+      expect(screen.queryByText(/imposto estimado/i)).toBeNull();
+    });
+
+    it("o cartão mostra o valor, o percentual da receita e o aviso", () => {
+      render(<IndicatorCards summary={summaryFixture({ estimatedTax: estimate })} />);
+      const card = screen.getByRole("group", { name: "Imposto estimado" });
+      expect(within(card).getByText("R$ 2.950,00")).toBeDefined();
+      expect(within(card).getByText("5,6% da receita")).toBeDefined();
+      expect(within(card).getByText(TAX_DISCLAIMER)).toBeDefined();
+    });
+
+    it("o valor do servidor aparece mesmo que não seja a conta que a tela faria", () => {
+      render(
+        <IndicatorCards
+          summary={summaryFixture({ estimatedTax: { ...estimate, amountCents: 111_111 } })}
+        />,
+      );
+      expect(
+        within(screen.getByRole("group", { name: "Imposto estimado" })).getByText("R$ 1.111,11"),
+      ).toBeDefined();
+    });
+
+    it("com issues mostra o motivo do mês e nunca um zero", () => {
+      render(
+        <IndicatorCards
+          summary={summaryFixture({
+            estimatedTax: {
+              ...estimate,
+              amountCents: null,
+              revenueSharePermille: null,
+              issues: [{ month: "2027-01", reason: "rule_missing" }],
+            },
+          })}
+        />,
+      );
+      const card = screen.getByRole("group", { name: "Imposto estimado" });
+      expect(within(card).getByText("Sem regra de cálculo para 01/2027")).toBeDefined();
+      expect(within(card).getByText("—")).toBeDefined();
+      expect(within(card).queryByText(/R\$ 0,00/)).toBeNull();
+      expect(within(card).getByText(TAX_DISCLAIMER)).toBeDefined();
+    });
+
+    it("do RBT12 mostra só a origem, nunca o valor", () => {
+      render(<IndicatorCards summary={summaryFixture({ estimatedTax: estimate })} />);
+      const card = screen.getByRole("group", { name: "Imposto estimado" });
+      expect(within(card).getByText("RBT12 calculado pelo histórico")).toBeDefined();
+      expect(card.textContent).not.toMatch(/\d{2}\.\d{3}\.\d{3}/);
+    });
   });
 });

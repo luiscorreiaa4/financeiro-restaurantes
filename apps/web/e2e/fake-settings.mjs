@@ -170,6 +170,9 @@ function unitSeed(company) {
 }
 
 const stateByTenant = new Map();
+// Configuração do imposto estimado (F12b, RF39), por empresa. A API falsa de relatórios lê daqui para
+// enviar (ou não) o `estimatedTax`: a chave só existe com a opção ligada (RF39.CA01).
+const taxByTenant = new Map();
 
 // Colaboradores de partida (F6b, RF05): dono, gerente e lançador; os dois últimos na primeira unidade.
 function memberSeed(units) {
@@ -392,6 +395,12 @@ export function createdUnits(tenantId) {
 
 export function resetSettings() {
   stateByTenant.clear();
+  taxByTenant.clear();
+}
+
+/** Configuração do imposto da empresa na API falsa: `null` = nunca configurada. */
+export function taxConfigFor(tenantId) {
+  return taxByTenant.get(tenantId) ?? null;
 }
 
 function nextId(s) {
@@ -1133,9 +1142,68 @@ function answerSuppliers(method, id, action, searchParams, input, company) {
 }
 
 // Roteia /api/settings* e /api/restricted* (GET, POST, PATCH). Sessão e contexto ficam em fake-api.mjs.
+const TAX_REQUIRED = {
+  mei: [],
+  simples_nacional: ["rbt12Cents"],
+  lucro_presumido: [],
+  lucro_real: ["creditsCents"],
+};
+const TAX_REGIMES = ["mei", "simples_nacional", "lucro_presumido", "lucro_real"];
+const TAX_FIRST_OF_MONTH = /^(19|20)\d{2}-(0[1-9]|1[0-2])-01$/;
+
+function taxResponse(tenantId) {
+  const config = taxByTenant.get(tenantId);
+  const current = config
+    ? { validFrom: config.validFrom, regime: config.regime, params: config.params }
+    : null;
+  return {
+    enabled: config?.enabled ?? false,
+    current,
+    periods: current ? [current] : [],
+    requiredParams: TAX_REQUIRED,
+    // A API real calcula pelo histórico; aqui o histórico é sempre curto (a tela pede o RBT12).
+    historyComplete: false,
+  };
+}
+
+// GET e PUT /api/settings/tax: só o dono (`tax:configure`); espelha o 422 `tax_settings_invalid`.
+function answerTax(method, input, company) {
+  if (company.role !== "owner") return forbidden;
+  if (method === "GET") return { status: 200, body: taxResponse(company.tenantId) };
+  if (method !== "PUT") return notFound;
+  if (company.accountStatus !== "active") return accountReadOnly;
+  const params = input.params && typeof input.params === "object" ? input.params : {};
+  if (
+    typeof input.enabled !== "boolean" ||
+    ![...TAX_REGIMES, "not_sure"].includes(input.regime) ||
+    typeof input.validFrom !== "string" ||
+    !TAX_FIRST_OF_MONTH.test(input.validFrom)
+  ) {
+    return invalidRequest;
+  }
+  const invalid = (reason, missing) => ({
+    status: 422,
+    body: { code: "tax_settings_invalid", reason, ...(missing ? { missing } : {}) },
+  });
+  if (input.enabled) {
+    if (!TAX_REGIMES.includes(input.regime)) return invalid("regime_required");
+    const missing = TAX_REQUIRED[input.regime].filter((name) => typeof params[name] !== "number");
+    if (missing.length > 0) return invalid("params_missing", missing);
+  }
+  taxByTenant.set(company.tenantId, {
+    enabled: input.enabled,
+    regime: input.regime,
+    validFrom: input.validFrom,
+    params,
+  });
+  return { status: 200, body: taxResponse(company.tenantId) };
+}
+
 export function answerSettings(method, url, body, company) {
   const { pathname, searchParams } = new URL(url, "http://localhost");
   const input = body && typeof body === "object" ? body : {};
+
+  if (pathname === "/api/settings/tax") return answerTax(method, input, company);
 
   if (pathname.startsWith("/api/restricted")) return answerRestricted(method, pathname);
 

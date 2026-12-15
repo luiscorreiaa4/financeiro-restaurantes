@@ -1,5 +1,5 @@
 import type { PanelMembership } from "@app/core";
-import type { Database, PanelAccessStore } from "@app/db";
+import type { Database, PanelAccessStore, TaxRepo } from "@app/db";
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import type { CheckSession } from "../../modules/auth/check-session";
@@ -84,6 +84,10 @@ function build(setup: { memberships?: PanelMembership[]; rows?: unknown[] } = {}
       access,
       appDb: db,
       secure: false,
+      // Opção de imposto desligada: a estimativa não faz nenhuma consulta nem manda a chave.
+      taxRepo: {
+        loadSettingsIn: async () => ({ enabled: false, periods: [], undecidedFrom: [] }),
+      } as unknown as TaxRepo,
     },
   });
   return { app, state };

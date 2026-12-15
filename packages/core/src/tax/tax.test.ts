@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   estimateTax,
+  resolveRbt12,
+  sumEstimates,
   TAX_DISCLAIMER,
+  TAX_REQUIRED_PARAMS,
   type TaxRule,
   type TaxSettingsPeriod,
   validateTaxSettings,
@@ -243,19 +246,161 @@ describe("estimateTax: troca de regime com data de início (RF39.R2)", () => {
 });
 
 describe("validateTaxSettings (RF39.R1, R2)", () => {
+  const base = { params: {}, historyComplete: true };
+
   it("ativar exige regime definido; 'não sei' não permite ativar", () => {
-    expect(validateTaxSettings({ enabled: true, regime: null })).toEqual({
+    expect(validateTaxSettings({ ...base, enabled: true, regime: null })).toEqual({
       ok: false,
       error: { code: "TaxSettingsInvalid", reason: "regime_required" },
     });
-    expect(validateTaxSettings({ enabled: true, regime: "not_sure" })).toEqual({
+    expect(validateTaxSettings({ ...base, enabled: true, regime: "not_sure" })).toEqual({
       ok: false,
       error: { code: "TaxSettingsInvalid", reason: "regime_required" },
     });
   });
 
-  it("desligada, aceita qualquer regime (inclusive 'não sei')", () => {
-    expect(validateTaxSettings({ enabled: false, regime: "not_sure" }).ok).toBe(true);
-    expect(validateTaxSettings({ enabled: true, regime: "mei" }).ok).toBe(true);
+  it("not_sure não ativa, nem com parâmetros preenchidos", () => {
+    const result = validateTaxSettings({
+      enabled: true,
+      regime: "not_sure",
+      params: { rbt12Cents: 1, creditsCents: 0 },
+      historyComplete: false,
+    });
+    expect(result).toMatchObject({ ok: false, error: { reason: "regime_required" } });
+  });
+
+  it("desligada, aceita qualquer regime (inclusive 'não sei') e não pede parâmetro", () => {
+    expect(validateTaxSettings({ ...base, enabled: false, regime: "not_sure" }).ok).toBe(true);
+    expect(
+      validateTaxSettings({ ...base, enabled: false, regime: "lucro_real", historyComplete: false })
+        .ok,
+    ).toBe(true);
+  });
+
+  it("MEI e Presumido ativam sem parâmetros", () => {
+    expect(validateTaxSettings({ ...base, enabled: true, regime: "mei" }).ok).toBe(true);
+    expect(validateTaxSettings({ ...base, enabled: true, regime: "lucro_presumido" }).ok).toBe(
+      true,
+    );
+  });
+
+  it("CA04: Simples sem rbt12 e histórico incompleto → params_missing ['rbt12Cents']", () => {
+    const result = validateTaxSettings({
+      enabled: true,
+      regime: "simples_nacional",
+      params: {},
+      historyComplete: false,
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: { code: "TaxSettingsInvalid", reason: "params_missing", missing: ["rbt12Cents"] },
+    });
+  });
+
+  it("Simples com histórico incompleto aceita o rbt12 informado, inclusive 0", () => {
+    const informed = (rbt12Cents: number) =>
+      validateTaxSettings({
+        enabled: true,
+        regime: "simples_nacional",
+        params: { rbt12Cents },
+        historyComplete: false,
+      });
+    expect(informed(24_000_000).ok).toBe(true);
+    expect(informed(0).ok).toBe(true);
+  });
+
+  it("Simples com histórico completo ativa sem rbt12", () => {
+    const result = validateTaxSettings({
+      enabled: true,
+      regime: "simples_nacional",
+      params: {},
+      historyComplete: true,
+    });
+    expect(result).toEqual({ ok: true, value: true });
+  });
+
+  it("Real exige creditsCents e aceita 0", () => {
+    const real = (params: Record<string, number>) =>
+      validateTaxSettings({ enabled: true, regime: "lucro_real", params, historyComplete: true });
+    expect(real({})).toEqual({
+      ok: false,
+      error: { code: "TaxSettingsInvalid", reason: "params_missing", missing: ["creditsCents"] },
+    });
+    expect(real({ creditsCents: 0 }).ok).toBe(true);
+    expect(real({ creditsCents: 300_000 }).ok).toBe(true);
+  });
+
+  it("[PROVISÓRIO – P16] parâmetros exigidos por regime", () => {
+    expect(TAX_REQUIRED_PARAMS).toEqual({
+      mei: [],
+      simples_nacional: ["rbt12Cents"],
+      lucro_presumido: [],
+      lucro_real: ["creditsCents"],
+    });
+  });
+});
+
+describe("resolveRbt12 (RF39.R3)", () => {
+  it("histórico completo usa histórico; incompleto usa informado; incompleto sem informado → null", () => {
+    expect(
+      resolveRbt12({ historyCents: 24_000_000, historyComplete: true, informedCents: 1 }),
+    ).toEqual({ cents: 24_000_000, source: "history" });
+    expect(
+      resolveRbt12({ historyCents: 24_000_000, historyComplete: true, informedCents: undefined }),
+    ).toEqual({ cents: 24_000_000, source: "history" });
+    expect(
+      resolveRbt12({ historyCents: 5_000_000, historyComplete: false, informedCents: 30_000_000 }),
+    ).toEqual({ cents: 30_000_000, source: "informed" });
+    expect(
+      resolveRbt12({ historyCents: 5_000_000, historyComplete: false, informedCents: undefined }),
+    ).toBeNull();
+  });
+
+  it("rbt12 informado 0 vale (não é ausência)", () => {
+    expect(
+      resolveRbt12({ historyCents: 5_000_000, historyComplete: false, informedCents: 0 }),
+    ).toEqual({ cents: 0, source: "informed" });
+  });
+});
+
+describe("sumEstimates (RF39.R6)", () => {
+  const months = [
+    {
+      month: "2026-10",
+      amountCents: 96_500,
+      components: [{ label: "DAS", amountCents: 96_500 }],
+      regime: "simples_nacional" as const,
+    },
+    {
+      month: "2026-11",
+      amountCents: 50_000,
+      components: [{ label: "DAS", amountCents: 50_000 }],
+      regime: "simples_nacional" as const,
+    },
+  ];
+
+  it("soma os meses e dá a participação na receita em permille", () => {
+    expect(sumEstimates(months, [], 3_000_000)).toEqual({
+      amountCents: 146_500,
+      revenueSharePermille: 49,
+    });
+  });
+
+  it("sumEstimates: qualquer issue → amountCents null", () => {
+    expect(sumEstimates(months, [{ month: "2026-12", reason: "rule_missing" }], 3_000_000)).toEqual(
+      { amountCents: null, revenueSharePermille: null },
+    );
+    expect(sumEstimates([], [{ month: "2026-12", reason: "param_missing" }], 0)).toEqual({
+      amountCents: null,
+      revenueSharePermille: null,
+    });
+  });
+
+  it("sumEstimates: receita 0 → revenueSharePermille null", () => {
+    expect(sumEstimates(months, [], 0)).toEqual({
+      amountCents: 146_500,
+      revenueSharePermille: null,
+    });
+    expect(sumEstimates([], [], 0)).toEqual({ amountCents: 0, revenueSharePermille: null });
   });
 });

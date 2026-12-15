@@ -17,6 +17,7 @@ export type ApiClient = {
   get<T>(path: string, schema: z.ZodType<T>): Promise<T>;
   post<T>(path: string, body: unknown, schema: z.ZodType<T>): Promise<T>;
   patch<T>(path: string, body: unknown, schema: z.ZodType<T>): Promise<T>;
+  put<T>(path: string, body: unknown, schema: z.ZodType<T>): Promise<T>;
   /** DELETE com corpo JSON (motivo da exclusão, RF24). */
   delete<T>(path: string, body: unknown, schema: z.ZodType<T>): Promise<T>;
   /**
@@ -83,7 +84,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     }
   }
 
-  function withBody(method: "POST" | "PATCH" | "DELETE"): RequestInit {
+  function withBody(method: "POST" | "PUT" | "PATCH" | "DELETE"): RequestInit {
     return { method, headers: { "content-type": "application/json" } };
   }
 
@@ -95,6 +96,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       request(path, { ...withBody("DELETE"), body: JSON.stringify(body) }, schema),
     patch: (path, body, schema) =>
       request(path, { ...withBody("PATCH"), body: JSON.stringify(body) }, schema),
+    put: (path, body, schema) =>
+      request(path, { ...withBody("PUT"), body: JSON.stringify(body) }, schema),
     postBinary: (path, body, options, schema) =>
       request(
         path,

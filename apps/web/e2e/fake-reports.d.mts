@@ -8,4 +8,16 @@ export interface FakeReportAnswer {
   body: unknown;
 }
 
-export function answerReports(method: string, url: string, company: FakeCompany): FakeReportAnswer;
+export interface FakeTaxConfig {
+  enabled: boolean;
+  regime: string;
+  validFrom: string;
+  params: Record<string, number>;
+}
+
+export function answerReports(
+  method: string,
+  url: string,
+  company: FakeCompany,
+  taxConfig?: FakeTaxConfig | null,
+): FakeReportAnswer;

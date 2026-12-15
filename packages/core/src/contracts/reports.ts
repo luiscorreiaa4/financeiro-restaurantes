@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TAX_DISCLAIMER, TAX_REGIMES } from "../tax/tax";
 import { businessDateSchema, queryList } from "./entries";
 import { COMPARISON_KINDS, periodWithinLimit } from "./period";
 
@@ -22,9 +23,41 @@ export const indicatorSchema = z
   })
   .strict();
 
-// Estimativa de imposto (RF39). A F12b troca o schema aqui e o resumo e a DRE o acompanham.
-const estimatedTaxSchema = z
-  .object({ amountCents: z.int(), revenueSharePermille: z.int().nullable() })
+// Estimativa de imposto (RF39). `amountCents` nulo = algum mês sem regra ou sem parâmetro (veja
+// `issues`). O aviso é a constante única do domínio; o valor do RBT12 nunca vai na resposta.
+const DRE_MONTH_REGEX = /^(19|20)\d{2}-(0[1-9]|1[0-2])$/;
+// Imposto nunca é negativo: `estimateTax` limita em 0.
+const taxCentsSchema = z.int().min(0);
+
+// Qualquer ano de 4 dígitos: o filtro de datas aceita 0000 a 9999 e o parse da saída não pode virar 500.
+const TAX_MONTH_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+const monthEstimateSchema = z
+  .object({
+    month: z.string().regex(TAX_MONTH_REGEX),
+    regime: z.enum(TAX_REGIMES),
+    amountCents: taxCentsSchema,
+    components: z.array(z.object({ label: z.string(), amountCents: taxCentsSchema }).strict()),
+    rbt12Source: z.enum(["history", "informed"]).optional(),
+  })
+  .strict();
+
+const estimateIssueSchema = z
+  .object({
+    month: z.string().regex(TAX_MONTH_REGEX),
+    reason: z.enum(["rule_missing", "param_missing"]),
+  })
+  .strict();
+
+export const estimatedTaxSchema = z
+  .object({
+    amountCents: taxCentsSchema.nullable(),
+    revenueSharePermille: z.int().nullable(),
+    regime: z.enum(TAX_REGIMES),
+    months: z.array(monthEstimateSchema),
+    issues: z.array(estimateIssueSchema),
+    disclaimer: z.literal(TAX_DISCLAIMER),
+  })
   .strict();
 
 export const dashboardSummarySchema = z
@@ -150,8 +183,6 @@ export interface DreLine {
 export const DRE_RESTRICTED_PAYROLL_LABEL = "Pessoal (restrito)";
 export const DRE_RESTRICTED_DEDUCTION_LABEL = "Dedução (restrita)";
 
-const DRE_MONTH_REGEX = /^(19|20)\d{2}-(0[1-9]|1[0-2])$/;
-
 export const dreLineSchema: z.ZodType<DreLine> = z.lazy(() =>
   z
     .object({
@@ -219,6 +250,7 @@ export const dreQuerySchema = z
   })
   .strict();
 
+export type EstimatedTax = z.infer<typeof estimatedTaxSchema>;
 export type DreReport = z.infer<typeof dreReportSchema>;
 export type DreDetail = (typeof DRE_DETAILS)[number];
 export type DreQuery = z.infer<typeof dreQuerySchema>;

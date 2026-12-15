@@ -60,6 +60,12 @@ const CARDS = [
     action: "user:view",
   },
   {
+    href: "/configuracoes/imposto",
+    title: "Imposto estimado",
+    text: "Regime tributário e estimativa de imposto (só o dono).",
+    action: "tax:configure",
+  },
+  {
     href: "/configuracoes/primeiros-passos",
     title: "Primeiros passos",
     text: "Assistente de configuração inicial.",
