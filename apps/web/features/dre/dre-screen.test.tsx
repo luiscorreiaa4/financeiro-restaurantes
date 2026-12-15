@@ -1,4 +1,5 @@
-import type { DreLine, DreReport } from "@app/core/contracts";
+import { TAX_DISCLAIMER } from "@app/core";
+import type { DreLine, DreReport, EstimatedTax } from "@app/core/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -109,6 +110,101 @@ describe("tela da DRE (RF28)", () => {
     show(report());
     await screen.findByRole("table");
     expect(screen.queryByText(/estimado/i)).toBeNull();
+  });
+
+  describe("imposto estimado na DRE (RF39.R6)", () => {
+    const estimate: EstimatedTax = {
+      amountCents: 295_000,
+      revenueSharePermille: 56,
+      regime: "lucro_presumido",
+      months: [
+        {
+          month: "2026-11",
+          regime: "lucro_presumido",
+          amountCents: 295_000,
+          components: [
+            { label: "PIS", amountCents: 34_000 },
+            { label: "COFINS", amountCents: 161_000 },
+          ],
+        },
+      ],
+      issues: [],
+      disclaimer: TAX_DISCLAIMER,
+    };
+    const withDeductions = (extra: Partial<DreReport> = {}) =>
+      report({
+        lines: [
+          line({ key: "revenue", label: "Receita bruta", amountCents: 5_230_000 }),
+          line({
+            key: "deductions",
+            label: "(−) Deduções",
+            amountCents: 690_000,
+            children: [
+              line({ key: "fees", label: "Taxas sobre as vendas", amountCents: 310_000, level: 1 }),
+            ],
+          }),
+          line({
+            key: "net_revenue",
+            label: "(=) Receita líquida",
+            kind: "subtotal",
+            amountCents: 4_540_000,
+          }),
+        ],
+        ...extra,
+      });
+
+    it("a linha estimada fica logo abaixo das Deduções, com os componentes e o aviso", async () => {
+      show(withDeductions({ estimatedTax: estimate }));
+      const table = await screen.findByRole("table");
+      const labels = within(table)
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => within(row).getAllByRole("rowheader")[0]?.textContent ?? "");
+      expect(labels).toEqual([
+        "Receita bruta",
+        "(−) Deduções",
+        "Taxas sobre as vendas",
+        "Impostos sobre faturamento (estimado)informativo",
+        "PIS",
+        "COFINS",
+        "(=) Receita líquida",
+      ]);
+      const row = within(table).getByRole("row", {
+        name: /Impostos sobre faturamento \(estimado\)/,
+      });
+      expect(row).toHaveTextContent("R$ 2.950,00");
+      expect(row).toHaveTextContent("5,6%");
+      expect(screen.getAllByText(TAX_DISCLAIMER).length).toBeGreaterThan(0);
+    });
+
+    it("o valor estimado é o do servidor, não a soma dos componentes", async () => {
+      show(withDeductions({ estimatedTax: { ...estimate, amountCents: 1 } }));
+      const table = await screen.findByRole("table");
+      expect(
+        within(table).getByRole("row", { name: /Impostos sobre faturamento \(estimado\)/ }),
+      ).toHaveTextContent("R$ 0,01");
+    });
+
+    it("com issue mostra o motivo e traço no valor, nunca zero", async () => {
+      show(
+        withDeductions({
+          estimatedTax: {
+            ...estimate,
+            amountCents: null,
+            revenueSharePermille: null,
+            months: [],
+            issues: [{ month: "2026-11", reason: "rule_missing" }],
+          },
+        }),
+      );
+      const table = await screen.findByRole("table");
+      const row = within(table).getByRole("row", {
+        name: /Impostos sobre faturamento \(estimado\)/,
+      });
+      expect(row).toHaveTextContent("—");
+      expect(row).not.toHaveTextContent("R$ 0,00");
+      expect(screen.getAllByText("Sem regra de cálculo para 11/2026").length).toBeGreaterThan(0);
+    });
   });
 
   it("lista as despesas recorrentes sem lançamento", async () => {
