@@ -86,6 +86,22 @@ describe("writeXlsx", () => {
     expect(xml).toContain("<v>-1234.56</v>");
   });
 
+  it("aba com aviso: a primeira linha é o aviso e o cabeçalho vem logo depois; sem aviso nada muda", async () => {
+    const withNotice = unzipSync(
+      await writeXlsx([{ ...sheet([base]), notice: "Estimativa gerencial." }]),
+    );
+    const name = Object.keys(withNotice).find((k) => k.startsWith("xl/worksheets/sheet")) as string;
+    const xml = strFromU8(withNotice[name] as Uint8Array);
+    const strings = strFromU8(withNotice["xl/sharedStrings.xml"] as Uint8Array);
+    const order = [...strings.matchAll(/<t[^>]*>([^<]*)<\/t>/g)].map((m) => m[1]);
+    expect(order.slice(0, 3)).toEqual(["Estimativa gerencial.", "Dia", "Criado"]);
+    expect(xml).toContain("<v>1234.56</v>");
+
+    const plain = unzipSync(await writeXlsx([sheet([base])]));
+    const plainStrings = strFromU8(plain["xl/sharedStrings.xml"] as Uint8Array);
+    expect(plainStrings).not.toContain("Estimativa gerencial.");
+  });
+
   it("deixa célula nula vazia e gera duas abas", async () => {
     const buffer = await writeXlsx([
       sheet([{ ...base, qty: null }]),
