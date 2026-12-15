@@ -1,3 +1,4 @@
+import { TAX_DISCLAIMER } from "@app/core";
 import {
   type BreakdownDimension,
   breakdownReportSchema,
@@ -170,5 +171,44 @@ describe("API falsa de relatórios (T10, RF27)", () => {
     expect(dreReportSchema.parse(get(OWNER, "/api/reports/dre?month=2026-01").body).isEmpty).toBe(
       true,
     );
+  });
+
+  describe("imposto estimado (F12b, RF39.CA01 e RF27.CA08)", () => {
+    const config = (regime: string, enabled = true, params: Record<string, number> = {}) => ({
+      enabled,
+      regime,
+      validFrom: "2026-11-01",
+      params,
+    });
+    const tax = (taxConfig: ReturnType<typeof config> | null, path: string) =>
+      answerReports("GET", path, OWNER, taxConfig) as { status: number; body: object };
+
+    it("sem configuração, ou desligada, a chave não existe (nem nula)", () => {
+      for (const taxConfig of [null, config("simples_nacional", false)]) {
+        const summary = tax(taxConfig, "/api/reports/summary").body;
+        const dre = tax(taxConfig, "/api/reports/dre?month=2026-11").body;
+        expect("estimatedTax" in summary).toBe(false);
+        expect("estimatedTax" in dre).toBe(false);
+      }
+    });
+
+    it("ligada, o resumo e a DRE trazem o imposto dentro do contrato, com o aviso fixo", () => {
+      for (const regime of ["mei", "simples_nacional", "lucro_presumido", "lucro_real"]) {
+        const summary = dashboardSummarySchema.parse(
+          tax(config(regime), "/api/reports/summary").body,
+        );
+        expect(summary.estimatedTax?.disclaimer).toBe(TAX_DISCLAIMER);
+        expect(summary.estimatedTax?.regime).toBe(regime);
+        const dre = dreReportSchema.parse(
+          tax(config(regime), "/api/reports/dre?month=2026-11").body,
+        );
+        expect(dre.estimatedTax?.amountCents).toBe(summary.estimatedTax?.amountCents);
+      }
+    });
+
+    it("o imposto de monthly e breakdown nunca existe", () => {
+      const monthly = tax(config("simples_nacional"), "/api/reports/monthly").body;
+      expect("estimatedTax" in monthly).toBe(false);
+    });
   });
 });

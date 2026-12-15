@@ -12,6 +12,7 @@ export const APP_ROUTES = [
   "/configuracoes/colaboradores",
   "/configuracoes/formas-de-pagamento",
   "/configuracoes/fornecedores",
+  "/configuracoes/imposto",
   "/configuracoes/primeiros-passos",
   "/configuracoes/unidades",
   "/dashboard",

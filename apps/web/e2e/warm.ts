@@ -19,6 +19,7 @@ const ROUTES = [
   "/configuracoes/categorias",
   "/configuracoes/fornecedores",
   "/configuracoes/colaboradores",
+  "/configuracoes/imposto",
   "/configuracoes/primeiros-passos",
   "/perfil",
   "/nova-empresa",
