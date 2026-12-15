@@ -56,7 +56,11 @@ export type DomainError =
   | { readonly code: "LastActiveOwner" }
   | { readonly code: "TaxRuleNotFound"; readonly regime: string; readonly month: string }
   | { readonly code: "TaxParamMissing"; readonly param: string }
-  | { readonly code: "TaxSettingsInvalid"; readonly reason: "regime_required" }
+  | {
+      readonly code: "TaxSettingsInvalid";
+      readonly reason: "regime_required" | "params_missing" | "valid_from_invalid";
+      readonly missing?: readonly string[];
+    }
   | { readonly code: "InvalidOrders"; readonly value: number }
   | { readonly code: "SalesChannelRequired" }
   | { readonly code: "InvalidDeleteReason" }

@@ -22,6 +22,7 @@ import {
   UNIT_NAME_MIN,
   UNIT_STATUSES,
 } from "../registry/unit";
+import { TAX_REGIME_CHOICES, TAX_REGIMES } from "../tax/tax";
 import { businessDateSchema, idSchema, timestampSchema } from "./entries";
 
 // Contrato das configurações do painel (F6a, RF08, RF09, RF05): só Zod e tipos.
@@ -275,6 +276,57 @@ export const mergePreviewSchema = z
 export const mergeResultSchema = z
   .object({ ok: z.literal(true), target: supplierSettingsSchema })
   .strict();
+
+// Imposto estimado (F12, RF39): só o dono configura (`tax:configure`). Dinheiro em centavos.
+const taxMoneyParamSchema = z.int().min(0);
+const taxParamsStoredSchema = z.record(z.string(), z.int());
+const taxPeriodSchema = z
+  .object({
+    validFrom: businessDateSchema,
+    // Um período gravado desligado pode ser "não sei": o histórico traz as cinco escolhas, senão
+    // o `parse` da resposta derrubaria o GET do dono (revisão da B2).
+    regime: z.enum(TAX_REGIME_CHOICES),
+    params: taxParamsStoredSchema,
+  })
+  .strict();
+
+export const taxSettingsResponseSchema = z
+  .object({
+    enabled: z.boolean(),
+    // A linha MAIS RECENTE por `validFrom`, que pode ser futura: não é necessariamente a vigente
+    // hoje. Pode ser "não sei" (desligado), por isso aceita as cinco escolhas.
+    current: z
+      .object({
+        validFrom: businessDateSchema,
+        regime: z.enum(TAX_REGIME_CHOICES),
+        params: taxParamsStoredSchema,
+      })
+      .strict()
+      .nullable(),
+    periods: z.array(taxPeriodSchema),
+    // O Simples só exige `rbt12Cents` com `historyComplete` falso (regra do validador, RF39.CA04).
+    requiredParams: z.record(z.enum(TAX_REGIMES), z.array(z.enum(["rbt12Cents", "creditsCents"]))),
+    historyComplete: z.boolean(),
+  })
+  .strict();
+
+export const taxSettingsUpdateSchema = z
+  .object({
+    enabled: z.boolean(),
+    regime: z.enum(TAX_REGIME_CHOICES),
+    // Vigência sempre do dia 1 de um mês (RF39.R2).
+    validFrom: z.string().regex(/^(19|20)\d{2}-(0[1-9]|1[0-2])-01$/),
+    params: z
+      .object({
+        rbt12Cents: taxMoneyParamSchema.optional(),
+        creditsCents: taxMoneyParamSchema.optional(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export type TaxSettingsResponse = z.infer<typeof taxSettingsResponseSchema>;
+export type TaxSettingsUpdate = z.infer<typeof taxSettingsUpdateSchema>;
 
 export type PaymentMethodInput = z.infer<typeof paymentMethodInputSchema>;
 export type PaymentMethodPatch = z.infer<typeof paymentMethodPatchSchema>;

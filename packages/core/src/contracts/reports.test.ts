@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { TAX_DISCLAIMER } from "../tax/tax";
 import {
   breakdownQuerySchema,
   dashboardSummarySchema,
+  dreReportSchema,
+  estimatedTaxSchema,
   monthlyQuerySchema,
   monthlyReportSchema,
   reportQuerySchema,
@@ -70,6 +73,98 @@ describe("contrato do resumo do dashboard (RF27)", () => {
     const body = summary();
     (body.indicators as Record<string, unknown>).grossRevenue = { ...indicator, value: 1.5 };
     expect(dashboardSummarySchema.safeParse(body).success).toBe(false);
+  });
+});
+
+describe("estimatedTaxSchema (RF39)", () => {
+  const estimate = {
+    amountCents: 96_500,
+    revenueSharePermille: 48,
+    regime: "simples_nacional",
+    months: [
+      {
+        month: "2026-11",
+        amountCents: 96_500,
+        components: [{ label: "DAS", amountCents: 96_500 }],
+        regime: "simples_nacional",
+        rbt12Source: "history",
+      },
+    ],
+    issues: [],
+    disclaimer: TAX_DISCLAIMER,
+  };
+
+  it("aceita a estimativa completa e a parcial (total nulo com issues)", () => {
+    expect(estimatedTaxSchema.safeParse(estimate).success).toBe(true);
+    expect(
+      estimatedTaxSchema.safeParse({
+        ...estimate,
+        amountCents: null,
+        revenueSharePermille: null,
+        issues: [{ month: "2027-01", reason: "rule_missing" }],
+      }).success,
+    ).toBe(true);
+  });
+
+  it("estimatedTaxSchema recusa disclaimer diferente", () => {
+    expect(
+      estimatedTaxSchema.safeParse({ ...estimate, disclaimer: "Valor oficial." }).success,
+    ).toBe(false);
+    const { disclaimer: _omitted, ...withoutDisclaimer } = estimate;
+    expect(estimatedTaxSchema.safeParse(withoutDisclaimer).success).toBe(false);
+  });
+
+  it("recusa chave extra, regime desconhecido e valor fracionário", () => {
+    expect(estimatedTaxSchema.safeParse({ ...estimate, rbt12Cents: 1 }).success).toBe(false);
+    expect(estimatedTaxSchema.safeParse({ ...estimate, regime: "not_sure" }).success).toBe(false);
+    expect(estimatedTaxSchema.safeParse({ ...estimate, amountCents: 1.5 }).success).toBe(false);
+  });
+
+  it("recusa mês sem regime ou com regime desconhecido", () => {
+    const { regime: _omitted, ...withoutRegime } = estimate.months[0] as Record<string, unknown>;
+    expect(estimatedTaxSchema.safeParse({ ...estimate, months: [withoutRegime] }).success).toBe(
+      false,
+    );
+    const unknown = { ...estimate.months[0], regime: "not_sure" };
+    expect(estimatedTaxSchema.safeParse({ ...estimate, months: [unknown] }).success).toBe(false);
+  });
+
+  it("aceita qualquer ano de 4 dígitos no mês (o filtro de datas também aceita)", () => {
+    const month = { ...estimate.months[0], month: "2206-01" };
+    expect(estimatedTaxSchema.safeParse({ ...estimate, months: [month] }).success).toBe(true);
+  });
+
+  it("recusa imposto negativo e mês impossível", () => {
+    expect(estimatedTaxSchema.safeParse({ ...estimate, amountCents: -1 }).success).toBe(false);
+    const badMonth = { ...estimate.months[0], month: "2026-13" };
+    expect(estimatedTaxSchema.safeParse({ ...estimate, months: [badMonth] }).success).toBe(false);
+    expect(
+      estimatedTaxSchema.safeParse({
+        ...estimate,
+        issues: [{ month: "2026-00", reason: "rule_missing" }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("resumo e DRE usam o mesmo schema, ainda opcional", () => {
+    expect(dashboardSummarySchema.safeParse({ ...summary(), estimatedTax: estimate }).success).toBe(
+      true,
+    );
+    expect(
+      dashboardSummarySchema.safeParse({ ...summary(), estimatedTax: { amountCents: 1 } }).success,
+    ).toBe(false);
+    const dre = {
+      month: "2026-11",
+      detail: "groups",
+      isEmpty: true,
+      lines: [],
+      recurringMissing: [],
+    };
+    expect(dreReportSchema.safeParse(dre).success).toBe(true);
+    expect(dreReportSchema.safeParse({ ...dre, estimatedTax: estimate }).success).toBe(true);
+    expect(dreReportSchema.safeParse({ ...dre, estimatedTax: { amountCents: 1 } }).success).toBe(
+      false,
+    );
   });
 });
 

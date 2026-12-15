@@ -2,6 +2,7 @@ import type { DomainError } from "../errors/domain-errors";
 import { fail } from "../errors/domain-errors";
 import type { Result } from "../errors/result";
 import { ok } from "../errors/result";
+import { ratioPermille } from "../reports/indicators";
 
 /**
  * Imposto estimado por regime tributário (RF39, DD-05). Função pura, em centavos inteiros e com
@@ -173,12 +174,81 @@ export function estimateTax(input: EstimateTaxInput): Result<TaxEstimate | null,
   });
 }
 
-/** Ativar exige um dos quatro regimes; "não sei" não permite ativar (RF39.R1, R2). */
+export type TaxParamName = "rbt12Cents" | "creditsCents";
+
+/**
+ * Parâmetros que cada regime exige para ativar a estimativa. `[PROVISÓRIO – P16]`: o Simples
+ * pede `rbt12Cents` só quando o histórico da empresa não cobre os 12 meses anteriores; o Real
+ * pede `creditsCents` (0 é válido); MEI e Presumido não pedem nada.
+ */
+export const TAX_REQUIRED_PARAMS: Readonly<Record<TaxRegime, readonly TaxParamName[]>> = {
+  mei: [],
+  simples_nacional: ["rbt12Cents"],
+  lucro_presumido: [],
+  lucro_real: ["creditsCents"],
+};
+
+/**
+ * Ativar exige um dos quatro regimes ("não sei" não ativa) e os parâmetros do regime (RF39.R1,
+ * R2, CA04). Com o histórico completo, o RBT12 sai do histórico e o Simples não pede o informado.
+ */
 export function validateTaxSettings(input: {
   readonly enabled: boolean;
   readonly regime: TaxRegimeChoice | null;
+  readonly params: Readonly<Record<string, number>>;
+  readonly historyComplete: boolean;
 }): Result<true, TaxError> {
   if (!input.enabled) return ok(true);
-  const known = (TAX_REGIMES as readonly (string | null)[]).includes(input.regime);
-  return known ? ok(true) : fail("TaxSettingsInvalid", { reason: "regime_required" });
+  const regime = TAX_REGIMES.find((candidate) => candidate === input.regime);
+  if (!regime) return fail("TaxSettingsInvalid", { reason: "regime_required" });
+
+  const missing = TAX_REQUIRED_PARAMS[regime].filter(
+    (param) =>
+      input.params[param] === undefined && !(param === "rbt12Cents" && input.historyComplete),
+  );
+  if (missing.length > 0) return fail("TaxSettingsInvalid", { reason: "params_missing", missing });
+  return ok(true);
+}
+
+/**
+ * RBT12 do Simples (receita bruta dos 12 meses anteriores). Histórico completo vale sempre; com o
+ * histórico incompleto vale o valor informado pelo dono; sem nenhum dos dois, `null` (RF39.R3).
+ */
+export function resolveRbt12(input: {
+  readonly historyCents: number;
+  readonly historyComplete: boolean;
+  readonly informedCents: number | undefined;
+}): { cents: number; source: "history" | "informed" } | null {
+  if (input.historyComplete) return { cents: input.historyCents, source: "history" };
+  if (input.informedCents !== undefined) return { cents: input.informedCents, source: "informed" };
+  return null;
+}
+
+export interface MonthEstimate {
+  readonly month: string;
+  /** Regime vigente no último dia do mês: o período pode trocar de regime no meio. */
+  readonly regime: TaxRegime;
+  readonly amountCents: number;
+  readonly components: readonly { readonly label: string; readonly amountCents: number }[];
+  readonly rbt12Source?: "history" | "informed";
+}
+
+/** Mês que não pôde ser estimado: sem regra vigente ou sem parâmetro (nunca vira zero). */
+export interface EstimateIssue {
+  readonly month: string;
+  readonly reason: "rule_missing" | "param_missing";
+}
+
+/**
+ * Total do período e participação na receita bruta, em permille. Qualquer mês com problema torna
+ * o total desconhecido (`null`): somar só os meses calculáveis subestimaria o imposto (RF39.R6).
+ */
+export function sumEstimates(
+  months: readonly MonthEstimate[],
+  issues: readonly EstimateIssue[],
+  grossRevenueCents: number,
+): { amountCents: number | null; revenueSharePermille: number | null } {
+  if (issues.length > 0) return { amountCents: null, revenueSharePermille: null };
+  const amountCents = months.reduce((sum, month) => sum + month.amountCents, 0);
+  return { amountCents, revenueSharePermille: ratioPermille(amountCents, grossRevenueCents) };
 }

@@ -52,6 +52,8 @@ export const ACTIONS = [
   "supplier:manage",
   "supplier:view",
   "fiscal:configure",
+  /** Ligar e configurar o imposto estimado (RF39.R1): só o dono. */
+  "tax:configure",
   "subscription:manage",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
@@ -109,6 +111,7 @@ const GRANTS: Record<Role, readonly Action[]> = {
     "supplier:manage",
     "supplier:view",
     "fiscal:configure",
+    "tax:configure",
     "subscription:manage",
   ],
   manager: [

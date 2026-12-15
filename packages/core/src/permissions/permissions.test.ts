@@ -291,6 +291,14 @@ const MATRIX: readonly Row[] = [
     accountant: false,
   },
   {
+    name: "configurar o imposto estimado (RF39.R1)",
+    action: "tax:configure",
+    owner: true,
+    manager: false,
+    staff: false,
+    accountant: false,
+  },
+  {
     name: "assinatura e plano",
     action: "subscription:manage",
     owner: true,
@@ -331,6 +339,17 @@ describe("permissões adicionais", () => {
     expect(can(actor("manager", { permissions: ["EXPORTAR_DADOS"] }), "export:full")).toBe(false);
     expect(can(actor("accountant"), "export:full")).toBe(false);
     expect(can(actor("staff"), "export:full")).toBe(false);
+  });
+
+  it("tax:configure só do dono: nenhum outro papel, nem gerente com todas as permissões", () => {
+    expect(can(actor("owner"), "tax:configure")).toBe(true);
+    for (const role of ["manager", "staff", "accountant"] as const) {
+      expect(can(actor(role), "tax:configure"), role).toBe(false);
+    }
+    const manager = actor("manager", {
+      permissions: ["VER_FOLHA", "EXPORTAR_DADOS", "RECEBER_RESUMO_SEMANAL"],
+    });
+    expect(can(manager, "tax:configure")).toBe(false);
   });
 
   it("gerente com RECEBER_RESUMO_SEMANAL recebe o resumo", () => {

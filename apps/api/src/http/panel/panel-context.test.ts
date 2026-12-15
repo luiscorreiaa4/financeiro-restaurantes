@@ -532,7 +532,7 @@ describe("matriz de permissões nos guards (RF06.CA06)", () => {
     expect(res.statusCode).toBe(can(actor, action) ? 200 : 403);
   });
 
-  it("cobre 4 papéis x 22 ações", () => {
-    expect(cases).toHaveLength(88);
+  it(`cobre ${ROLES.length} papéis x ${ACTIONS.length} ações`, () => {
+    expect(cases).toHaveLength(ROLES.length * ACTIONS.length);
   });
 });
