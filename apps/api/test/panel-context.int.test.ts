@@ -603,6 +603,8 @@ describe("registro de log em falha (500)", () => {
       name: NAME,
       email: EMAIL,
       keepConnected: false,
+      twoFactorEnabled: false,
+      secondFactorAt: null,
       updatedAt: new Date("2026-11-10T00:00:00Z"),
     },
   });
@@ -626,6 +628,8 @@ describe("registro de log em falha (500)", () => {
           },
           appDb: createDatabase(pool),
           secure: true,
+          gateway: { readSession: async () => null },
+          internalStaff: new Set<string>(),
         },
         logStream: { write: (line) => lines.push(line) },
       },
@@ -807,7 +811,7 @@ describe("modo restrito (DD-33, RNF02)", () => {
     ] as const;
   }
 
-  it("/api/me restrito devolve só access, reason, userId, name e email, sem companies, context nem fr_ctx", async () => {
+  it("/api/me restrito devolve só access, reason, quem é e internalStaff, sem companies, context nem fr_ctx", async () => {
     for (const { reason, user, session } of await restrictedPersonas()) {
       const response = await me(session);
       expect(response.statusCode).toBe(200);
@@ -817,6 +821,7 @@ describe("modo restrito (DD-33, RNF02)", () => {
         userId: user.userId,
         name: "Pessoa",
         email: user.email,
+        internalStaff: false,
       });
       expect(setCookies(response).some((c) => c.includes("fr_ctx"))).toBe(false);
     }

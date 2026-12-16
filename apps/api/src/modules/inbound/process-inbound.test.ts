@@ -130,6 +130,63 @@ describe("process-inbound (caso de uso)", () => {
   });
 });
 
+describe("process-inbound: gancho depois de processar (alerta de custo)", () => {
+  const job = { inboundMessageId: ID, waMessageId: "wamid.X" };
+
+  function withHook(
+    hook: (repo: MemoryRepo) => Promise<void>,
+    options: { status?: string; route?: RouteInbound } = {},
+  ) {
+    const repo = new MemoryRepo(options.status);
+    const lines: string[] = [];
+    const processInbound = createProcessInbound({
+      repo,
+      route: options.route ?? (async () => {}),
+      logger: createLogger("info", { write: (line) => lines.push(line) }),
+      afterProcessed: () => hook(repo),
+    });
+    return { repo, lines, processInbound };
+  }
+
+  it("roda com a mensagem já processed", async () => {
+    const seen: string[] = [];
+    const { processInbound } = withHook(async (repo) => {
+      seen.push(repo.status);
+    });
+    expect(await processInbound(job, FIRST_ATTEMPT)).toBe("processed");
+    expect(seen).toEqual(["processed"]);
+  });
+
+  it("erro no gancho não falha o job e só o código curto vai para o log", async () => {
+    const { repo, lines, processInbound } = withHook(async () => {
+      throw Object.assign(new Error(`soma falhou: ${SECRET_TEXT}`), { code: "57014" });
+    });
+    expect(await processInbound(job, LAST_ATTEMPT)).toBe("processed");
+    expect(repo.status).toBe("processed");
+    expect(repo.error).toBeNull();
+    const log = lines.join("\n");
+    expect(log).toContain("alerta de custo falhou");
+    expect(log).toContain("Error:57014");
+    expect(log).not.toContain(SECRET_TEXT);
+    expect(log).not.toContain("soma falhou");
+  });
+
+  it("não roda quando o job é ignorado, retenta ou falha de vez", async () => {
+    let calls = 0;
+    const count = async () => {
+      calls += 1;
+    };
+    const route: RouteInbound = async () => {
+      throw new Error("falhou");
+    };
+
+    await withHook(count, { status: "processed" }).processInbound(job, FIRST_ATTEMPT);
+    await expect(withHook(count, { route }).processInbound(job, FIRST_ATTEMPT)).rejects.toThrow();
+    await expect(withHook(count, { route }).processInbound(job, LAST_ATTEMPT)).rejects.toThrow();
+    expect(calls).toBe(0);
+  });
+});
+
 describe("describeError", () => {
   it("usa o nome do erro e, quando existe, o código textual (ex.: SQLSTATE)", () => {
     expect(describeError(new RangeError("x"))).toBe("RangeError");

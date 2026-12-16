@@ -1,7 +1,14 @@
-import { allowedActions, formatContextValue, startUnitOf, validateContextChoice } from "@app/core";
+import {
+  allowedActions,
+  formatContextValue,
+  isInternalStaff,
+  startUnitOf,
+  validateContextChoice,
+} from "@app/core";
 import { createTenantUnitsReader, withTenant } from "@app/db";
 import type { FastifyError, FastifyPluginAsync } from "fastify";
 import { z } from "zod";
+import type { AuthGateway } from "../../modules/auth/check-session";
 import { authError } from "../auth/auth-messages";
 import {
   contextCookieHeader,
@@ -19,6 +26,13 @@ const contextBody = z.object({
   unitId: z.union([z.literal("all"), z.guid()]),
 });
 
+export type PanelRoutesDeps = PanelDeps & {
+  /** Para `GET /api/me` reconhecer a equipe, mesmo sem empresa (C7). */
+  readonly gateway: Pick<AuthGateway, "readSession">;
+  /** `INTERNAL_STAFF_EMAILS` (RF38.Obs1). */
+  readonly internalStaff: ReadonlySet<string>;
+};
+
 function panelOf(panel: PanelRequestContext | null): PanelRequestContext {
   if (panel === null) throw new Error("requirePanelContext não preencheu o contexto");
   return panel;
@@ -28,7 +42,7 @@ function panelOf(panel: PanelRequestContext | null): PanelRequestContext {
  * Contexto do painel (F2): `GET /api/me`, `POST /api/context` e `GET /api/units`. Nunca loga o
  * cookie de contexto, o e-mail nem o nome (regra 9); dado de tenant só dentro de `withTenant`.
  */
-export const panelRoutes: FastifyPluginAsync<{ deps: PanelDeps }> = async (app, { deps }) => {
+export const panelRoutes: FastifyPluginAsync<{ deps: PanelRoutesDeps }> = async (app, { deps }) => {
   decoratePanelRequest(app);
   if (!app.hasRequestDecorator("session")) app.decorateRequest("session", null);
 
@@ -58,6 +72,7 @@ export const panelRoutes: FastifyPluginAsync<{ deps: PanelDeps }> = async (app, 
       userId: session.userId,
       name: session.name,
       email: session.email,
+      internalStaff: isInternalStaff(session.email, deps.internalStaff),
       companies: panel.companies.map((c) => ({
         tenantId: c.tenantId,
         name: c.tenantName,

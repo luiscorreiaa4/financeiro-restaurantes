@@ -61,8 +61,9 @@ beforeAll(async () => {
       trustedOrigins: [ORIGIN],
       secureCookies: true,
       background: tasks,
+      internalStaff: new Set(),
     }),
-    { store, clock, background: tasks },
+    { store, clock, background: tasks, internalStaff: new Set() },
   );
   app = buildApp(
     { LOG_LEVEL: "debug", APP_URL: ORIGIN },

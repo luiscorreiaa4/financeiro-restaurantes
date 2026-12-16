@@ -70,7 +70,7 @@ describe("lista fechada de rotas do Better Auth (F1c)", () => {
     }
   });
 
-  it("as quatro rotas permitidas continuam funcionando", async () => {
+  it("as rotas de entrar e sair continuam funcionando", async () => {
     const user = await h.createUser({ password: "senhaForte1" });
     const cookie = await h.loginWithCode(user.email);
     expect((await h.me(cookie)).statusCode).toBe(200);

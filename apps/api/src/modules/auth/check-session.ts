@@ -13,6 +13,10 @@ export interface AuthSession {
   readonly name: string;
   readonly email: string;
   readonly keepConnected: boolean;
+  /** A conta tem o segundo fator ativado (só a equipe interna, RF38.Obs1). */
+  readonly twoFactorEnabled: boolean;
+  /** Quando esta sessão passou pelo segundo fator; `null` se não passou. */
+  readonly secondFactorAt: Date | null;
   /** Último uso registrado (renovado no máximo a cada 5 min). */
   readonly updatedAt: Date;
 }

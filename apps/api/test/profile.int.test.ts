@@ -598,6 +598,8 @@ describe("perfil: segurança dos registros", () => {
       name: "Pessoa",
       email: "segredo@ex.com",
       keepConnected: false,
+      twoFactorEnabled: false,
+      secondFactorAt: null,
       updatedAt: new Date(),
     };
     const boom = async () => {

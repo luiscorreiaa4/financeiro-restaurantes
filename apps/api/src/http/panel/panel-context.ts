@@ -5,6 +5,7 @@ import {
   type ContextSource,
   can,
   formatContextValue,
+  isInternalStaff,
   type PanelContext,
   type PanelMembership,
   parseContextValue,
@@ -17,7 +18,12 @@ import type {
   FastifyRequest,
   preHandlerAsyncHookHandler,
 } from "fastify";
-import type { AuthSession, CheckEntry, CheckSession } from "../../modules/auth/check-session";
+import type {
+  AuthGateway,
+  AuthSession,
+  CheckEntry,
+  CheckSession,
+} from "../../modules/auth/check-session";
 import { authError } from "../auth/auth-messages";
 import { toWebHeaders } from "../auth/require-session";
 
@@ -114,23 +120,35 @@ export function requirePanelContext(deps: {
 
 /**
  * Só para `GET /api/me`: aceita também a sessão restrita (DD-33), que recebe apenas quem é
- * (`access: "restricted"`), sem vínculo, contexto nem `fr_ctx`. O acesso completo segue o
- * caminho de `requirePanelContext`, sem checar a sessão duas vezes.
+ * (`access: "restricted"`), sem vínculo, contexto nem `fr_ctx`. A equipe do produto sem empresa
+ * que sirva ao painel recebe `access: "internal"` (C7). O acesso completo segue o caminho de
+ * `requirePanelContext`, sem checar a sessão duas vezes.
  */
 export function requireMeEntry(deps: {
   checkEntry: CheckEntry;
   access: PanelAccessStore;
   secure: boolean;
+  gateway: Pick<AuthGateway, "readSession">;
+  internalStaff: ReadonlySet<string>;
 }): preHandlerAsyncHookHandler {
   return async (request: FastifyRequest, reply: FastifyReply) => {
-    const entry = await deps.checkEntry(toWebHeaders(request));
-    if (!entry.ok) return reply.code(401).send(authError(401));
-    if (entry.access === "restricted") {
-      if (entry.setCookies.length > 0) reply.header("set-cookie", entry.setCookies);
-      const { userId, name, email } = entry.session;
-      return reply.send({ access: "restricted", reason: entry.reason, userId, name, email });
+    const headers = toWebHeaders(request);
+    const entry = await deps.checkEntry(headers);
+    if (entry.ok && entry.access === "full") {
+      return loadPanelContext(request, reply, deps, entry);
     }
-    return loadPanelContext(request, reply, deps, entry);
+    // `checkEntry` recusa quem tem vínculo que não serve ao painel; a equipe ainda tem sessão.
+    const session = entry.ok ? entry.session : await deps.gateway.readSession(headers);
+    if (session === null) return reply.code(401).send(authError(401));
+    const internalStaff = isInternalStaff(session.email, deps.internalStaff);
+    if (entry.ok && entry.setCookies.length > 0) reply.header("set-cookie", entry.setCookies);
+    const { userId, name, email } = session;
+    if (internalStaff && (!entry.ok || entry.reason === "no_membership")) {
+      return reply.send({ access: "internal", userId, name, email, internalStaff });
+    }
+    if (!entry.ok) return reply.code(401).send(authError(401));
+    const { reason } = entry;
+    return reply.send({ access: "restricted", reason, userId, name, email, internalStaff });
   };
 }
 

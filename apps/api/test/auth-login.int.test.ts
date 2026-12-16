@@ -63,6 +63,7 @@ describe("login por código (RF02.R4)", () => {
       userId: user.userId,
       name: "Pessoa",
       email: user.email,
+      internalStaff: false,
       companies: [
         {
           tenantId,

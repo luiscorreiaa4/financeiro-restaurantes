@@ -31,6 +31,7 @@ function setup(
   const tasks: Array<() => Promise<void>> = [];
   const auditFailures: string[] = [];
   const recover = createRecoverPassword({
+    internalStaff: new Set(),
     store: {
       findUserById: async () => {
         calls.push("findUser");

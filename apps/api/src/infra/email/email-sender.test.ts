@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { passwordChangedText, passwordResetLinkText } from "./email-texts";
+import { internalCostAlertText, passwordChangedText, passwordResetLinkText } from "./email-texts";
 import { createFileEmailSender } from "./file-email-sender";
 import { createMemoryEmailSender } from "./memory-email-sender";
 
@@ -74,6 +74,50 @@ describe("EmailSender", () => {
       purpose: "forget-password",
     });
     expect(await readdir(dir)).toHaveLength(1);
+  });
+});
+
+describe("alerta de custo para a equipe (RF21.R4)", () => {
+  const alert = {
+    tenantName: "Cantina Teste",
+    kind: "monthly_cost",
+    month: "2026-03",
+    valueUsdMicros: 5_200_000,
+    thresholdUsdMicros: 5_000_000,
+  } as const;
+  const to = ["a@produto.com", "b@produto.com"];
+
+  it("memory: guarda o envio em sentInternalAlerts", async () => {
+    const sender = createMemoryEmailSender();
+    await sender.sendInternalAlert(to, alert);
+    expect(sender.sentInternalAlerts).toEqual([{ to, alert }]);
+  });
+
+  it("file: grava JSON com os destinatários e o texto em português", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mail-"));
+    dirs.push(dir);
+    await createFileEmailSender(dir).sendInternalAlert(to, alert);
+    const files = await readdir(dir);
+    expect(files).toHaveLength(1);
+    const body = JSON.parse(await readFile(join(dir, files[0] as string), "utf8"));
+    expect(body).toEqual({
+      to,
+      kind: "monthly_cost",
+      text: "Custo de IA acima do limite: Cantina Teste, 03/2026. Custo do mês: US$ 5,20 (limite US$ 5,00). O cliente não foi bloqueado.",
+    });
+  });
+
+  it("o alerta por mensagem usa quatro casas", async () => {
+    expect(
+      internalCostAlertText({
+        ...alert,
+        kind: "cost_per_message",
+        valueUsdMicros: 16_000,
+        thresholdUsdMicros: 15_000,
+      }),
+    ).toBe(
+      "Custo de IA acima do limite: Cantina Teste, 03/2026. Custo médio por mensagem: US$ 0,0160 (referência US$ 0,0150). O cliente não foi bloqueado.",
+    );
   });
 });
 

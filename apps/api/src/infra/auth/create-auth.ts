@@ -5,6 +5,7 @@ import {
   decideOtpSend,
   decidePasswordAttempt,
   type EmailSender,
+  isInternalStaff,
   normalizeEmail,
   PASSWORD_LOCK_MINUTES,
   PASSWORD_MAX_FAILURES,
@@ -15,7 +16,7 @@ import {
   sessionExpiresAt,
   validatePassword,
 } from "@app/core";
-import { type AuthStore, accounts, sessions, users, verifications } from "@app/db";
+import { type AuthStore, accounts, sessions, twoFactors, users, verifications } from "@app/db";
 import { type BetterAuthPlugin, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import {
@@ -26,7 +27,7 @@ import {
   isAPIError,
 } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
-import { emailOTP } from "better-auth/plugins";
+import { emailOTP, twoFactor } from "better-auth/plugins";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type pg from "pg";
 import { z } from "zod";
@@ -55,6 +56,8 @@ export interface CreateAuthDeps {
   readonly secureCookies: boolean;
   /** Onde roda o envio do código, sem segurar a resposta (RF02.R1). */
   readonly background: BackgroundTasks;
+  /** E-mails da equipe do produto (`INTERNAL_STAFF_EMAILS`, RF38.Obs1). */
+  readonly internalStaff: ReadonlySet<string>;
   readonly log?: (level: "debug" | "info" | "warn" | "error", message: string) => void;
 }
 
@@ -72,6 +75,10 @@ const isOtpType = (value: unknown): value is OtpType =>
   typeof value === "string" && (OTP_TYPES as readonly string[]).includes(value);
 const PASSWORD_SIGN_IN = "/sign-in/email";
 const OTP_SIGN_IN = "/sign-in/email-otp";
+const ENABLE_2FA = "/two-factor/enable";
+const VERIFY_TOTP = "/two-factor/verify-totp";
+/** Rotas que conferem o segundo fator: o código do app ou um de reserva. */
+const VERIFY_2FA_PATHS = new Set([VERIFY_TOTP, "/two-factor/verify-backup-code"]);
 const NO_ACTIVE_UNIT = "NO_ACTIVE_UNIT";
 /** Rotas que definem senha nova e o campo onde ela vem (RF01/RF02.R3). */
 const SET_PASSWORD_FIELDS: Record<string, string> = {
@@ -111,7 +118,7 @@ const uaOf = (headers: Headers | undefined) => headers?.get("user-agent") ?? und
  */
 export function createAuth(deps: CreateAuthDeps) {
   const { store, clock } = deps;
-  const schema = { users, sessions, accounts, verifications };
+  const schema = { users, sessions, accounts, verifications, twoFactors };
   const db = drizzle(deps.pool, { schema });
   // Só o envio feito pela tarefa em segundo plano leva este segredo: o cliente nunca o conhece.
   const internalToken = randomBytes(32).toString("hex");
@@ -131,6 +138,20 @@ export function createAuth(deps: CreateAuthDeps) {
     new APIError("FORBIDDEN", { code: NO_ACTIVE_UNIT, message: "no active unit" });
   const invalidOtp = () =>
     new APIError("BAD_REQUEST", { code: "INVALID_OTP", message: "invalid otp" });
+  const twoFactorNotAllowed = () =>
+    new APIError("FORBIDDEN", {
+      code: "TWO_FACTOR_NOT_ALLOWED",
+      message: "two factor not allowed",
+    });
+  /**
+   * A equipe interna entra mesmo sem vínculo que sirva ao painel (C7): sem esta exceção o convite
+   * não conclui. Os dados das empresas seguem fechados para ela pelas guardas do painel.
+   */
+  const isStaff = (email: string) => isInternalStaff(email, deps.internalStaff);
+  async function isStaffUser(userId: string): Promise<boolean> {
+    const email = (await store.findUserById(userId))?.email;
+    return email !== undefined && email !== null && isStaff(email);
+  }
 
   /**
    * Envio do código, fora da requisição: a resposta ao cliente sai antes de qualquer consulta,
@@ -144,7 +165,8 @@ export function createAuth(deps: CreateAuthDeps) {
     userAgent: string | undefined;
   }): Promise<void> {
     const user = await store.findUserByEmail(input.email);
-    if (user === null || !receivesLoginCode(await store.panelEntry(user.id))) return;
+    if (user === null) return;
+    if (!isStaff(input.email) && !receivesLoginCode(await store.panelEntry(user.id))) return;
     const now = clock.now();
     const reserved = await store.reserveOtpSend({
       userId: user.id,
@@ -186,6 +208,8 @@ export function createAuth(deps: CreateAuthDeps) {
       updateAge: 60 * 5,
       additionalFields: {
         keepConnected: { type: "boolean", required: false, defaultValue: false, input: false },
+        // Marca do segundo fator (RF38.Obs1): só o servidor grava.
+        secondFactorAt: { type: "date", required: false, input: false },
       },
     },
     // Limite nativo por IP e rota (ativo só em produção). Folgado de propósito: sem IP real
@@ -215,17 +239,31 @@ export function createAuth(deps: CreateAuthDeps) {
             // vir vazio). Roda só depois de senha ou código certos. O erro sobe ao cliente sem
             // criar linha em `sessions` nem cookie.
             const entry = await store.panelEntry(session.userId);
-            if (!canHoldSession(entry)) {
+            if (!canHoldSession(entry) && !(await isStaffUser(session.userId))) {
               throw entry.kind === "refused" && entry.reason === "ask_owner"
                 ? noActiveUnit()
                 : invalidPassword();
             }
-            const keepConnected = asBody(ctx?.body)?.rememberMe === true;
+            // Passo dois do login: o código foi conferido pelo desafio da senha, sem sessão
+            // anterior. Na ativação há sessão aberta, e a sessão que nasce dela fica sem a marca
+            // (C22); o mesmo vale para qualquer outro caminho.
+            const secondStep =
+              ctx !== null && VERIFY_2FA_PATHS.has(ctx.path ?? "") && ctx.context.session === null;
+            // O "manter conectado" é escolhido no passo da senha; no passo dois só resta o cookie
+            // `dont_remember`, que o Better Auth gravou lá quando ele não foi marcado.
+            const keepConnected = secondStep
+              ? !(await ctx.getSignedCookie(
+                  ctx.context.authCookies.dontRememberToken.name,
+                  ctx.context.secret,
+                ))
+              : asBody(ctx?.body)?.rememberMe === true;
+            const now = clock.now();
             return {
               data: {
                 ...session,
                 keepConnected,
-                expiresAt: sessionExpiresAt({ keepConnected, now: clock.now() }),
+                secondFactorAt: secondStep ? now : null,
+                expiresAt: sessionExpiresAt({ keepConnected, now }),
               },
             };
           },
@@ -270,6 +308,37 @@ export function createAuth(deps: CreateAuthDeps) {
           return ctx.json({ success: true });
         }
 
+        // Só a equipe ativa o segundo fator (C20), e uma vez: trocar o segredo é por script. Sem
+        // isto, quem controla o e-mail entraria por código, redefiniria a senha e o trocaria.
+        if (ctx.path === ENABLE_2FA) {
+          const current = await getSessionFromCtx(ctx, { disableRefresh: true }).catch(() => null);
+          // Recusa aqui mesmo (falha fechado): `null` também é leitura que falhou, e o plugin
+          // poderia ler a sessão logo depois, sem as conferências abaixo.
+          if (current === null) {
+            throw new APIError("UNAUTHORIZED", { code: "UNAUTHORIZED", message: "unauthorized" });
+          }
+          if (!isStaff(current.user.email) || current.user.twoFactorEnabled === true) {
+            throw twoFactorNotAllowed();
+          }
+          return;
+        }
+
+        if (VERIFY_2FA_PATHS.has(ctx.path)) {
+          const current = await getSessionFromCtx(ctx, { disableRefresh: true }).catch(() => null);
+          // Com sessão aberta o plugin confere o código sem limite de tentativas nem bloqueio:
+          // só a conclusão da ativação passa por aqui. Cookie de sessão que não se conseguiu ler
+          // também é recusado (falha fechado); o login em dois passos não traz esse cookie.
+          const refused =
+            current === null
+              ? ctx.getCookie(ctx.context.authCookies.sessionToken.name) !== null
+              : ctx.path !== VERIFY_TOTP ||
+                !isStaff(current.user.email) ||
+                current.user.twoFactorEnabled === true;
+          if (refused) throw twoFactorNotAllowed();
+          // Sem "confiar neste aparelho" (C6): o código é pedido em todo login por senha.
+          return { context: { body: { ...body, trustDevice: false } } };
+        }
+
         if (ctx.path === PASSWORD_SIGN_IN && email !== null && typeof body?.password === "string") {
           const now = clock.now();
           const emailHash = hashEmail(email);
@@ -292,7 +361,7 @@ export function createAuth(deps: CreateAuthDeps) {
             // Só `refused/no_access` é recusado antes de conferir; `ask_owner` segue e é
             // recusado depois da credencial, no gancho de criação da sessão.
             const entry = await store.panelEntry(user.id);
-            if (entry.kind === "refused" && entry.reason === "no_access") {
+            if (entry.kind === "refused" && entry.reason === "no_access" && !isStaff(email)) {
               await store.recordAudit({
                 event: "login_failed",
                 userId: user.id,
@@ -323,7 +392,12 @@ export function createAuth(deps: CreateAuthDeps) {
         if (ctx.path === OTP_SIGN_IN && email !== null) {
           const user = await store.findUserByEmail(email);
           const entry = user === null ? null : await store.panelEntry(user.id);
-          if (user !== null && entry?.kind === "refused" && entry.reason === "no_access") {
+          if (
+            user !== null &&
+            entry?.kind === "refused" &&
+            entry.reason === "no_access" &&
+            !isStaff(email)
+          ) {
             await store.recordAudit({
               event: "login_failed",
               userId: user.id,
@@ -359,6 +433,20 @@ export function createAuth(deps: CreateAuthDeps) {
       }),
 
       after: createAuthMiddleware(async (ctx) => {
+        // Login em dois passos concluído: só aqui quem tem segundo fator "entrou".
+        if (VERIFY_2FA_PATHS.has(ctx.path)) {
+          const opened = ctx.context.newSession;
+          if (!opened?.session.secondFactorAt) return;
+          await store.recordAudit({
+            event: "login",
+            userId: opened.user.id,
+            emailHash: hashEmail(opened.user.email),
+            ip: ipOf(ctx.headers),
+            userAgent: uaOf(ctx.headers),
+          });
+          await store.markLogin(opened.user.id);
+          return;
+        }
         if (ctx.path !== PASSWORD_SIGN_IN && ctx.path !== OTP_SIGN_IN) return;
         const email = emailOf(asBody(ctx.body));
         if (email === null) return;
@@ -371,6 +459,10 @@ export function createAuth(deps: CreateAuthDeps) {
         const emailHash = hashEmail(email);
         const audit = { emailHash, ip: ipOf(ctx.headers), userAgent: uaOf(ctx.headers) };
         const signedInUserId = ctx.context.newSession?.user.id;
+        // Este gancho roda antes do do plugin: a sessão ainda existe, mas ele vai apagá-la e
+        // pedir o código (só no login por senha).
+        const awaitsSecondFactor =
+          ctx.path === PASSWORD_SIGN_IN && ctx.context.newSession?.user.twoFactorEnabled === true;
 
         // O e-mail foi trocado enquanto o login conferia a credencial antiga (DD-51 i): a sessão
         // recém-criada é apagada e a resposta vira a de credencial errada.
@@ -380,6 +472,8 @@ export function createAuth(deps: CreateAuthDeps) {
           !(await store.confirmEmailUnchanged(signedInUserId, email))
         ) {
           await store.recordAudit({ event: "login_failed", userId: signedInUserId, ...audit });
+          // Sem sessão nova, o plugin não cria o desafio do segundo fator por cima da recusa.
+          ctx.context.setNewSession(null);
           throw ctx.path === PASSWORD_SIGN_IN ? invalidPassword() : invalidOtp();
         }
 
@@ -394,7 +488,9 @@ export function createAuth(deps: CreateAuthDeps) {
             await store.recordAudit({ event: "login_failed", userId: user.id, ...audit });
           } else if (!failed) {
             await store.updatePasswordState(user.id, { failedAttempts: 0, lockedUntil: null });
-            await store.recordAudit({ event: "login", userId: user.id, ...audit });
+            if (!awaitsSecondFactor) {
+              await store.recordAudit({ event: "login", userId: user.id, ...audit });
+            }
           } else {
             await store.recordAudit({ event: "login_failed", userId: user.id, ...audit });
             if (attempt === "locking") {
@@ -405,11 +501,17 @@ export function createAuth(deps: CreateAuthDeps) {
           const userId = signedInUserId ?? (await store.findUserByEmail(email))?.id;
           await store.recordAudit({ event: failed ? "login_failed" : "login", userId, ...audit });
         }
-        if (!failed && signedInUserId !== undefined) await store.markLogin(signedInUserId);
+        if (!failed && signedInUserId !== undefined && !awaitsSecondFactor) {
+          await store.markLogin(signedInUserId);
+        }
       }),
     },
     plugins: [
       signupSessionPlugin(),
+      // Segundo fator por app autenticador (RF38.Obs1). Valem os limites do plugin: 5 erros por
+      // desafio, conta bloqueada 15 min após 10 seguidos e, em produção, 3 chamadas a cada 10 s
+      // por IP, como no login.
+      twoFactor({ issuer: "Financeiro Restaurantes", twoFactorTable: "twoFactors" }),
       emailOTP({
         otpLength: 6,
         expiresIn: 300,
@@ -462,9 +564,14 @@ export type Auth = ReturnType<typeof createAuth>;
 /** Adapta o Better Auth à porta que a API usa (`AuthGateway`). */
 export function createAuthGateway(
   auth: Auth,
-  deps: { store: AuthStore; clock: Clock; background: BackgroundTasks },
+  deps: {
+    store: AuthStore;
+    clock: Clock;
+    background: BackgroundTasks;
+    internalStaff: ReadonlySet<string>;
+  },
 ): AuthGateway {
-  const { store, clock, background } = deps;
+  const { store, clock, background, internalStaff } = deps;
   return {
     handle: (request) => auth.handler(request),
 
@@ -478,6 +585,10 @@ export function createAuthGateway(
           name: result.user.name,
           email: result.user.email,
           keepConnected: result.session.keepConnected === true,
+          twoFactorEnabled: result.user.twoFactorEnabled === true,
+          secondFactorAt: result.session.secondFactorAt
+            ? new Date(result.session.secondFactorAt)
+            : null,
           updatedAt: new Date(result.session.updatedAt),
         };
         return session;
@@ -514,7 +625,13 @@ export function createAuthGateway(
       background.run(async () => {
         if (!z.email().safeParse(input.email).success) return;
         const user = await store.findUserByEmail(input.email);
-        if (user === null || !canHoldSession(await store.panelEntry(user.id))) return;
+        if (user === null) return;
+        if (
+          !isInternalStaff(input.email, internalStaff) &&
+          !canHoldSession(await store.panelEntry(user.id))
+        ) {
+          return;
+        }
         const now = clock.now();
         // Mesmos limites do código de acesso (RF02.R4): 60 s, 5/h por e-mail e 20/h por IP.
         const reserved = await store.reserveOtpSend({

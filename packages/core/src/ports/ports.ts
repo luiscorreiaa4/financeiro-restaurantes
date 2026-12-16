@@ -32,6 +32,7 @@ import type {
   ImportSource,
   ImportStatus,
 } from "../imports/types";
+import type { CostAlertKind } from "../internal/cost-limits";
 import type { EntryScope } from "../permissions/entry-scope";
 import type { Actor } from "../permissions/permissions";
 import type {
@@ -122,6 +123,16 @@ export interface AccountantInviteMessage {
   loginUrl: string;
 }
 
+/** Alerta de custo de IA à equipe (RF21.R4): da empresa, só o nome. */
+export interface InternalCostAlertMessage {
+  readonly tenantName: string;
+  readonly kind: CostAlertKind;
+  /** `AAAA-MM`, mês de negócio. */
+  readonly month: string;
+  readonly valueUsdMicros: number;
+  readonly thresholdUsdMicros: number;
+}
+
 export interface EmailSender {
   sendAccessCode(message: AccessCodeMessage): Promise<void>;
   /** Convite do colaborador com acesso ao painel (F6b, RF05.Obs2). */
@@ -130,6 +141,7 @@ export interface EmailSender {
   sendAccountantInvite(message: AccountantInviteMessage): Promise<void>;
   sendPasswordResetLink(message: PasswordResetLinkMessage): Promise<void>;
   sendSecurityNotice(message: SecurityNoticeMessage): Promise<void>;
+  sendInternalAlert(to: string[], alert: InternalCostAlertMessage): Promise<void>;
 }
 
 export interface TenantExtractionContext {

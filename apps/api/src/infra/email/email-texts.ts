@@ -1,4 +1,8 @@
-import type { AccountantInviteMessage } from "@app/core";
+import {
+  type AccountantInviteMessage,
+  formatUsdMicros,
+  type InternalCostAlertMessage,
+} from "@app/core";
 
 /**
  * Texto do aviso do autocadastro para quem já tem conta (F1b, RF01, RF02.R1). O link vem da
@@ -50,4 +54,14 @@ export function accountantInviteText(
   message: Pick<AccountantInviteMessage, "inviterName" | "tenantName" | "loginUrl">,
 ): string {
   return `${message.inviterName} convidou você como contador(a) de ${message.tenantName}. O acesso é de leitura e inclui a folha de pagamento. Entre em ${message.loginUrl} com este e-mail: o código de acesso chega por aqui. Se não esperava este convite, ignore a mensagem.`;
+}
+
+/** Alerta de custo à equipe (RF21.R4). Da empresa vai só o nome; nada de mensagem nem contato. */
+export function internalCostAlertText(alert: InternalCostAlertMessage): string {
+  const [year, month] = alert.month.split("-");
+  const detail =
+    alert.kind === "monthly_cost"
+      ? `Custo do mês: ${formatUsdMicros(alert.valueUsdMicros, 2)} (limite ${formatUsdMicros(alert.thresholdUsdMicros, 2)})`
+      : `Custo médio por mensagem: ${formatUsdMicros(alert.valueUsdMicros, 4)} (referência ${formatUsdMicros(alert.thresholdUsdMicros, 4)})`;
+  return `Custo de IA acima do limite: ${alert.tenantName}, ${month}/${year}. ${detail}. O cliente não foi bloqueado.`;
 }

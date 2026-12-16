@@ -46,6 +46,11 @@ export function createProcessInbound(deps: {
   logger: JobLogger;
   /** Chamado na falha definitiva, para avisar o usuário (RF19.R4). Erros aqui são ignorados. */
   onFinalFailure?: (message: ClaimedInboundMessage) => Promise<void>;
+  /**
+   * Chamado com a mensagem já `processed` (alerta de custo, RF21.R4). Erro aqui nunca falha nem
+   * repete o job; só o código curto vai para o log.
+   */
+  afterProcessed?: (message: ClaimedInboundMessage) => Promise<void>;
 }): ProcessInbound {
   return async (data, attempt) => {
     const parsed = processInboundJobSchema.safeParse(data);
@@ -81,6 +86,10 @@ export function createProcessInbound(deps: {
       );
       throw error;
     }
+
+    await deps.afterProcessed?.(message).catch((error) => {
+      deps.logger.warn({ ...fields, errorCode: describeError(error) }, "alerta de custo falhou");
+    });
 
     deps.logger.info({ ...fields, durationMs: elapsed(startedAt) }, "mensagem processada");
     return "processed";

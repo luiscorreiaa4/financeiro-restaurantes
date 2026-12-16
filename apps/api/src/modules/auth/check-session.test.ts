@@ -15,6 +15,8 @@ const session: AuthSession = {
   name: "Pessoa",
   email: "pessoa@ex.com",
   keepConnected: false,
+  twoFactorEnabled: false,
+  secondFactorAt: null,
   updatedAt: NOW,
 };
 
