@@ -10,7 +10,9 @@ function fakeClient(overrides: Partial<AuthClient> = {}): AuthClient {
   return {
     sendCode: vi.fn(async () => {}),
     signInWithCode: vi.fn(async () => {}),
-    signInWithPassword: vi.fn(async () => {}),
+    signInWithPassword: vi.fn(async () => "signed_in" as const),
+    verifyTotp: vi.fn(async () => {}),
+    verifyBackupCode: vi.fn(async () => {}),
     signOut: vi.fn(async () => {}),
     requestPasswordReset: vi.fn(async () => {}),
     resetPassword: vi.fn(async () => {}),

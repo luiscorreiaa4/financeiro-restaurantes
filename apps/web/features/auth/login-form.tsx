@@ -6,15 +6,19 @@ import { OtpCodeField } from "@/components/otp-code-field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { type AuthClient, authErrorCode, authErrorMessage, createAuthClient } from "./auth-client";
+import {
+  type AuthClient,
+  authErrorCode,
+  authErrorMessage,
+  createAuthClient,
+  NO_ACTIVE_UNIT_MESSAGE,
+} from "./auth-client";
+import { SecondFactorStep } from "./second-factor-step";
 
 /** Espera entre dois pedidos de código (RF02): a API também limita, aqui só evitamos o clique repetido. */
 export const RESEND_SECONDS = 60;
 
 const ERROR_ID = "login-error";
-/** Orientação de `NO_ACTIVE_UNIT` (RF02.CA10): texto fixo do painel, não o da API. */
-const NO_ACTIVE_UNIT_MESSAGE =
-  "Sua empresa está sem unidade ativa. Peça ao dono da empresa para reativar uma unidade.";
 const GENERIC_SENT = "Se o e-mail estiver cadastrado, você receberá o código.";
 
 type Mode = "code" | "password";
@@ -60,7 +64,10 @@ export function LoginForm({ client, onSignedIn, next = "/" }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  const [secondFactor, setSecondFactor] = useState(false);
   const otpRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const backFromSecondFactor = useRef(false);
   // Trava síncrona: o sexto dígito e o botão podem disparar no mesmo instante, e são só 3 tentativas.
   const busyRef = useRef(false);
 
@@ -86,6 +93,21 @@ export function LoginForm({ client, onSignedIn, next = "/" }: Props) {
       setMode("password");
     }
   }, []);
+
+  // De volta do segundo passo, a pessoa digita a senha de novo: o foco vai para o campo.
+  useEffect(() => {
+    if (secondFactor || !backFromSecondFactor.current) return;
+    backFromSecondFactor.current = false;
+    passwordRef.current?.focus();
+  }, [secondFactor]);
+
+  function restartPassword(message: string | null) {
+    backFromSecondFactor.current = true;
+    setSecondFactor(false);
+    setPassword("");
+    setNotice(null);
+    setError(message);
+  }
 
   function switchMode(target: Mode) {
     setMode(target);
@@ -149,12 +171,20 @@ export function LoginForm({ client, onSignedIn, next = "/" }: Props) {
     event.preventDefault();
     if (pending) return;
     if (mode === "password") {
-      if (await run(() => auth.signInWithPassword({ email, password, rememberMe }))) signedIn();
+      await run(async () => {
+        const result = await auth.signInWithPassword({ email, password, rememberMe });
+        if (result === "second_factor") setSecondFactor(true);
+        else signedIn();
+      });
     } else if (!codeSent) {
       await sendCode();
     } else {
       await signInWithCode(otp);
     }
+  }
+
+  if (secondFactor) {
+    return <SecondFactorStep auth={auth} onSignedIn={signedIn} onRestart={restartPassword} />;
   }
 
   const showOtp = mode === "code" && codeSent;
@@ -183,6 +213,7 @@ export function LoginForm({ client, onSignedIn, next = "/" }: Props) {
           <Label htmlFor="login-password">Senha</Label>
           <Input
             id="login-password"
+            ref={passwordRef}
             name="password"
             type="password"
             autoComplete="current-password"

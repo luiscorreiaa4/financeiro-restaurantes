@@ -25,6 +25,15 @@ describe("proxy de acesso", () => {
     expect(location.pathname + location.search).toBe("/login?next=%2Facesso-restrito");
   });
 
+  it("/interno sem cookie vai para /login?next= (F10a)", () => {
+    for (const path of ["/interno", "/interno/contas/abc"]) {
+      const response = proxy(request(path));
+      expect(response.status, path).toBe(307);
+      const location = new URL(response.headers.get("location") ?? "");
+      expect(location.searchParams.get("next"), path).toBe(path);
+    }
+  });
+
   it("com cookie (nome de desenvolvimento ou de produção): segue", () => {
     for (const cookie of [
       "better-auth.session_token=abc",

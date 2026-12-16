@@ -47,6 +47,7 @@ describe("casca da aplicação", () => {
   it("mostra um link na navegação principal para cada item de NAV_ITEMS (dono)", () => {
     renderShell(
       meFixture({
+        internalStaff: true,
         context: {
           ...meFixture().context,
           allowedActions: NAV_ITEMS.flatMap((item) => (item.action ? [item.action] : [])),
@@ -73,6 +74,12 @@ describe("casca da aplicação", () => {
     );
   });
 
+  it("quem não é da equipe não vê 'Painel interno' (C21)", () => {
+    renderShell(meFixture());
+
+    expect(screen.queryByRole("link", { name: "Painel interno" })).not.toBeInTheDocument();
+  });
+
   it("mostra o conteúdo da página dentro da casca", () => {
     renderShell(meFixture());
 
@@ -83,6 +90,7 @@ describe("casca da aplicação", () => {
     const user = userEvent.setup();
     renderShell(
       meFixture({
+        internalStaff: true,
         context: {
           ...meFixture().context,
           allowedActions: NAV_ITEMS.flatMap((item) => (item.action ? [item.action] : [])),
