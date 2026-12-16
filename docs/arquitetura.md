@@ -176,17 +176,17 @@ Situação conferida contra `packages/db/schema` e `packages/core` em 29/10/2026
 
 | Tabela (proposta) | Para quê | RF | Etapa |
 |---|---|---|---|
-| `recurring_rules` (já no rascunho acima) | Lançamentos recorrentes e valor variável sem lançamento no mês. | RF33 | E13 (v1.1) |
+| `recurring_rules` (já no rascunho acima) | Lançamentos recorrentes e valor variável sem lançamento no mês. | RF33 | E13 (MVP desde 16/12/2026, DD-53) |
 | `imports` e linhas importadas | Importação de planilhas, extratos OFX/CSV e relatórios de vendas, desfazer em 30 dias; conciliação com tolerância zero de centavo (DD-14). **Agora no MVP.** | RF35 | em andamento na E14 |
 | `tax_settings` (por empresa) e `tax_rules` (tabela do sistema, versionada por vigência) | Regime, data de início, parâmetros e opção "ver imposto estimado"; regras com `valid_from` e `valid_to`, nunca editadas (linha nova a cada mudança). A tabela de regras é global (sem `tenant_id`), com leitura apenas; `tax_settings` segue a regra de tabela nova (`tenant_id` e RLS). | RF39, DD-05 | E11 (dados), F12 (tela) |
 | Aceite do aviso de folha | Registro de que o dono confirmou "este acesso inclui folha" ao convidar o contador (na trilha `audit_log` ou em coluna de `memberships`). | RF36, DD-04 | E11 |
 | `exports` | Pedido de exportação, situação, link assinado de 1 hora, arquivo apagado em 7 dias. | RF29 | F5 |
 | `fee_reapplications` | Pedido de reaplicação de taxa a um período passado: alvo (forma ou canal), período, taxa vista na prévia, estado (`queued`, `running`, `done`, `failed`) e contagens; um só ativo por alvo; chave de tentativa por autor. | RF08 e RF09 (Alteração), DD-43 | F6a |
 | Notas por XML (`fiscal_documents` já existe) | Enviadas manualmente (painel e WhatsApp como documento); deduplicação pela chave de acesso. **Sem** endereço de e-mail por empresa nem quarentena (DD-10). | RF31 | em andamento na E14 |
-| `notification_preferences` e histórico de envios | Resumo semanal, alertas por exceção e preferências por colaborador. | RF34 | E13 (v1.1) |
+| `notification_preferences` e histórico de envios | Resumo semanal, alertas por exceção e preferências por colaborador. | RF34 | E13 (MVP desde 16/12/2026, DD-53) |
 | `subscriptions` e cobranças | Plano, ciclo, situação do pagamento, encerramento e eliminação de dados. | RF37 | F9 |
 | `admin_actions` e autorizações temporárias | Ações do painel interno e acesso do suporte limitado a 24 horas. | RF38 | F10 |
-| `ask_history` | Histórico de perguntas do usuário em linguagem natural (90 dias). | RF30 | v1.1 |
+| `ask_history` | Histórico de perguntas do usuário em linguagem natural (90 dias). | RF30 | F11 (MVP desde 16/12/2026, DD-53) |
 | Limites e cotas por plano | Mensagens por hora e por dia, cota mensal de consultas, duração de áudio e tamanho de imagem como configuração por plano. | RF21 | E9, E10 |
 
 Toda tabela nova segue a regra `.claude/rules/tabela-nova.md` (`tenant_id`, RLS, política, atualização do `schema.test.ts` e do `fixtures.ts`).

@@ -2,7 +2,7 @@
 
 > **Papel deste documento:** **ordem de execução** do painel web. Cada etapa lista os requisitos (RFs) que entrega e **não** copia regra de negócio: a regra está em [`requisitos.md`](../requisitos.md) (cite `RFnn.Rn`), o porquê das decisões em [`decisoes.md`](../decisoes.md) e a técnica em [`arquitetura.md`](../arquitetura.md). Em conflito, vale `requisitos.md`.
 
-Atualizado em 14/12/2026 (F12 feita: DRE na tela e imposto estimado, DD-52, roteiro em `f12-roteiro.md`); 14/12/2026 (F13b feita: importações e XML no painel, F13 inteira feita; roteiro da parte B em `f13-roteiro.md`); 10/12/2026 (F13a feita: contador no painel, DD-51; roteiro em `f13-roteiro.md`); 10/12/2026 (desenho da F13, DD-51); 07/12/2026 (E14b feita no canal: rotas `/api/imports*` e contrato prontos para a F13); 03/12/2026 (DD-47: F8 vai para o fim do desenvolvimento; próxima etapa a definir); 26/11/2026 (F7 feita, DD-44, requisitos 1.22); 25/11/2026 (F6c feita: categorias, subcategorias e fornecedores; F6 inteira feita); 24/11/2026 (F6b feita: colaboradores, F2-4 fechada); 23/11/2026 (F6a feita, DD-43, requisitos 1.21); 23/11/2026 (F5 feita, DD-42, requisitos 1.20); 17/11/2026 (F4 feita, DD-41, requisitos 1.19; F3c feita; F3b feita; F3c nova, RF26 no MVP, DD-37; 14/11/2026: F3a feita, a parte de leitura da F3; F0 feita; F1 inteira feita: F1a, F1b e F1c; F2 feita; bloco pós-F2 feito; desenho da F3 e DD-36; alinhado ao Documento de Requisitos v1.0 e aos requisitos 1.14). Cobre a fase 4 do `docs/escopo-por-fase.md` e o que o painel exige da API. O canal de WhatsApp e a IA têm plano próprio em `docs/planos/canal-whatsapp.md`.
+Atualizado em 16/12/2026 (DD-53: F11 entra no MVP, com o PDF do fechamento mensal e as perguntas em linguagem natural; desenho e planos da F10); 14/12/2026 (F12 feita: DRE na tela e imposto estimado, DD-52, roteiro em `f12-roteiro.md`); 14/12/2026 (F13b feita: importações e XML no painel, F13 inteira feita; roteiro da parte B em `f13-roteiro.md`); 10/12/2026 (F13a feita: contador no painel, DD-51; roteiro em `f13-roteiro.md`); 10/12/2026 (desenho da F13, DD-51); 07/12/2026 (E14b feita no canal: rotas `/api/imports*` e contrato prontos para a F13); 03/12/2026 (DD-47: F8 vai para o fim do desenvolvimento; próxima etapa a definir); 26/11/2026 (F7 feita, DD-44, requisitos 1.22); 25/11/2026 (F6c feita: categorias, subcategorias e fornecedores; F6 inteira feita); 24/11/2026 (F6b feita: colaboradores, F2-4 fechada); 23/11/2026 (F6a feita, DD-43, requisitos 1.21); 23/11/2026 (F5 feita, DD-42, requisitos 1.20); 17/11/2026 (F4 feita, DD-41, requisitos 1.19; F3c feita; F3b feita; F3c nova, RF26 no MVP, DD-37; 14/11/2026: F3a feita, a parte de leitura da F3; F0 feita; F1 inteira feita: F1a, F1b e F1c; F2 feita; bloco pós-F2 feito; desenho da F3 e DD-36; alinhado ao Documento de Requisitos v1.0 e aos requisitos 1.14). Cobre a fase 4 do `docs/escopo-por-fase.md` e o que o painel exige da API. O canal de WhatsApp e a IA têm plano próprio em `docs/planos/canal-whatsapp.md`.
 
 **Pendências P01 a P11 (Matheus) não bloqueiam nenhuma etapa.** Onde o requisito traz `[PROVISÓRIO – Pxx]` (categorias, indicadores, impostos, planos e preços), a implementação isola o valor em configuração ou constante única (DN-11).
 
@@ -36,8 +36,8 @@ Legenda de confiança, usada em todo o documento:
 | F7 PWA e responsividade | Feita (26/11/2026) | Manifest, ícones provisórios, service worker mínimo com tela "Sem conexão", faixa na casca, "Instalar o app", alvos de 44 px em tela de toque e varredura de todas as rotas em 360 px (DD-44, requisitos 1.22); roteiro à mão em `f7-roteiro.md` |
 | F8 Endurecimento e lançamento | **Adiada para o fim (DD-47, 03/12/2026)** | Só depois de todas as funcionalidades do MVP, da identidade visual (F0-1), da revisão dos documentos, das refatorações e dos testes de segurança. Ao voltar, divide-se em F8a (código e CI) e uma etapa própria de deploy, planejada só então. Pendências que a acompanham: F1a-2, F1a-3, F1a-4, F1b-5, F1b-6, F1b-7, F1c-5, F1c-7, F1c-13, F1c-14, F4-2, F5-1, F5-6, F6b-1, F6b-2, F6c-2, F6c-4. Herda da F1a: `trustProxy` e o IP real atrás do rewrite do Next (limites de envio e auditoria usam o IP); produção só sobe com `DATABASE_AUTH_URL` e e-mail real configurados; trocar o envio falso por serviço real (DD-21) com fila persistente |
 | F9 Assinatura, plano e encerramento da conta (RF37) | A fazer (nova, 29/10/2026) | Depende da F1 (conta com plano e situação). Preços e limites: `[PROVISÓRIO – P03]` |
-| F10 Painel interno de operação (RF38) | A fazer (nova, 29/10/2026) | Usa `ai_usage` do canal (E6 em diante). Recebe o **código de indicação** (RF01.R14), adiado da F1b (DD-25) |
-| F11 v1.1 do painel (RF28 PDF, RF30) | Só listada | DRE em PDF e perguntas em linguagem natural; depois do piloto (o RF26 saiu daqui, DD-37) |
+| F10 Painel interno de operação (RF38) | A fazer (nova, 29/10/2026; planejada em 16/12/2026) | Usa `ai_usage` do canal (E6 em diante). Recebe o **código de indicação** (RF01.R14), adiado da F1b (DD-25). Dividida em F10a (acesso da equipe com senha e app autenticador, contas, custo de IA, saúde e alertas), F10b (ações de suporte e acesso autorizado pelo dono) e F10c (código de indicação, aviso de 80% da cota, F1b-9 e F1b-13). Desenho: `docs/superpowers/specs/2026-12-16-f10-painel-interno-design.md`; planos: `docs/superpowers/plans/2026-12-16-f10a-painel-interno-leitura.md`, `2026-12-16-f10b-painel-interno-suporte.md` e `2026-12-16-f10c-indicacao-cota.md` |
+| F11 Fechamento mensal em PDF e perguntas em linguagem natural (RF28 PDF, RF30) | A fazer (**MVP** desde 16/12/2026, DD-53; era v1.1) | Depende da F12a (DRE na tela) e das consultas do RF20 (E12). O RF26 saiu daqui (DD-37); os outros itens da antiga lista da v1.1 continuam na v1.1 (DD-53) |
 | F12 Imposto estimado e DRE na tela (RF39, RF28 tela) | **Feita (14/12/2026; F12a, a DRE, e F12b, o imposto)** (**MVP**; nova, 05/11/2026) | Configuração de regime e parâmetros, cálculo por vigência no `core`, aviso de estimativa. Regras e parâmetros: P16, P17 (Matheus). Depende da F4. Recebe o cálculo e o cartão do imposto estimado no dashboard (DD-41). Dividida em F12a (DRE na tela: `GET /api/reports/dre` e `/dre`, DD-52) e F12b (imposto). Desenho: `docs/superpowers/specs/2026-12-14-f12-dre-imposto-design.md`; plano: `docs/superpowers/plans/2026-12-14-f12-dre-imposto.md` |
 | F13 Acesso do contador e importações no painel (RF36, RF35, RF31 manual) | **F13a (10/12/2026) e F13b (14/12/2026) feitas; F13 inteira feita** (**MVP**) | Convite com aviso de folha, lista de empresas do contador, upload de planilha e OFX (dono e gerente) e XML (dono, gerente e lançador). Depende da F2 e da E14 do canal. Da E14b já existem as rotas `/api/imports*` e o contrato `packages/core/src/contracts/imports.ts` (OFX chega na E14c) |
 
@@ -59,6 +59,7 @@ Legenda de confiança, usada em todo o documento:
 | F8 | RNF05.R3 e R4, RNF09.R3, RNF11 | Nenhuma |
 | F9 | RF37 | Nova |
 | F10 | RF38, RF21.R4 (alerta de custo), RF03.Obs2 (troca de e-mail do dono pelo suporte) | Nova |
+| F11 | RF28 (PDF do fechamento mensal), RF30 (perguntas em linguagem natural) | **Sim**: as duas saem da v1.1 e entram no MVP (DD-53) |
 
 **Entregue pela F0 e o que ela deixa para as próximas (06/11/2026):**
 - **Entregue:** Tailwind 4 e shadcn (preset `base-nova`, neutro, D-F8), casca responsiva (menu lateral no desktop e em folha no celular), páginas de erro, carregando e não encontrado, `lib/format`, `lib/api` (`ApiError`, contrato Zod), TanStack Query, `rewrites` de `/api/*`, Cache Components, cabeçalhos de segurança, Vitest e Playwright (desktop e Pixel 7) e os jobs `e2e` e `integration` no CI. Regras do módulo em `apps/web/CLAUDE.md`.
@@ -80,9 +81,9 @@ Legenda de confiança, usada em todo o documento:
 
 O painel é o lugar de **consulta, edição e exportação**. O lançamento do dia a dia é feito pelo WhatsApp. O dono do restaurante abre o painel principalmente no **celular**, e o contador no desktop.
 
-**Dentro (MVP):** autocadastro do dono, acesso por senha ou código, seleção de conta e unidade, lista de lançamentos com filtros, edição e lixeira de 30 dias, "ver origem" (texto, áudio ou imagem), histórico de versões, dashboard, exportação XLSX/CSV, gestão de unidades, colaboradores e papéis, categorias, formas de pagamento, canais e taxas, assinatura e período de teste, painel interno, layout responsivo e PWA. Requisitos: RF01 a RF10 (parte de painel), RF22 a RF25, RF27, RF29, RF37 e RF38.
+**Dentro (MVP):** autocadastro do dono, acesso por senha ou código, seleção de conta e unidade, lista de lançamentos com filtros, edição e lixeira de 30 dias, "ver origem" (texto, áudio ou imagem), histórico de versões, dashboard, exportação XLSX/CSV, gestão de unidades, colaboradores e papéis, categorias, formas de pagamento, canais e taxas, assinatura e período de teste, painel interno, fechamento mensal em PDF, perguntas em linguagem natural sobre os dados, telas de recorrentes e de preferências de resumo e alertas, layout responsivo e PWA. Requisitos: RF01 a RF10 (parte de painel), RF22 a RF25, RF27, RF28 (tela e PDF), RF29, RF30, RF33 e RF34 (telas), RF37 e RF38.
 
-**Fora do MVP (v1.1 ou Fase 2):** app nativo (Expo), DRE em PDF (RF28; a DRE na tela é MVP), o lançamento manual (RF26) já **não** está aqui: entrou no MVP pelo DD-37 (F3c). Também fora: perguntas em linguagem natural (RF30). A importação de planilhas (RF35) não está fora do MVP (DD-10, DD-48). O contador (RF36) é MVP desde 05/11/2026 (DD-03): lê e exporta, nunca grava; a lista de empresas dele é a F13.
+**Fora do MVP (v1.1 ou Fase 2):** app nativo (Expo), contas a pagar e fluxo de caixa (DD-02), resumo por empresa do contador (RF36.R4), pacote mensal do contador (RF29.Obs2), código por WhatsApp e segundo fator do dono (RF02). Já **não** estão aqui: o lançamento manual (RF26), no MVP pelo DD-37 (F3c), e o PDF do fechamento mensal (RF28) e as perguntas em linguagem natural (RF30), no MVP pelo DD-53 (F11). A importação de planilhas (RF35) não está fora do MVP (DD-10, DD-48). O contador (RF36) é MVP desde 05/11/2026 (DD-03): lê e exporta, nunca grava; a lista de empresas dele é a F13.
 
 **Princípio:** o painel **nunca calcula dinheiro**. Ele apresenta o que a API devolveu. Somas, taxas e líquidos vêm do banco e do `core`. A formatação (`formatBRL`) acontece só na borda.
 
@@ -480,9 +481,19 @@ Cada etapa termina com algo testável. Os tamanhos são relativos (P, M, G).
 
 **Pronto quando:** o Luís vê o custo de IA por restaurante no mês e o motivo de cada mensagem que falhou, sem ler o conteúdo.
 
-### F11: v1.1 do painel — só listada
+### F11: Fechamento mensal em PDF e perguntas em linguagem natural — M/G (MVP desde 16/12/2026, DD-53)
 
-Depois do piloto, nesta ordem de prioridade a definir (o RF26, lançamento manual, saiu desta lista e virou a F3c no MVP, DD-37): RF28 (DRE gerencial e fechamento mensal em PDF) e RF30 (perguntas em linguagem natural sobre os dados, reaproveitando as consultas do RF20 da E12 do plano do canal). Também v1.1: código de acesso por WhatsApp e segundo fator do dono (RF02), pacote mensal para o contador (RF29.Obs2), contas a pagar e fluxo de caixa (DD-02), resumo por empresa na tela do contador (RF36.R4). Telas de RF33 (recorrentes) e RF34 (preferências de resumo e alertas) acompanham a E13 do plano do canal. Importações (RF35) e XML (RF31) estão na F13 e na E14, no MVP. O contador multicliente (RF36) também está no MVP (F13).
+**Entrega os requisitos:** RF28 na parte do PDF do fechamento mensal (a DRE na tela é a F12a) e RF30 (perguntas em linguagem natural sobre os dados, no painel). Critérios: RF28.CA01 e CA02 (agora também no PDF) e RF30.CA01 a CA03. Era v1.1; entrou no MVP pelo DD-53.
+
+**Entregas**
+- PDF do fechamento mensal com o mesmo conteúdo e as mesmas permissões da DRE na tela (RF28.R1, Obs1, Obs2 e Obs4; folha como "Pessoal (restrito)" para quem não vê sensíveis, CA02). Biblioteca de PDF a escolher no desenho, sem dependência nova sem aprovação do Luís. O envio automático por e-mail no dia 1 (RF34.Obs4) depende do e-mail real (F8).
+- Perguntas em linguagem natural no painel: a IA só escolhe e parametriza as consultas do RF20 (até 3 encadeadas), o banco calcula, e a resposta mostra parâmetros e link para a tela com os filtros (RF30.R1, R2; regra inegociável 3). Permissões do RF20 e do RF06 (Obs1); recusa sem números quando nenhuma consulta cobre (Obs2, CA03); histórico de 90 dias do próprio usuário (Obs3, tabela `ask_history` em `arquitetura.md`); custo em `ai_usage`, sem cota para o Dono (Obs4).
+
+**Testes:** RF28.CA01 (resultado do PDF igual ao do dashboard), RF28.CA02 no PDF; RF30.CA01 a CA03 com comparação contra consulta independente ao banco; isolamento das tabelas novas; evals da IA para a escolha de consulta (pedir ao Luís antes de rodar, gasta crédito).
+
+**Pronto quando:** o Dono baixa o PDF de outubro igual à DRE na tela, e pergunta "quanto gastei com bebidas em setembro comparado com agosto?" e recebe os dois valores do banco, com os períodos usados.
+
+Continuam na v1.1 (DD-53): código de acesso por WhatsApp e segundo fator do dono (RF02), pacote mensal para o contador (RF29.Obs2), contas a pagar e fluxo de caixa (DD-02), resumo por empresa na tela do contador (RF36.R4). Telas de RF33 (recorrentes) e RF34 (preferências de resumo e alertas) acompanham a E13 do plano do canal, também no MVP. Importações (RF35) e XML (RF31) estão na F13 e na E14. O contador multicliente (RF36) está na F13.
 
 ### F12: Imposto estimado e DRE na tela — G (MVP; nova em 05/11/2026)
 
@@ -530,6 +541,7 @@ Depois do piloto, nesta ordem de prioridade a definir (o RF26, lançamento manua
 - F5 e F6 podem andar em paralelo depois da F3.
 - A F2 usa os papéis e permissões da E11 do plano do canal; a F6 usa a lista de unidades de acesso (P13), também da E11.
 - A F9 depende da F1 (conta com plano e situação); a F10 depende de `ai_usage` (E6 em diante) e da F1.
+- A F11 (MVP, DD-53) depende da F12a (DRE na tela, que o PDF reproduz) e das consultas do RF20 (E12), que o RF30 reaproveita. As telas de recorrentes e de resumo e alertas acompanham a E13 do plano do canal.
 - As pendências P01 a P11 não bloqueiam nenhuma etapa (DN-11).
 
 | Marco | Resultado verificável |
@@ -541,6 +553,7 @@ Depois do piloto, nesta ordem de prioridade a definir (o RF26, lançamento manua
 | FM5 (fim da F6) | Exportação e configurações prontas |
 | FM6 (fim da F8) | Painel pronto para o piloto, auditado e medido |
 | FM7 (fim da F10) | Conta com teste e plano, e painel interno com custo de IA por restaurante |
+| FM8 (fim da F11) | PDF do fechamento mensal igual à DRE na tela e perguntas em linguagem natural respondidas com números do banco |
 
 ## 10. Fontes consultadas (27/10/2026)
 

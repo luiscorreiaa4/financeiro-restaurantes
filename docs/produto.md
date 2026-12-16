@@ -34,7 +34,7 @@ Cada item abaixo tem o seu requisito. Nada aqui define regra.
 - **Fornecedores**, cadastro automático a partir dos lançamentos: RF10.
 - **Recorrentes**: valor fixo lança sozinho, valor variável só aparece no fechamento como "ainda sem lançamento": RF33.
 - **Painel** (PWA, sem modo offline): lista, lançamento manual, edição, lixeira, origem e histórico, dashboard e exportação. RF22 a RF27, RF29, RNF10. Cadastro da empresa pelo próprio dono, com período de teste: RF01 e RF37.
-- **Relatórios e IA**: dashboard (com ticket médio, ponto de equilíbrio e imposto estimado), DRE na tela e resumos fixos de hoje, semana e mês pelo WhatsApp no MVP (RF27, RF28, RF20, RF39); perguntas em linguagem natural (RF30) e consultas livres pelo WhatsApp (RF20) na v1.1; resumo semanal e alertas por exceção (RF34); fechamento mensal em PDF (RF28). A IA escolhe consultas parametrizadas e o banco calcula (RNF13.R3).
+- **Relatórios e IA**: dashboard (com ticket médio, ponto de equilíbrio e imposto estimado), DRE na tela, fechamento mensal em PDF, perguntas em linguagem natural no painel, resumo semanal e alertas por exceção e resumos fixos de hoje, semana e mês pelo WhatsApp no MVP (RF27, RF28, RF30, RF34, RF20, RF39; DD-53); consultas livres pelo WhatsApp (RF20) na v1.1. A IA escolhe consultas parametrizadas e o banco calcula (RNF13.R3).
 - **Estoque** fora do escopo; futuro: precificação sugerida por prato.
 
 Exemplos de mensagens esperadas **[PENDENTE: coletar 20 a 50 reais no teste piloto, para os evals; ver `planos/matheus.md`]**: ver os critérios de aceite do RF12 a RF14.
@@ -43,8 +43,8 @@ Exemplos de mensagens esperadas **[PENDENTE: coletar 20 a 50 reais no teste pilo
 
 | Fase | Integração | Requisito |
 |---|---|---|
-| MVP | WhatsApp (Cloud API oficial); QR Code da NFC-e com leitura por IA como reserva; exportação Excel/CSV; e-mail transacional; envio manual do XML da NF-e (painel e WhatsApp); importação de planilhas, extrato OFX e relatórios de vendas; acesso do contador multicliente | RF11 a RF19, RF14, RF29, RF31, RF35, RF36, RNF10 |
-| v1.1 | Captura automática de NF-e por e-mail não será feita; resumo semanal e alertas; DRE em PDF; contas a pagar e fluxo de caixa | RF34, RF28 |
+| MVP | WhatsApp (Cloud API oficial); QR Code da NFC-e com leitura por IA como reserva; exportação Excel/CSV; e-mail transacional; envio manual do XML da NF-e (painel e WhatsApp); importação de planilhas, extrato OFX e relatórios de vendas; acesso do contador multicliente; fechamento mensal em PDF; resumo semanal e alertas pelo WhatsApp com modelos de utilidade da Meta (DD-53) | RF11 a RF19, RF14, RF28, RF29, RF31, RF34, RF35, RF36, RNF10 |
+| v1.1 | Captura automática de NF-e por e-mail não será feita; contas a pagar e fluxo de caixa (resumo semanal, alertas e DRE em PDF passaram para o MVP, DD-53) | DD-02, DD-53 |
 | Fase 2 | Captura de NF-e pela SEFAZ com certificado A1 **[validar com o contador: P11]**; Open Finance via agregador (Pluggy, Belvo); API do iFood | RF32 |
 | Fase 3 | PDVs mais usados pelos clientes; exportação no formato de sistemas contábeis | a detalhar |
 

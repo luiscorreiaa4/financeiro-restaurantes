@@ -2,7 +2,8 @@
 
 > **Papel deste documento:** diz **o quê** o produto faz e quais são as regras de negócio. É a **fonte única** das regras. O porquê das escolhas fica em [`decisoes.md`](decisoes.md); o como (técnica) em [`arquitetura.md`](arquitetura.md); a ordem de execução nos planos de desenvolvimento.
 
-- **Versão:** 1.30 (14/12/2026). F12b, DD-52 (decisões de execução): RF39.R2 com a janela da vigência (até 12 meses à frente) e o liga/desliga na configuração mais recente.
+- **Versão:** 1.31 (16/12/2026). DD-53: RF28 (PDF do fechamento mensal), RF30, RF33 e RF34 passam da v1.1 para o MVP; ator Sistema (recorrências e resumos) no MVP.
+- **Versão anterior:** 1.30 (14/12/2026). F12b, DD-52 (decisões de execução): RF39.R2 com a janela da vigência (até 12 meses à frente) e o liga/desliga na configuração mais recente.
 - **Versão anterior:** 1.29 (14/12/2026). F12, DD-52: DRE na tela com linha estimada, sublinhas das deduções e recorrentes pelo histórico (RF28.R2, CA02, Obs3), RF27.R3 sem a proposta da P05, "Configurar imposto estimado" só do Dono na matriz 2.3, RF39.R3 (RBT12 pelo histórico, valor informado como reserva) e RF39.R6 (aba do XLSX).
 - **Versão anterior:** 1.28 (10/12/2026). DD-51: ativação pelo painel, reativação do contador (RF05.R8, RF36.Obs3).
 - **Versão anterior:** 1.27 (08/12/2026). Extrato e conciliação (E14c): RF35.Obs5 (vários candidatos) e Obs9 (receita do extrato sem taxa, troca de tipo para extrato), DD-50.
@@ -220,7 +221,7 @@ Decisões tomadas com os sócios durante a elaboração deste documento e que co
 | **Lançador** | Compras, caixa, cozinha. Lança pelo WhatsApp e corrige só o que lançou. | WhatsApp (painel opcional) | MVP |
 | **Contador** | Contador do restaurante. Leitura e exportação em todas as unidades, de várias empresas clientes (multicliente). Vê folha de pagamento (DD-04). | Painel | MVP |
 | **Administrador interno** | Equipe do produto. Opera o painel interno, sem acesso ao conteúdo financeiro sem autorização. | Painel interno | MVP |
-| **Sistema** | Processos automáticos: recorrências, captura de notas, resumos. | — | v1.1 |
+| **Sistema** | Processos automáticos: recorrências, captura de notas, resumos. | — | MVP (recorrências, resumo semanal e alertas, DD-53) |
 
 ## 2.2 Canais do produto
 
@@ -292,13 +293,13 @@ Referência para o RF06 e para os testes de permissão. Valores entre papéis po
 | [RF25](#rf25--ver-origem-e-histórico-de-versões) | Ver Origem e Histórico de Versões | Painel | Essencial | MVP |
 | [RF26](#rf26--lançamento-manual-no-painel) | Lançamento Manual no Painel | Painel | Essencial | MVP |
 | [RF27](#rf27--dashboard-indicadores-e-gráficos) | Dashboard (indicadores e gráficos) | Painel | Essencial | MVP |
-| [RF28](#rf28--dre-gerencial-e-fechamento-mensal-pdf) | DRE Gerencial e Fechamento Mensal (PDF) | Relatórios | Importante | MVP (tela) e v1.1 (PDF) |
+| [RF28](#rf28--dre-gerencial-e-fechamento-mensal-pdf) | DRE Gerencial e Fechamento Mensal (PDF) | Relatórios | Importante | MVP (tela e PDF, DD-53) |
 | [RF29](#rf29--exportação-de-dados-excel-e-csv) | Exportação de Dados (Excel e CSV) | Relatórios | Essencial | MVP |
-| [RF30](#rf30--perguntas-em-linguagem-natural-sobre-os-dados-painel) | Perguntas em Linguagem Natural sobre os Dados (painel) | Relatórios | Importante | v1.1 |
+| [RF30](#rf30--perguntas-em-linguagem-natural-sobre-os-dados-painel) | Perguntas em Linguagem Natural sobre os Dados (painel) | Relatórios | Importante | MVP (DD-53) |
 | [RF31](#rf31--captura-automática-de-notas-fiscais-por-e-mail) | Captura Automática de Notas Fiscais por E-mail (reformulado: envio manual do XML) | Automações e integrações | Importante | MVP |
 | [RF32](#rf32--captura-de-nf-e-pela-sefaz-com-certificado-digital) | Captura de NF-e pela SEFAZ com Certificado Digital | Automações e integrações | Desejável | Fase 2 |
-| [RF33](#rf33--lançamentos-recorrentes) | Lançamentos Recorrentes | Automações e integrações | Importante | v1.1 |
-| [RF34](#rf34--resumo-semanal-e-alertas-por-exceção) | Resumo Semanal e Alertas por Exceção | Automações e integrações | Importante | v1.1 |
+| [RF33](#rf33--lançamentos-recorrentes) | Lançamentos Recorrentes | Automações e integrações | Importante | MVP (DD-53) |
+| [RF34](#rf34--resumo-semanal-e-alertas-por-exceção) | Resumo Semanal e Alertas por Exceção | Automações e integrações | Importante | MVP (DD-53) |
 | [RF35](#rf35--importação-de-planilhas-extratos-e-relatórios-de-vendas) | Importação de Planilhas, Extratos e Relatórios de Vendas | Automações e integrações | Importante | MVP |
 | [RF36](#rf36--acesso-do-contador-multicliente) | Acesso do Contador (multicliente) | Automações e integrações | Importante | MVP (leitura e exportação; resumo por empresa na v1.1) |
 | [RF37](#rf37--assinatura-plano-período-de-teste-e-encerramento-da-conta) | Assinatura, Plano, Período de Teste e Encerramento da Conta | Assinatura e operação | Importante | MVP |
@@ -1879,7 +1880,7 @@ Não se aplica.
 
 ### RF28 – DRE Gerencial e Fechamento Mensal (PDF)
 
-**Prioridade:** Importante · **Fase:** MVP (DRE na tela, DD-11) e v1.1 (PDF do fechamento mensal) · **Módulo:** Relatórios
+**Prioridade:** Importante · **Fase:** MVP (DRE na tela, DD-11; PDF do fechamento mensal, DD-53, era v1.1) · **Módulo:** Relatórios
 
 Requisito responsável pelo relatório de resultado do mês no formato de DRE gerencial simplificado, visível no painel e exportável em PDF para o dono e para o contador.
 
@@ -1972,7 +1973,7 @@ Lista das exportações dos últimos 7 dias do próprio usuário, com situação
 
 ### RF30 – Perguntas em Linguagem Natural sobre os Dados (painel)
 
-**Prioridade:** Importante · **Fase:** v1.1 · **Módulo:** Relatórios
+**Prioridade:** Importante · **Fase:** MVP (DD-53; era v1.1) · **Módulo:** Relatórios
 
 Requisito responsável por permitir que o usuário faça perguntas sobre os números do restaurante em uma caixa de conversa no painel ("quanto gastei com bebidas em setembro comparado com agosto?", "qual fornecedor de carne ficou mais caro?"), com respostas em texto, tabela e gráfico.
 
@@ -2130,7 +2131,7 @@ Mesma tela do RF31.
 
 ### RF33 – Lançamentos Recorrentes
 
-**Prioridade:** Importante · **Fase:** v1.1 · **Módulo:** Automações e integrações
+**Prioridade:** Importante · **Fase:** MVP (DD-53; era v1.1) · **Módulo:** Automações e integrações
 
 Requisito responsável pelos gastos que se repetem todo mês. Gastos de valor fixo (aluguel, mensalidade de sistema) podem ser lançados automaticamente; gastos de valor variável (energia, água, gás) não são lançados nem cobrados, apenas aparecem no fechamento como "ainda sem lançamento neste mês".
 
@@ -2182,7 +2183,7 @@ Lista de recorrências com próximo lançamento previsto.
 
 ### RF34 – Resumo Semanal e Alertas por Exceção
 
-**Prioridade:** Importante · **Fase:** v1.1 · **Módulo:** Automações e integrações
+**Prioridade:** Importante · **Fase:** MVP (DD-53; era v1.1) · **Módulo:** Automações e integrações
 
 Requisito responsável pelas mensagens proativas: um resumo curto toda semana e poucos alertas, só quando algo foge do padrão. Poucos e relevantes, para não virarem ruído.
 
