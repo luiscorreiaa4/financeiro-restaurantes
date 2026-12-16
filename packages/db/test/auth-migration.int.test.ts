@@ -40,6 +40,7 @@ describe("meta: tabelas de autenticação", () => {
       "verifications",
       "auth_audit",
       "signup_verifications",
+      "two_factors",
     ]);
     for (const table of AUTH_TABLES) expect(TABLES as readonly string[]).toContain(table);
   });

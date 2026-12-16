@@ -17,12 +17,15 @@ export interface TestDatabase {
   readonly ingest: pg.Pool;
   /** Papel `app_auth`, usado pelo login (Better Auth). */
   readonly auth: pg.Pool;
+  /** Papel `app_internal`, usado pelo painel interno (só metadados). */
+  readonly internal: pg.Pool;
   /** Strings de conexão de cada papel, para quem precisa abrir o próprio pool (ex.: pg-boss). */
   readonly urls: {
     readonly admin: string;
     readonly app: string;
     readonly ingest: string;
     readonly auth: string;
+    readonly internal: string;
   };
   /** Cria um banco vazio no mesmo container e devolve um pool admin para ele. */
   createEmptyDatabase(name: string): Promise<pg.Pool>;
@@ -50,6 +53,7 @@ export async function startTestDatabase(): Promise<TestDatabase> {
   const app = new pg.Pool({ connectionString: urlFor("app", "app") });
   const ingest = new pg.Pool({ connectionString: urlFor("app_ingest", "app_ingest") });
   const auth = new pg.Pool({ connectionString: urlFor("app_auth", "app_auth") });
+  const internal = new pg.Pool({ connectionString: urlFor("app_internal", "app_internal") });
   const extraPools: pg.Pool[] = [];
 
   return {
@@ -57,11 +61,13 @@ export async function startTestDatabase(): Promise<TestDatabase> {
     app,
     ingest,
     auth,
+    internal,
     urls: {
       admin: urlFor("postgres", "postgres"),
       app: urlFor("app", "app"),
       ingest: urlFor("app_ingest", "app_ingest"),
       auth: urlFor("app_auth", "app_auth"),
+      internal: urlFor("app_internal", "app_internal"),
     },
     async createEmptyDatabase(name) {
       await admin.query(`create database ${name}`);
@@ -74,6 +80,7 @@ export async function startTestDatabase(): Promise<TestDatabase> {
         app.end(),
         ingest.end(),
         auth.end(),
+        internal.end(),
         ...extraPools.map((pool) => pool.end()),
       ]);
       await admin.end();

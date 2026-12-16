@@ -37,6 +37,7 @@ describe("loadEnv", () => {
       expect(variables).toContain("WHATSAPP_APP_SECRET");
       expect(variables).toContain("DATABASE_INGEST_URL");
       expect(variables).toContain("DATABASE_AUTH_URL");
+      expect(variables).toContain("DATABASE_INTERNAL_URL");
     }
   });
 
@@ -46,6 +47,19 @@ describe("loadEnv", () => {
 
   it("a conexão do papel de autenticação é opcional em desenvolvimento", () => {
     expect(loadEnv(base).DATABASE_AUTH_URL).toBeUndefined();
+  });
+
+  it("a conexão do papel do painel interno é opcional em desenvolvimento", () => {
+    expect(loadEnv(base).DATABASE_INTERNAL_URL).toBeUndefined();
+    const url = "postgres://app_internal:app_internal@localhost:5432/app";
+    expect(loadEnv({ ...base, DATABASE_INTERNAL_URL: url }).DATABASE_INTERNAL_URL).toBe(url);
+  });
+
+  it("a lista de e-mails da equipe interna é opcional e vazia vira ausente", () => {
+    expect(loadEnv(base).INTERNAL_STAFF_EMAILS).toBeUndefined();
+    expect(loadEnv({ ...base, INTERNAL_STAFF_EMAILS: "" }).INTERNAL_STAFF_EMAILS).toBeUndefined();
+    const list = "ana@exemplo.com.br,beto@exemplo.com.br";
+    expect(loadEnv({ ...base, INTERNAL_STAFF_EMAILS: list }).INTERNAL_STAFF_EMAILS).toBe(list);
   });
 
   it("DEV_MAIL_DIR tem padrão .dev-mail e vazio vira o padrão", () => {

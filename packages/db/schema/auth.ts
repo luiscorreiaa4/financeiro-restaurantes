@@ -36,10 +36,30 @@ export const sessions = pgTable(
     userAgent: text("user_agent"),
     /** "Manter conectado" (RF02.R5): 30 dias renovando; sem ele, 12 h sem uso. */
     keepConnected: boolean("keep_connected").notNull().default(false),
+    /** Quando o segundo fator foi verificado nesta sessão (RF38.Obs1); nulo = sem 2FA. */
+    secondFactorAt: timestamp("second_factor_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [index("sessions_user_id_idx").on(t.userId), fullAccess("sessions")],
+);
+
+/** Segredo TOTP e códigos de reserva (plugin `twoFactor`), já cifrados pelo Better Auth. */
+export const twoFactors = pgTable(
+  "two_factors",
+  {
+    id: primaryId(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    secret: text("secret").notNull(),
+    backupCodes: text("backup_codes").notNull(),
+    /** Falso até o primeiro código certo depois do `enable`. */
+    verified: boolean("verified").notNull().default(true),
+    failedVerificationCount: integer("failed_verification_count").notNull().default(0),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  },
+  (t) => [index("two_factors_user_id_idx").on(t.userId), fullAccess("two_factors")],
 );
 
 export const accounts = pgTable(

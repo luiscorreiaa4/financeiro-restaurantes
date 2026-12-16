@@ -18,6 +18,7 @@ import {
   createdAt,
   ingestCanRead,
   ingestRole,
+  internalCanRead,
   oneOf,
   primaryId,
   tenantIsolation,
@@ -67,6 +68,7 @@ export const inboundMessages = pgTable(
     oneOf("inbound_messages_type_check", "type", INBOUND_TYPES),
     oneOf("inbound_messages_status_check", "status", INBOUND_STATUSES),
     tenantIsolation("inbound_messages"),
+    internalCanRead("inbound_messages"),
     pgPolicy("inbound_messages_ingest_select", {
       as: "permissive",
       for: "select",
@@ -118,6 +120,7 @@ export const whatsappStatusEvents = pgTable(
     index("whatsapp_status_events_error_idx").on(t.errorCode),
     ...appendOnly("whatsapp_status_events"),
     ingestCanRead("whatsapp_status_events"),
+    internalCanRead("whatsapp_status_events"),
     pgPolicy("whatsapp_status_events_ingest_insert", {
       as: "permissive",
       for: "insert",
@@ -228,6 +231,7 @@ export const whatsappQueries = pgTable(
     index("whatsapp_queries_tenant_created_idx").on(t.tenantId, t.createdAt),
     oneOf("whatsapp_queries_kind_check", "query_kind", WHATSAPP_QUERY_KINDS),
     ...appendOnly("whatsapp_queries"),
+    internalCanRead("whatsapp_queries"),
   ],
 );
 

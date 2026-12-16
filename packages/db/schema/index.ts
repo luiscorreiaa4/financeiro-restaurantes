@@ -5,6 +5,7 @@ export * from "./exports";
 export * from "./fee-reapplications";
 export * from "./fiscal";
 export * from "./imports";
+export * from "./internal";
 export * from "./messages";
 export * from "./operations";
 export * from "./tax";

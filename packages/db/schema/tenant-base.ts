@@ -18,6 +18,7 @@ import {
   createdAt,
   currentTenant,
   ingestCanRead,
+  internalCanRead,
   oneOf,
   primaryId,
 } from "./_shared";
@@ -36,6 +37,7 @@ export const users = pgTable(
     phoneE164: text("phone_e164").unique(),
     /** Colunas do Better Auth. */
     emailVerified: boolean("email_verified").notNull().default(false),
+    twoFactorEnabled: boolean("two_factor_enabled").notNull().default(false),
     image: text("image"),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
     /** Bloqueio de senha (RF02): 5 erros seguidos travam por 15 min. */
@@ -62,6 +64,7 @@ export const users = pgTable(
       )`,
     }),
     ingestCanRead("users"),
+    internalCanRead("users"),
     // Login (Better Auth): acha o usuário e marca e-mail verificado/último acesso, sem tenant.
     pgPolicy("users_auth_select", { for: "select", to: authRole, using: sql`true` }),
     pgPolicy("users_auth_update", {
@@ -120,6 +123,7 @@ export const tenants = pgTable(
       using: sql`id = ${currentTenant}`,
     }),
     ingestCanRead("tenants"),
+    internalCanRead("tenants"),
     authCanInsert("tenants"),
     // Contexto do painel (DD-31): lê nome e situação da empresa; o GRANT só de colunas esconde o resto.
     pgPolicy("tenants_auth_select", { for: "select", to: authRole, using: sql`true` }),

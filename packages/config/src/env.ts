@@ -17,6 +17,10 @@ const baseSchema = z.object({
   DATABASE_INGEST_URL: optionalString,
   // Papel `app_auth`: tabelas do Better Auth (usuário, sessão, código), sem acesso a dados de cliente.
   DATABASE_AUTH_URL: optionalString,
+  // Papel `app_internal`: painel interno da equipe (RF38), só metadados.
+  DATABASE_INTERNAL_URL: optionalString,
+  // E-mails da equipe autorizados no painel interno, separados por vírgula (RF38.Obs1).
+  INTERNAL_STAFF_EMAILS: optionalString,
 
   AUTH_SECRET: optionalString,
   // Em desenvolvimento os e-mails (códigos de acesso) são gravados nesta pasta em vez de enviados.
@@ -67,6 +71,7 @@ const baseSchema = z.object({
 const requiredInProduction = [
   "DATABASE_INGEST_URL",
   "DATABASE_AUTH_URL",
+  "DATABASE_INTERNAL_URL",
   "AUTH_SECRET",
   "WHATSAPP_PHONE_NUMBER_ID",
   "WHATSAPP_ACCESS_TOKEN",

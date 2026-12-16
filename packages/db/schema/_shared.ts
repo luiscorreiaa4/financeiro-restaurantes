@@ -6,6 +6,7 @@ import { uuidv7 } from "../src/uuid";
 export const appRole = pgRole("app").existing();
 export const ingestRole = pgRole("app_ingest").existing();
 export const authRole = pgRole("app_auth").existing();
+export const internalRole = pgRole("app_internal").existing();
 
 /**
  * Tenant da transação, definido por `withTenant`. `nullif` evita erro de cast quando o
@@ -75,4 +76,16 @@ export const authCanInsert = (table: string) =>
     for: "insert",
     to: authRole,
     withCheck: sql`true`,
+  });
+
+/**
+ * Painel interno (RF38.R2): leitura de todas as empresas, limitada às colunas de metadado pelo
+ * GRANT da migration. Políticas do mesmo papel se somam com OU: nunca usar em `entries`.
+ */
+export const internalCanRead = (table: string) =>
+  pgPolicy(`${table}_internal_select`, {
+    as: "permissive",
+    for: "select",
+    to: internalRole,
+    using: sql`true`,
   });

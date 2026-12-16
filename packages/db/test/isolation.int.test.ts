@@ -7,6 +7,7 @@ import {
   AUTH_TABLES,
   createTenant,
   GLOBAL_TABLES,
+  INTERNAL_TABLES,
   insertsFor,
   TABLES,
   type TenantFixture,
@@ -52,7 +53,8 @@ describe("isolamento entre tenants, tabela por tabela", () => {
   const tenantTables = TABLES.filter(
     (table) =>
       !(GLOBAL_TABLES as readonly string[]).includes(table) &&
-      !(AUTH_TABLES as readonly string[]).includes(table),
+      !(AUTH_TABLES as readonly string[]).includes(table) &&
+      !(INTERNAL_TABLES as readonly string[]).includes(table),
   );
 
   describe.each([...tenantTables])("%s", (table) => {
@@ -106,6 +108,24 @@ describe("isolamento entre tenants, tabela por tabela", () => {
           error: RLS_VIOLATION_OR_NO_PRIVILEGE,
         });
       });
+    });
+  });
+});
+
+describe.each([...INTERNAL_TABLES])("%s (painel interno)", (table) => {
+  it("o tenant A não lê, não altera, não apaga e não insere para o tenant B", async () => {
+    await asTenant(db.app, a.tenantId, async (client) => {
+      const { sql: insert, params } = insertsFor(b)[table] ?? { sql: "", params: [] };
+      for (const [statement, values] of [
+        [`select 1 from ${table}`, []],
+        [`update ${table} set id = id`, []],
+        [`delete from ${table}`, []],
+        [insert, params],
+      ] as const) {
+        expect(await attempt(client, statement, [...values]), statement).toEqual({
+          error: RLS_VIOLATION_OR_NO_PRIVILEGE,
+        });
+      }
     });
   });
 });
@@ -168,9 +188,14 @@ describe("RLS no banco", () => {
       rolbypassrls: boolean;
       rolsuper: boolean;
     }>(
-      "select rolname, rolbypassrls, rolsuper from pg_roles where rolname in ('app', 'app_ingest', 'app_auth')",
+      "select rolname, rolbypassrls, rolsuper from pg_roles where rolname in ('app', 'app_ingest', 'app_auth', 'app_internal')",
     );
-    expect(rows.map((row) => row.rolname).sort()).toEqual(["app", "app_auth", "app_ingest"]);
+    expect(rows.map((row) => row.rolname).sort()).toEqual([
+      "app",
+      "app_auth",
+      "app_ingest",
+      "app_internal",
+    ]);
     for (const row of rows) {
       expect(row.rolbypassrls, row.rolname).toBe(false);
       expect(row.rolsuper, row.rolname).toBe(false);
@@ -180,17 +205,30 @@ describe("RLS no banco", () => {
   it("os papéis da aplicação não são donos de nenhuma tabela", async () => {
     const { rows } = await db.admin.query(
       `select tablename from pg_tables
-       where schemaname = 'public' and tableowner in ('app', 'app_ingest', 'app_auth')`,
+       where schemaname = 'public' and tableowner in ('app', 'app_ingest', 'app_auth', 'app_internal')`,
     );
     expect(rows).toEqual([]);
+  });
+
+  it("o papel app_internal conecta e não herda privilégio de tabela nova", async () => {
+    await db.admin.query("create table privilege_probe (id int)");
+    try {
+      const { rows } = await db.internal.query("select current_user as role");
+      expect(rows[0].role).toBe("app_internal");
+      await expect(db.internal.query("select id from privilege_probe")).rejects.toMatchObject({
+        code: "42501",
+      });
+    } finally {
+      await db.admin.query("drop table privilege_probe");
+    }
   });
 });
 
 describe("query sem withTenant", () => {
   it("o papel app, sem tenant definido, não vê nenhuma linha", async () => {
     // Tabelas globais (regras do sistema, sem dado de cliente) são legíveis de propósito.
-    // Tabelas de autenticação: o papel app nem tem privilégio (auth-migration.int.test.ts).
-    const skipped: readonly string[] = [...GLOBAL_TABLES, ...AUTH_TABLES];
+    // Tabelas de autenticação e do painel interno: o papel app nem tem SELECT (testes próprios).
+    const skipped: readonly string[] = [...GLOBAL_TABLES, ...AUTH_TABLES, ...INTERNAL_TABLES];
     for (const table of TABLES.filter((t) => !skipped.includes(t))) {
       const { rows } = await db.app.query(`select count(*)::int as n from ${table}`);
       expect(rows[0].n, table).toBe(0);
