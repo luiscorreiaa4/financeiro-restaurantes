@@ -185,7 +185,9 @@ Situação conferida contra `packages/db/schema` e `packages/core` em 29/10/2026
 | Notas por XML (`fiscal_documents` já existe) | Enviadas manualmente (painel e WhatsApp como documento); deduplicação pela chave de acesso. **Sem** endereço de e-mail por empresa nem quarentena (DD-10). | RF31 | em andamento na E14 |
 | `notification_preferences` e histórico de envios | Resumo semanal, alertas por exceção e preferências por colaborador. | RF34 | E13 (MVP desde 16/12/2026, DD-53) |
 | `subscriptions` e cobranças | Plano, ciclo, situação do pagamento, encerramento e eliminação de dados. | RF37 | F9 |
-| `admin_actions` e autorizações temporárias | Ações do painel interno e acesso do suporte limitado a 24 horas. | RF38 | F10 |
+| `internal_audit`, `internal_alerts`, `two_factors` | Trilha das ações do painel interno (sem alteração nem exclusão), alertas de custo por empresa, mês e tipo, e segredo do segundo fator da equipe. Papel de banco `app_internal`: lê só colunas de metadado, nunca texto, transcrição nem mídia (DD-54). | RF38, RF21.R4 | F10a |
+| `tenant_limit_overrides`, `support_access_grants`, `support_access_views`, `owner_email_changes` | Limites por empresa, autorização do suporte por 24 horas (a RLS só abre os lançamentos não sensíveis enquanto ela vale), registro de cada visualização e troca do e-mail do Dono. | RF38, RF03 | F10b |
+| `referral_codes` e `tenants.referral_code_id` | Códigos de indicação cadastrados pela equipe. | RF01.R14 | F10c |
 | `ask_history` | Histórico de perguntas do usuário em linguagem natural (90 dias). | RF30 | F11 (MVP desde 16/12/2026, DD-53) |
 | Limites e cotas por plano | Mensagens por hora e por dia, cota mensal de consultas, duração de áudio e tamanho de imagem como configuração por plano. | RF21 | E9, E10 |
 
