@@ -8,6 +8,23 @@
 
 **Coluna "Resolver em":** a etapa em que o item deve ser tratado (pode ser diferente da etapa que o gerou). "Decisão" = depende de resposta do Luís ou do Matheus.
 
+## Antes de testar: roteiros à mão (Luís)
+
+Tudo o que ficou para testar à mão quando o desenvolvimento básico fechar, na ordem sugerida. Roteiro novo ganha uma linha aqui.
+
+**Preparação (uma vez):** Docker ligado, [`guia-testes-manuais.md`](guia-testes-manuais.md) §1, depois `pnpm dev` e `pnpm dev:worker`. No computador do Luís, o banco de desenvolvimento está com as migrations até a 0033, o `app_internal` com senha e os seeds rodados (16/12/2026). Se outra etapa criar migration, rode `pnpm db:migrate` de novo.
+
+| Ordem | O que testar | Onde está o passo a passo | ID |
+|---|---|---|---|
+| 1 | Canal: trocar unidade e empresa | [andamento §5](andamento.md#que-já-estão-na-e10-e-na-e11) | E11-1 |
+| 2 | Canal: consultas pelo WhatsApp (`pnpm dev:chat`) | [`guia-testes-manuais.md`](guia-testes-manuais.md) §11 | E12a-3, E12b-3 |
+| 3 | Canal: importações e extrato | [`e14-roteiro.md`](e14-roteiro.md) | E14b-4, E14c-2 |
+| 4 | Painel: cadastro | [andamento §6](andamento.md#6-painel) · bloco "F1b" | F1b-1 |
+| 5 | Painel: PWA e celular | [`f7-roteiro.md`](f7-roteiro.md) | F7-1 |
+| 6 | Painel: DRE e imposto estimado | [`f12-roteiro.md`](f12-roteiro.md) | F12-1 |
+| 7 | Painel: contador, importações e XML | [`f13-roteiro.md`](f13-roteiro.md) | F13a-1, F13b-1 |
+| 8 | Painel interno: preencher `INTERNAL_STAFF_EMAILS` no `.env`, convidar, ativar o app autenticador | [`f10-roteiro.md`](f10-roteiro.md) | F10a-1 |
+
 ## Travado por fora 🔴
 
 | ID | Pendência | Resolver em | Detalhe |
@@ -175,7 +192,7 @@
 
 | ID | Pendência | Resolver em | Detalhe |
 |---|---|---|---|
-| F13a-1 | Aplicar a migration 0031 e rodar o roteiro à mão do contador | Luís | [andamento §6](andamento.md#6-painel) · bloco "F13a" |
+| F13a-1 | Rodar o roteiro à mão do contador (migration já aplicada) | Luís | [andamento §6](andamento.md#6-painel) · bloco "F13a" |
 | F13a-2 | Convite do contador sem limite de envio; nomes com quebra de linha no e-mail | F8 | [andamento §6](andamento.md#6-painel) · bloco "F13a" |
 | F13a-4 | Confirmar o e-mail ao trocá-lo no formulário de colaborador | sem etapa | [andamento §6](andamento.md#6-painel) · bloco "F13a" |
 | F13a-5 | Auditoria mostra contato novo quando a troca é recusada | sem etapa | [andamento §6](andamento.md#6-painel) · bloco "F13a" |
@@ -188,7 +205,7 @@
 
 | ID | Pendência | Resolver em | Detalhe |
 |---|---|---|---|
-| F12-1 | Aplicar a migration 0032 (regras do imposto) e rodar o roteiro à mão | Luís | [andamento §6](andamento.md#6-painel) · bloco "F12" |
+| F12-1 | Rodar o roteiro à mão do imposto (migration já aplicada) | Luís | [andamento §6](andamento.md#6-painel) · bloco "F12" |
 | F12-2 | Valores do imposto sem texto oficial confirmado (presunção do restaurante, CSLL, PIS e COFINS, Anexo I do restaurante, DAS-MEI 2025) | Matheus (P16) | [andamento §6](andamento.md#6-painel) · bloco "F12" |
 | F12-3 | Fora do cálculo do imposto (ICMS, ISS, IRPJ e CSLL do Real, adicional do IRPJ, acréscimo acima de R$ 5 mi) e vigências a incluir (2029, MEI 2027, PIS e COFINS 2027) | Matheus (P16, P17) | [andamento §6](andamento.md#6-painel) · bloco "F12" |
 | F12-4 | Gerente de unidade parcial consegue deduzir o RBT12 da empresa pela alíquota efetiva | Decisão (Luís e Matheus) | [andamento §6](andamento.md#6-painel) · bloco "F12" |
@@ -205,7 +222,7 @@
 
 | ID | Pendência | Resolver em | Detalhe |
 |---|---|---|---|
-| F10a-1 | Migration 0033, senha do `app_internal`, variáveis e roteiro à mão | antes de usar o `/interno` | [andamento §6](andamento.md#6-painel) · bloco "F10a" |
+| F10a-1 | `INTERNAL_STAFF_EMAILS` no `.env`, convite e roteiro à mão (banco já preparado) | antes de usar o `/interno` | [andamento §6](andamento.md#6-painel) · bloco "F10a" |
 | F10a-2 | `internal_last_entry_at()` depende de BYPASSRLS no provedor | F8 | [andamento §6](andamento.md#6-painel) · bloco "F10a" |
 | F10a-3 | E-mail real: convite, prazo do alerta e reenvio | F8 | [andamento §6](andamento.md#6-painel) · bloco "F10a" |
 | F10a-4 | Contrato para o suporte, script para zerar o segundo fator e auditoria do 2FA | F10b | [andamento §6](andamento.md#6-painel) · bloco "F10a" |

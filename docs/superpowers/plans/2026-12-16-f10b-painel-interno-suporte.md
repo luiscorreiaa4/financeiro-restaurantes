@@ -10,6 +10,12 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-16-f10-painel-interno-design.md` (decisões C1 a C25).
 
+## Herdado da F10a (pendência F10a-4; incluir ao executar)
+
+- **B4:** `internalHealthSchema.failures` não tem o id da mensagem; o "Reprocessar" precisa acrescentá-lo (contrato, leitor e tela).
+- **B5:** `members` do detalhe da conta não leva celular; acrescentar só se a tela de troca de e-mail precisar.
+- **Sem tarefa ainda:** script que zera o segundo fator (apagar `two_factors`, `users.two_factor_enabled = false` e as sessões); ativação e código errado do segundo fator em `auth_audit`; convite gravado em `internal_audit`. Na execução, perguntar ao Luís se entram na F10b.
+
 ## Global Constraints
 
 - Equipe: "senha forte e segundo fator obrigatório, a partir de lista de e-mails autorizados" (RF38.Obs1). Lista em `INTERNAL_STAFF_EMAILS` (C1). Sessão interna: `second_factor_at` há menos de **12 h** (C6).

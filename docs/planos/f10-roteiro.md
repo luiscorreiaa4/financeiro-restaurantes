@@ -4,6 +4,8 @@ Roteiro para o Luís. A **parte A** é a F10a (acesso da equipe, contas, custo d
 
 ## Preparação (parte A)
 
+No computador do Luís, os passos 2 e 4 já foram feitos em 16/12/2026; falta o `INTERNAL_STAFF_EMAILS` do passo 3. Repita tudo só em outro banco.
+
 1. Suba o Docker Desktop.
 2. No banco de desenvolvimento que já existe, o papel novo precisa de senha. Aplique as migrations (a nova é a 0033). O `db:migrate` não lê o `.env`:
 
