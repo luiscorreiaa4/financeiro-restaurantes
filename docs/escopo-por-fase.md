@@ -47,7 +47,7 @@ Atualizado em 16/12/2026 (DD-53: F11 e E13 entram no MVP, com o PDF do fechament
 - [x] **RF17** Correção por resposta (reply): E7
 - [x] **RF18** Desfazer lançamento: E7
 - [~] **RF19** Comandos, ajuda, suporte e fora do escopo: `ajuda`, tipo não suportado e recusa de remetente existem (E5); `cancelar` e `suporte` (E7); `trocar unidade` e `trocar empresa` vieram na E11 (DE-25); faltam `parar` e `voltar` (E10) **[PROVISÓRIO – P08]**
-- [~] **RF21** Limites de uso: mídia, mensagens por hora e por dia existem (E9); a cota mensal de consultas existe desde a E12a (300 por mês, aviso de 80% no painel pendente, F9 ou F10); falta o alerta de custo (E10) **[PROVISÓRIO – P03]**
+- [~] **RF21** Limites de uso: mídia, mensagens por hora e por dia existem (E9); a cota mensal de consultas existe desde a E12a (300 por mês, aviso de 80% no painel pendente, F9 ou F10); o alerta de custo à equipe existe desde a F10a (16/12/2026) **[PROVISÓRIO – P03, P20]**
 - [~] **RNF07** Evals da IA: 39 casos e baseline (E8); faltam casos reais e rodar no CI
 - [x] Chat de desenvolvimento no terminal (`pnpm dev:chat`): texto, `/como`, `/reply`, `/custo`, `/audio`, `/foto` e `/sair`
 
@@ -75,7 +75,7 @@ Atualizado em 16/12/2026 (DD-53: F11 e E13 entram no MVP, com o PDF do fechament
 ### Assinatura e operação
 
 - [ ] **RF37** Assinatura, plano, período de teste e encerramento da conta: F9 **[PROVISÓRIO – P03]**
-- [ ] **RF38** Painel interno de operação (custo de IA por empresa, saúde da fila, suporte): F10
+- [~] **RF38** Painel interno de operação (custo de IA por empresa, saúde da fila, suporte): F10a feita (16/12/2026: acesso com segundo fator, contas, custo, saúde e alertas); ações de suporte na F10b **[PROVISÓRIO – P20]**
 
 ### Pronto para piloto (transversal)
 

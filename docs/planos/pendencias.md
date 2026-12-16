@@ -4,7 +4,7 @@
 >
 > Atualizado em 14/12/2026 (F12 feita: entraram F12-1 a F12-12; saiu F4-3). Antes, em 14/12/2026 (evals rodados: saíram E12a-1, E12b-2, E14a-2, E14b-2 e F6c-1; entrou E12b-8). Antes, em 14/12/2026 (F13b feita: entraram F13b-1 a F13b-3; saíram E14b-5 e E14c-8). Antes, em 10/12/2026 (F13a feita: entraram F13a-1 a F13a-6; saíram F2-5 e F6b-4). Antes, em 08/12/2026 (E14c feita: entraram E14c-1 a E14c-8). Antes, em 07/12/2026 (E14b feita: entraram E14b-1 a E14b-11). Antes, em 04/12/2026 (DD-48: entraram E14-1 e P19). Antes, em 02/12/2026 (migrations até a 0027 no banco dev: saíram E12a-2 e E12b-1; entrou E12b-6). Antes, em 02/12/2026 (E12b feita: saiu E12a-5; entraram E12b-1 a E12b-5). Antes, em 02/12/2026 (E12a feita: entraram E12a-1 a E12a-6). Antes, em 26/11/2026 (F7 feita: entrou F7-1; F0-1 ganhou a nota do ícone provisório). Antes, em 25/11/2026 (F6c feita: entraram F6c-1 a F6c-7). Antes, em 24/11/2026 (F6b feita: saiu F2-4; entraram F6b-1 a F6b-4). Antes, em 23/11/2026 (F6a feita: saiu F2-2). Antes, em 23/11/2026 (DD-43: entrou F6-1; F2-2 entrou com destino F6a; F2-4 passa para F6b). Antes, em 23/11/2026 (DD-42: entraram F5-1 e F5-2). Antes, em 17/11/2026 (DD-40: saiu F3b-6). Antes, em 17/11/2026 (DD-39: saíram F3-3, F3-4, F3-6, F3b-2, F3b-3, F3b-4, F3c-5 e E11-2; F3-5 reduzida; entrou F3b-6). Antes, em 17/11/2026 (entrou F3c-8). Antes, em 16/11/2026 (pendências da F3 fechadas: saíram F3b-1, F3c-3, F3c-4 e F3c-7, DD-38). Antes, em 16/11/2026 (F3b feita: saiu F2-3; entraram F3b-1 a F3b-5; F3-5 passa para a F3c). Antes, em 16/11/2026 (DD-37, RF26 no MVP: entraram F3c-1, F3c-2 e E11-2). Antes, em 14/11/2026 (F3a feita: entraram F3-3 a F3-6). Antes, em 13/11/2026 (DD-36: saiu F0-3; F0-4 sem o TanStack Table; entraram F3-1 e F3-2). Antes, em 13/11/2026 (DD-34: saíram PF2-1, PF2-2, PF2-3, PF2-4, PF2-6, PF2-7 e PF2-8, e a PF2-9, corrigida no teste; fica PF2-5). Antes, em 11/11/2026 (fechamento do bloco pós-F2, DD-33: saíram F1b-8, F1b-14, F1c-8, F1c-9, F1c-10, F1c-12, F1c-17, F2-1, F2-2, F2-6 e F2-7; entraram PF2-1 a PF2-9). Antes, em 11/11/2026 (entrevista de pendências, DD-32: F0-2 e F1c-11 saíram; "pós-F2" é o bloco de código antes da F3). Antes, em 10/11/2026 (F2 feita: F1a-1, F1b-12 e F1c-6 saíram daqui). Só entram itens abertos. Não entram: `escopo-por-fase.md` (é escopo, não pendência) e os planos das etapas.
 
-**Fontes:** [`andamento.md`](andamento.md) (pendências técnicas, quem está travado e documentação) · [`requisitos.md` §5](../requisitos.md#5-pendências-e-decisões-em-aberto) (pendências de negócio P01 a P19) · [`contingencia-canal.md`](contingencia-canal.md) · [`politica-meta-whatsapp.md`](../politica-meta-whatsapp.md) · `matheus.md` e `luis.md` (locais, fora do git).
+**Fontes:** [`andamento.md`](andamento.md) (pendências técnicas, quem está travado e documentação) · [`requisitos.md` §5](../requisitos.md#5-pendências-e-decisões-em-aberto) (pendências de negócio P01 a P20) · [`contingencia-canal.md`](contingencia-canal.md) · [`politica-meta-whatsapp.md`](../politica-meta-whatsapp.md) · `matheus.md` e `luis.md` (locais, fora do git).
 
 **Coluna "Resolver em":** a etapa em que o item deve ser tratado (pode ser diferente da etapa que o gerou). "Decisão" = depende de resposta do Luís ou do Matheus.
 
@@ -201,6 +201,19 @@
 | F12-11 | Minors da revisão final do imposto (entrega do XLSX gerado, linha futura, histórico enganável, campo do RBT12, rótulos) | sem etapa | [andamento §6](andamento.md#6-painel) · bloco "F12" |
 | F12-12 | Teste dos dois workers do process-inbound oscila sob carga | sem etapa | [andamento §6](andamento.md#6-painel) · bloco "F12" |
 
+### F10
+
+| ID | Pendência | Resolver em | Detalhe |
+|---|---|---|---|
+| F10a-1 | Migration 0033, senha do `app_internal`, variáveis e roteiro à mão | antes de usar o `/interno` | [andamento §6](andamento.md#6-painel) · bloco "F10a" |
+| F10a-2 | `internal_last_entry_at()` depende de BYPASSRLS no provedor | F8 | [andamento §6](andamento.md#6-painel) · bloco "F10a" |
+| F10a-3 | E-mail real: convite, prazo do alerta e reenvio | F8 | [andamento §6](andamento.md#6-painel) · bloco "F10a" |
+| F10a-4 | Contrato para o suporte, script para zerar o segundo fator e auditoria do 2FA | F10b | [andamento §6](andamento.md#6-painel) · bloco "F10a" |
+| F10a-5 | Confirmar as decisões tomadas na execução da F10a | Luís | [andamento §6](andamento.md#6-painel) · bloco "F10a" |
+| F10a-6 | Busca com CNPJ na URL e trilha gravada em GET | sem etapa | [andamento §6](andamento.md#6-painel) · bloco "F10a" |
+| F10a-7 | Minors da API e do banco do painel interno | sem etapa | [andamento §6](andamento.md#6-painel) · bloco "F10a" |
+| F10a-8 | Minors do web do painel interno | sem etapa | [andamento §6](andamento.md#6-painel) · bloco "F10a" |
+
 ### Pós-F2
 
 | ID | Pendência | Resolver em | Detalhe |
@@ -226,6 +239,7 @@ Pendências de negócio dos sócios. As já fechadas (P02, P05, P09, P10) não e
 | P17 | Reforma tributária: vigências | Matheus | [requisitos §5](../requisitos.md#5-pendências-e-decisões-em-aberto) |
 | P18 | NF-e por envio manual | Matheus | [requisitos §5](../requisitos.md#5-pendências-e-decisões-em-aberto) |
 | P19 | Conciliação e limite de importação (janela de 3 dias, diferença de até R$ 5,00, 5.000 linhas) | Matheus | [requisitos §5](../requisitos.md#5-pendências-e-decisões-em-aberto) |
+| P20 | Limites de custo de IA (US$ 5/mês e US$ 0,015/mensagem): estudo de custo antes de fixar | Luís | [requisitos §5](../requisitos.md#5-pendências-e-decisões-em-aberto) |
 
 ## Documentação e organização
 

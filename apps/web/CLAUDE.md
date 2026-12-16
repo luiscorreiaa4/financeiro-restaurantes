@@ -58,13 +58,14 @@ Regras deste módulo. As gerais estão no `CLAUDE.md` da raiz; a ordem das etapa
 
 A API (`/api/me`) classifica a sessão; o `proxy.ts` só olha se há cookie. O E2E `e2e/routes.spec.ts` prova cada célula.
 
-| Rota | Sem sessão | Sessão completa | Sessão restrita | Cookie inválido ou vencido |
-|---|---|---|---|---|
-| Grupo `(app)` | `/login?next=` | abre | `/acesso-restrito` | `/login` |
-| `/acesso-restrito*` | `/login?next=` | `/` | abre | `/login` |
-| `/login`, `/cadastro`, `/recuperar-senha` | abre | `safeNext(next)`, padrão `/` | `/acesso-restrito` (via `/`) | abre, sem laço |
-| `/redefinir-senha` | abre | abre; ao concluir, sai e vai a `/login` | idem | abre |
-| `/termos`, `/privacidade` | abre | abre | abre | abre |
+| Rota | Sem sessão | Sessão completa | Sessão restrita | Equipe sem empresa (`internal`) | Cookie inválido ou vencido |
+|---|---|---|---|---|---|
+| Grupo `(app)` | `/login?next=` | abre | `/acesso-restrito` | `/interno` | `/login` |
+| `/acesso-restrito*` | `/login?next=` | `/` | abre | `/interno` | `/login` |
+| `/login`, `/cadastro`, `/recuperar-senha` | abre | `safeNext(next)`, padrão `/` | `/acesso-restrito` (via `/`) | `/interno` (via `/`) | abre, sem laço |
+| `/interno*` | `/login?next=` | da equipe: abre; os outros: não encontrada | idem | abre | `/login` |
+| `/redefinir-senha` | abre | abre; ao concluir, sai e vai a `/login` | idem | idem | abre |
+| `/termos`, `/privacidade` | abre | abre | abre | abre | abre |
 
 - Página nova em `app/(app)/` entra em `APP_ROUTES` (`e2e/routes.ts`); `lib/routes-list.test.ts` compara com o disco. Exigem ação via `PageGuard`: `/lancamentos/lixeira` (`entry:restore`), `/lancamentos/novo` (`entry:create`; a conta somente leitura vê "Conta somente leitura: não é possível lançar.") e `/importacoes*` (`import:data`).
 - Escrita feita pelo servidor do Next, ou webhook novo, exige entrada explícita em `ORIGIN_EXEMPT_PATHS` da API (`apps/api/src/http/origin-guard.ts`; ver `.claude/rules/rota-de-tenant.md`, regra 6).
