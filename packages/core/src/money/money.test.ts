@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { add, formatBRL, type Money, money, mulBasisPoints, subtract, ZERO } from "./money";
+import {
+  add,
+  formatBRL,
+  formatUsdMicros,
+  type Money,
+  money,
+  mulBasisPoints,
+  subtract,
+  ZERO,
+} from "./money";
 
 const m = (cents: number): Money => {
   const result = money(cents);
@@ -101,5 +110,26 @@ describe("formatação em reais", () => {
     [9_007_199_254_740_991, "R$ 90.071.992.547.409,91"],
   ])("formata %i centavos como %s", (cents, expected) => {
     expect(formatBRL(m(cents))).toBe(expected);
+  });
+});
+
+describe("formatUsdMicros (custo de IA em micro-dólar)", () => {
+  it("formata com 2 ou 4 casas", () => {
+    expect(formatUsdMicros(5_000_000, 2)).toBe("US$ 5,00");
+    expect(formatUsdMicros(15_000, 4)).toBe("US$ 0,0150");
+    expect(formatUsdMicros(0, 4)).toBe("US$ 0,0000");
+    expect(formatUsdMicros(1_234_560_000, 2)).toBe("US$ 1.234,56");
+  });
+
+  it("arredonda meio para cima", () => {
+    expect(formatUsdMicros(5_000, 2)).toBe("US$ 0,01");
+    expect(formatUsdMicros(4_999, 2)).toBe("US$ 0,00");
+    expect(formatUsdMicros(999_999, 2)).toBe("US$ 1,00");
+    expect(formatUsdMicros(50, 4)).toBe("US$ 0,0001");
+  });
+
+  it("recusa fração e negativo", () => {
+    expect(() => formatUsdMicros(0.5, 2)).toThrow(RangeError);
+    expect(() => formatUsdMicros(-1, 2)).toThrow(RangeError);
   });
 });

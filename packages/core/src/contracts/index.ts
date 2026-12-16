@@ -3,6 +3,7 @@ export * from "./accountants";
 export * from "./entries";
 export * from "./exports";
 export * from "./imports";
+export * from "./internal";
 export * from "./period";
 export * from "./reports";
 export * from "./settings";
