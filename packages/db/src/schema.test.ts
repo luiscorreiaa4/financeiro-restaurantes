@@ -7,7 +7,7 @@ import * as schema from "../schema";
 const tables = Object.values(schema).filter((value) => is(value, PgTable)) as PgTable[];
 
 describe("schema do banco (checagens estáticas, sem Postgres)", () => {
-  it("define as 31 tabelas do modelo de dados", () => {
+  it("define as 34 tabelas do modelo de dados", () => {
     expect(tables.map(getTableName).sort()).toEqual(
       [
         "accounts",
@@ -23,6 +23,8 @@ describe("schema do banco (checagens estáticas, sem Postgres)", () => {
         "import_rows",
         "imports",
         "inbound_messages",
+        "internal_alerts",
+        "internal_audit",
         "membership_units",
         "memberships",
         "outbound_messages",
@@ -35,6 +37,7 @@ describe("schema do banco (checagens estáticas, sem Postgres)", () => {
         "tax_rules",
         "tax_settings",
         "tenants",
+        "two_factors",
         "units",
         "users",
         "verifications",
@@ -56,6 +59,8 @@ describe("schema do banco (checagens estáticas, sem Postgres)", () => {
     for (const table of tables) {
       const config = getTableConfig(table);
       if (!config.columns.some((column) => column.name === "tenant_id")) continue;
+      // Trilha do painel interno (RF38.Obs2): o papel app não a acessa (internal-grants.int.test.ts).
+      if (config.name === "internal_audit") continue;
       const roles = config.policies.flatMap((policy) =>
         ([policy.to].flat() as ({ name: string } | string)[]).map((role) =>
           typeof role === "string" ? role : role.name,

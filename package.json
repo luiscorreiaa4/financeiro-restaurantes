@@ -21,6 +21,7 @@
     "db:seed:dev": "pnpm --filter @app/db db:seed:dev",
     "db:realign-categories": "pnpm --filter @app/db db:realign-categories",
     "dev:chat": "pnpm --filter @app/api dev:chat",
+    "internal:invite": "pnpm --filter @app/api internal:invite",
     "test:e2e": "turbo run test:e2e"
   },
   "devDependencies": {

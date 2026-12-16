@@ -31,7 +31,7 @@ function NavLinks({
   const pathname = usePathname();
   return (
     <nav aria-label={label} className="flex flex-col gap-1">
-      {visibleNavItems(me.context.allowedActions).map((item) => {
+      {visibleNavItems(me.context.allowedActions, me.internalStaff).map((item) => {
         const active = item.href === "/" ? pathname === "/" : pathname?.startsWith(item.href);
         return (
           <Link

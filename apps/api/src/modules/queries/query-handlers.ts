@@ -1,7 +1,6 @@
 import {
   type AiUsageRecord,
   accessibleUnitIds,
-  type BusinessDate,
   type CatalogSnapshot,
   type Clock,
   type EntryScope,
@@ -9,6 +8,7 @@ import {
   entryScopeFor,
   MAX_QUERY_RANGE_MONTHS,
   MY_ENTRIES_MAX_LINES,
+  monthStartInstant,
   myEntriesText,
   NO_REPORT_ACCESS_TEXT,
   type PendingQuestionRecord,
@@ -95,40 +95,6 @@ export interface QueryHandlers {
     context: RouteContext,
     input: { text: string; usage: AiUsageRecord[]; pending?: PendingQuestionRecord },
   ): Promise<void>;
-}
-
-/** Diferença entre o relógio do fuso e o UTC no instante dado, em milissegundos. */
-function zoneOffsetMs(instant: number, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-    hour: "numeric",
-    minute: "numeric",
-    second: "numeric",
-  }).formatToParts(new Date(instant));
-  const get = (type: string) => Number(parts.find((part) => part.type === type)?.value);
-  const asUtc = Date.UTC(
-    get("year"),
-    get("month") - 1,
-    get("day"),
-    get("hour"),
-    get("minute"),
-    get("second"),
-  );
-  return asUtc - Math.floor(instant / 1000) * 1000;
-}
-
-/** Instante UTC em que o mês de `today` começa no fuso (a cota conta daí em diante). */
-export function monthStartInstant(today: BusinessDate, timeZone = QUOTA_TIME_ZONE): Date {
-  const year = Number(today.slice(0, 4));
-  const month = Number(today.slice(5, 7));
-  const guess = Date.UTC(year, month - 1, 1);
-  const first = guess - zoneOffsetMs(guess, timeZone);
-  // Reconfere com o deslocamento do próprio instante achado (mudança de horário no meio).
-  return new Date(guess - zoneOffsetMs(first, timeZone));
 }
 
 async function summaryBranch(

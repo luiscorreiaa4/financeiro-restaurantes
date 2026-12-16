@@ -2,6 +2,7 @@ import {
   type Clock,
   canHoldSession,
   type EmailSender,
+  isInternalStaff,
   normalizeEmail,
   type PasswordError,
   validatePassword,
@@ -72,6 +73,8 @@ export interface RecoverPasswordDeps {
   readonly email: Pick<EmailSender, "sendSecurityNotice">;
   readonly background: Pick<BackgroundTasks, "run">;
   readonly clock: Clock;
+  /** A equipe interna recupera a senha mesmo sem vínculo que sirva ao painel (C7). */
+  readonly internalStaff: ReadonlySet<string>;
   /** Falha do registro de auditoria depois da troca já feita: só vai para o log (DD-30). */
   readonly onAuditFailure?: AuditFailureReporter;
 }
@@ -96,7 +99,12 @@ export function createRecoverPassword(deps: RecoverPasswordDeps): RecoverPasswor
     if (peeked === null) throw new RecoveryError("INVALID_TOKEN");
 
     const user = await store.findUserById(peeked.userId);
-    if (user === null || user.email === null || !canHoldSession(await store.panelEntry(user.id))) {
+    if (
+      user === null ||
+      user.email === null ||
+      (!isInternalStaff(user.email, deps.internalStaff) &&
+        !canHoldSession(await store.panelEntry(user.id)))
+    ) {
       throw new RecoveryError("INVALID_TOKEN");
     }
     const email = normalizeEmail(user.email);

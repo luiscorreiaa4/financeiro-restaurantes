@@ -41,6 +41,8 @@ const session = {
   name: "Ana",
   email: "ana@example.com",
   keepConnected: false,
+  twoFactorEnabled: false,
+  secondFactorAt: null,
   updatedAt: new Date("2026-11-10T00:00:00Z"),
 };
 

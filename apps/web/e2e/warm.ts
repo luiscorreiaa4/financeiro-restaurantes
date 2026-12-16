@@ -25,6 +25,7 @@ const ROUTES = [
   "/nova-empresa",
   "/bem-vindo",
   "/acesso-restrito",
+  "/interno",
   "/login",
   "/cadastro",
   "/recuperar-senha",

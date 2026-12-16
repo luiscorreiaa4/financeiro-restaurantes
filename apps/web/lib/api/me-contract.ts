@@ -12,6 +12,8 @@ export const fullMeSchema = z.object({
   userId: z.string().min(1),
   name: z.string(),
   email: z.string(),
+  /** Equipe do produto (RF38.Obs1): só decide o menu e a rota; a autorização é da API. */
+  internalStaff: z.boolean(),
   companies: z.array(
     z.object({
       tenantId: z.string().min(1),
@@ -44,12 +46,27 @@ export const restrictedMeSchema = z.object({
   userId: z.string().min(1),
   name: z.string(),
   email: z.string(),
+  internalStaff: z.boolean(),
 });
 
-export const meSchema = z.discriminatedUnion("access", [fullMeSchema, restrictedMeSchema]);
+/** Equipe sem empresa que sirva ao painel (C7, C21): vai a `/interno`. */
+export const staffMeSchema = z.object({
+  access: z.literal("internal"),
+  userId: z.string().min(1),
+  name: z.string(),
+  email: z.string(),
+  internalStaff: z.literal(true),
+});
+
+export const meSchema = z.discriminatedUnion("access", [
+  fullMeSchema,
+  restrictedMeSchema,
+  staffMeSchema,
+]);
 
 export type FullMe = z.infer<typeof fullMeSchema>;
 export type RestrictedMe = z.infer<typeof restrictedMeSchema>;
+export type StaffMe = z.infer<typeof staffMeSchema>;
 export type Me = z.infer<typeof meSchema>;
 
 /** Valor do cabeçalho `X-Context` (mesmo formato do cookie `fr_ctx`). */

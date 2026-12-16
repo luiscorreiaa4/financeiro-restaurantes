@@ -2,6 +2,7 @@ import type {
   AccessCodeMessage,
   AccountantInviteMessage,
   EmailSender,
+  InternalCostAlertMessage,
   MemberInviteMessage,
   PasswordResetLinkMessage,
   SecurityNoticeMessage,
@@ -16,6 +17,7 @@ export function createMemoryEmailSender(): EmailSender & {
   sentLinks: ReadonlyArray<PasswordResetLinkMessage>;
   sentInvites: ReadonlyArray<MemberInviteMessage>;
   sentAccountantInvites: ReadonlyArray<AccountantInviteMessage>;
+  sentInternalAlerts: ReadonlyArray<{ to: string[]; alert: InternalCostAlertMessage }>;
   /** Faz os convites (colaborador e contador) falharem: o cadastro não pode ser desfeito. */
   failInvites: boolean;
 } {
@@ -24,12 +26,14 @@ export function createMemoryEmailSender(): EmailSender & {
   const sentLinks: PasswordResetLinkMessage[] = [];
   const sentInvites: MemberInviteMessage[] = [];
   const sentAccountantInvites: AccountantInviteMessage[] = [];
+  const sentInternalAlerts: Array<{ to: string[]; alert: InternalCostAlertMessage }> = [];
   const sender = {
     sent,
     sentNotices,
     sentLinks,
     sentInvites,
     sentAccountantInvites,
+    sentInternalAlerts,
     failInvites: false,
     async sendPasswordResetLink(message: PasswordResetLinkMessage) {
       sentLinks.push({ ...message });
@@ -44,6 +48,9 @@ export function createMemoryEmailSender(): EmailSender & {
     async sendAccountantInvite(message: AccountantInviteMessage) {
       if (sender.failInvites) throw new Error("envio falhou");
       sentAccountantInvites.push({ ...message });
+    },
+    async sendInternalAlert(to: string[], alert: InternalCostAlertMessage) {
+      sentInternalAlerts.push({ to: [...to], alert: { ...alert } });
     },
     async sendSecurityNotice(message: SecurityNoticeMessage) {
       sentNotices.push({ ...message });

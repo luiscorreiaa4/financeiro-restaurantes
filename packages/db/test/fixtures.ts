@@ -33,6 +33,8 @@ export const TABLES = [
   "import_rows",
   "imports",
   "inbound_messages",
+  "internal_alerts",
+  "internal_audit",
   "membership_units",
   "memberships",
   "outbound_messages",
@@ -45,6 +47,7 @@ export const TABLES = [
   "tax_rules",
   "tax_settings",
   "tenants",
+  "two_factors",
   "units",
   "users",
   "verifications",
@@ -69,7 +72,14 @@ export const AUTH_TABLES = [
   "verifications",
   "auth_audit",
   "signup_verifications",
+  "two_factors",
 ] as const;
+
+/**
+ * Tabelas do painel interno (RF38): o papel `app` não as lê (no máximo insere o alerta da própria
+ * empresa). Ficam fora do meta-teste de leitura por tenant; `internal-grants.int.test.ts` as cobre.
+ */
+export const INTERNAL_TABLES = ["internal_alerts", "internal_audit"] as const;
 
 let phoneCounter = 0;
 
@@ -243,6 +253,21 @@ export async function createTenant(admin: pg.Pool, name = "Restaurante"): Promis
      values ($1, $2, 'code', 'hash', '127.0.0.1', now() + interval '10 minutes')`,
     [uuidv7(), `cadastro.${uuidv7()}@exemplo.com`],
   );
+  // `verified` falso: não conta como segundo fator ativo, e o `enable` de um teste sobrescreve.
+  await run(
+    "insert into two_factors (id, user_id, secret, backup_codes, verified) values ($1, $2, 's', 'c', false)",
+    [uuidv7(), f.userId],
+  );
+  // Mês antigo: não colide com o alerta que um teste gere no mês corrente.
+  await run(
+    `insert into internal_alerts (id, tenant_id, kind, month, value_usd_micros, threshold_usd_micros)
+     values ($1, $2, 'monthly_cost', '2020-01-01', 2, 1)`,
+    [uuidv7(), f.tenantId],
+  );
+  await run(
+    "insert into internal_audit (id, actor_user_id, action, tenant_id) values ($1, $2, 'teste', $3)",
+    [uuidv7(), f.userId, f.tenantId],
+  );
   // `tax_rules` é global e vem da migration 0032 (regras provisórias, P16): a fixture não insere.
   return f;
 }
@@ -358,6 +383,19 @@ export function insertsFor(f: TenantFixture): Record<string, { sql: string; para
     signup_verifications: {
       sql: "insert into signup_verifications (id, email, kind, expires_at) values ($1, 'x@x.com', 'notice', now())",
       params: [id()],
+    },
+    two_factors: {
+      sql: "insert into two_factors (id, user_id, secret, backup_codes) values ($1, $2, 's', 'c')",
+      params: [id(), f.userId],
+    },
+    internal_alerts: {
+      sql: `insert into internal_alerts (id, tenant_id, kind, month, value_usd_micros, threshold_usd_micros)
+            values ($1, $2, 'cost_per_message', '2031-01-01', 2, 1)`,
+      params: [id(), f.tenantId],
+    },
+    internal_audit: {
+      sql: "insert into internal_audit (id, actor_user_id, action, tenant_id) values ($1, $2, 'intruso', $3)",
+      params: [id(), f.userId, f.tenantId],
     },
     tax_rules: {
       sql: `insert into tax_rules (id, regime, valid_from, components)

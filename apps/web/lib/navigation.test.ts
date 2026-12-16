@@ -16,6 +16,12 @@ describe("menu por permissão", () => {
     expect(item?.href).toBe("/importacoes");
   });
 
+  it("Painel interno só aparece para a equipe, por último (C21)", () => {
+    expect(labels(["entry:view"])).not.toContain("Painel interno");
+    const staff = visibleNavItems(["entry:view"], true);
+    expect(staff.at(-1)).toMatchObject({ href: "/interno", label: "Painel interno" });
+  });
+
   it("DRE aparece com report:view, logo depois do Dashboard", () => {
     const items = labels(["report:view"]);
     expect(items.indexOf("DRE")).toBe(items.indexOf("Dashboard") + 1);

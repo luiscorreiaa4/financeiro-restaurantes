@@ -5,6 +5,7 @@ import { uuidv7 } from "@app/db";
 import {
   accountantInviteText,
   accountExistsText,
+  internalCostAlertText,
   memberInviteText,
   passwordChangedText,
   passwordResetLinkText,
@@ -70,6 +71,13 @@ export function createFileEmailSender(dir: string): EmailSender {
           null,
           2,
         ),
+      );
+    },
+    async sendInternalAlert(to, alert) {
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, `${Date.now()}-${uuidv7()}.json`),
+        JSON.stringify({ to, kind: alert.kind, text: internalCostAlertText(alert) }, null, 2),
       );
     },
     async sendSecurityNotice(message) {

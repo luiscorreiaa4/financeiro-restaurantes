@@ -2,7 +2,7 @@
 
 > **Papel deste documento:** **ordem de execução** do canal WhatsApp. Cada etapa lista os requisitos (RFs) que entrega e **não** copia regra de negócio: a regra está em [`requisitos.md`](../requisitos.md) (cite `RFnn.Rn`), o porquê das decisões em [`decisoes.md`](../decisoes.md) e a técnica em [`arquitetura.md`](../arquitetura.md). Em conflito, vale `requisitos.md`.
 
-Atualizado em 08/12/2026 (E14c feita, E14 concluída; antes, 07/12/2026: E14b feita; antes, 04/12/2026: E14a feita; antes, 04/11/2026: E1 a E9 feitas e resumidas na seção 6.1; alinhado ao Documento de Requisitos v1.0). Cobre as fases 1, 2 e 3 do `docs/escopo-por-fase.md` e a parte de canal/operação da fase 5. O painel web tem plano próprio em `docs/planos/painel.md`.
+Atualizado em 16/12/2026 (DD-53: E13 entra no MVP, com recorrentes e resumo semanal e alertas); 08/12/2026 (E14c feita, E14 concluída; antes, 07/12/2026: E14b feita; antes, 04/12/2026: E14a feita; antes, 04/11/2026: E1 a E9 feitas e resumidas na seção 6.1; alinhado ao Documento de Requisitos v1.0). Cobre as fases 1, 2 e 3 do `docs/escopo-por-fase.md` e a parte de canal/operação da fase 5. O painel web tem plano próprio em `docs/planos/painel.md`.
 
 **Pendências P01 a P11 (Matheus) não bloqueiam nenhuma etapa.** Onde um requisito traz `[PROVISÓRIO – Pxx]`, a implementação isola o valor em configuração ou constante única, para trocar depois sem retrabalho (ver DN-11 em `decisoes.md`). A única pendência que já bloqueava, e continua, é a da Meta (P15), só para o teste real e a E10.
 
@@ -32,7 +32,7 @@ Legenda de confiança, usada em todo o documento:
 | E10 Envio real e operação | Bloqueada (Meta, P15) | **É aqui que o WhatsApp real é ligado, no fim do desenvolvimento.** Bloqueada pela Meta (P1 e P2) |
 | E11 Modelo de dados dos requisitos (papéis, unidades de acesso, campos) | Feita (09/11/2026): dados, domínio, `trocar unidade`, `trocar empresa` e empresa citada no texto (DE-25); evals (7.3) rodados e baseline atualizado; contador só por e-mail, vínculo de contador ignorado pelo canal e pendências do review (DE-26) | Fecha as divergências de `arquitetura.md` que o `core` e o `db` ainda têm, e destrava `trocar unidade`, `trocar empresa` e empresa citada no texto (DE-17). **Acrescenta (DD-02, DD-03, DD-04, DD-08, DD-13):** papel `accountant` já com folha; `paid_on` e `orders` em `entries`; canal padrão por unidade e sinal `CANAL_A_REVISAR`; tabela de regras de imposto por vigência. Ajustes de prompt (E6): canal padrão, pedidos, data de pagamento e pergunta acima de R$ 1.500 (DD-09) |
 | E12 Consultas e resumos pelo WhatsApp (RF20) | **Feita (02/12/2026)**. E12a: base, RESUMO, MEUS_LANCAMENTOS, atalhos sem IA, cota de 300 por mês e casos de evals. E12b: as outras seis consultas (por categoria, fornecedor, forma de pagamento, canal, evolução e preço de insumo), migration 0027, DD-46. **MVP inteiro**, DD-45 e DD-46 | Atalhos fixos sem IA (DD-12) e pergunta livre antecipada da v1.1 (DD-45). Desenho: `docs/superpowers/specs/2026-12-02-e12-consultas-whatsapp-design.md` |
-| E13 Automações da v1.1 (RF33, RF34) | A fazer (v1.1) | Recorrentes, resumo semanal e alertas; só depois do piloto. RF31 e RF35 saíram daqui para a E14 |
+| E13 Automações (RF33, RF34) | A fazer (**MVP** desde 16/12/2026, DD-53; era v1.1) | Recorrentes, resumo semanal e alertas, antes do piloto. O envio real fora da janela de 24 h depende da E10 (modelos da Meta). RF31 e RF35 saíram daqui para a E14 |
 | E14 Importações e XML de NF-e (RF35, RF31 manual) | **Feita**: E14a (04/12/2026), E14b (07/12/2026) e E14c (08/12/2026) (**MVP**; nova, 05/11/2026) | E14a: XML de NF-e pelo WhatsApp (tipo `document`, `/documento` no `pnpm dev:chat`, `registerNfeXml`, `ItemCategorizer`, migration 0028, DD-48, requisitos 1.25). E14b: planilha XLSX/CSV e relatório de vendas pela API e pelo WhatsApp (lote com prévia, mapeamento por IA, duplicidade, confirmação, desfazer em 30 dias), XML pelo painel, rotas `/api/imports*`, migration 0029; telas na F13. Tolerância zero (DD-10, DD-14). P18 e P19 abertas. E14c: leitor de OFX, extrato CSV do banco, conciliação exata e próxima com VALOR_A_REVISAR, duplicidade por FITID, receita do extrato sem taxa e migration 0030 (DD-50). |
 
 ### Requisitos por etapa
@@ -53,7 +53,7 @@ Cada etapa lista os RFs que entrega; as regras ficam em `requisitos.md`. Etapas 
 | E10 | RF11.R10, RF19 (`parar` e `voltar`), RF21 (cotas), RNF05, RNF06, RNF11, RNF12 | n/a |
 | E11 | RF04, RF05.R5 a R8, RF06 (permissões adicionais), RF07, RF08, RF09 (campos) | n/a |
 | E12 | RF20 (resumos fixos no MVP) | n/a |
-| E13 | RF33, RF34 (v1.1); RF32 (Fase 2) só listado | n/a |
+| E13 | RF33, RF34 (MVP desde 16/12/2026, DD-53); RF32 (Fase 2) só listado | **Sim**: RF33 e RF34 saem da v1.1 (DD-53) |
 | E14 | RF35, RF31 (envio manual de XML) | Nova (DD-10) |
 
 **Fechamento de etapa (sempre, antes de marcar "Feita"):**
@@ -72,7 +72,7 @@ Uma mensagem de WhatsApp (texto, depois áudio e foto) vira um ou mais lançamen
 
 **Dentro (MVP):** webhook, fila, identificação de usuário, extração por IA, gravação com versão e origem, confirmação, comandos (RF19), correção por reply, áudio, foto, evals, custo por tenant, limites de uso (RF21). Requisitos: RF11 a RF19 e RF21, mais RNF05, RNF07, RNF08, RNF11 e RNF12.
 
-**v1.1 (etapas E12 e E13):** relatórios pelo WhatsApp por hierarquia (RF20), captura de NF-e por e-mail (RF31), recorrentes (RF33), resumo semanal e alertas (RF34), importação (RF35). **Fase 2:** RF32 (certificado A1) e RF36 (contador). Open Finance fica fora.
+**Também no MVP (antecipados da v1.1):** resumos e consultas pelo WhatsApp (RF20, E12, DD-12), importação e XML enviado à mão (RF35 e RF31, E14, DD-10), recorrentes e resumo semanal e alertas (RF33 e RF34, E13, DD-53). O contador (RF36) também está no MVP (E11, F13). **v1.1:** o que a linha do RF20 em `requisitos.md` ainda deixa para a v1.1. **Fase 2:** RF32 (certificado A1). Open Finance fica fora.
 
 **Premissa atual:** dois bloqueios na Meta, ambos fora do código (detalhe em "Pendências da Meta", logo abaixo): **P1** mensagens reais não chegam ao nosso webhook (app em modo desenvolvimento) e **P2** o envio real está bloqueado (erro 130497). Tudo é construído com o envio atrás de uma interface e com fixtures no lugar do recebimento real; liga quando a Meta liberar. As etapas E4 a E9 não dependem de P1 nem de P2: durante todo o desenvolvimento o canal é testado pelo **chat de desenvolvimento no terminal** (D7, seção 3.6), e o WhatsApp real só é configurado no fim (E10).
 
@@ -371,11 +371,18 @@ Depende do desbloqueio da Meta (forma de pagamento, verificação da empresa, n�
 
 **Pronto quando:** cada papel recebe só o que a matriz permite, pelo `pnpm dev:chat`.
 
-### E13: Automações da v1.1 (RF33, RF34) — G (v1.1)
+### E13: Automações (RF33, RF34) — G (MVP desde 16/12/2026, DD-53)
 
-**Etapa nova, só listada.** Depois do piloto. RF31 (agora envio manual de XML) e RF35 saíram para a **E14**, no MVP. Cada requisito vira uma sub-etapa quando for priorizado:
-- RF33 lançamentos recorrentes (valor fixo lança sozinho; variável só aparece como "sem lançamento").
-- RF34 resumo semanal e alertas por exceção (modelos aprovados pela Meta, consentimento e `parar`).
+**Entrega os requisitos:** RF33 (critérios RF33.CA01 a CA03) e RF34 (critérios RF34.CA01 a CA04). Era v1.1; entrou no MVP pelo DD-53, antes do piloto. RF31 (agora envio manual de XML) e RF35 saíram daqui para a **E14**. Pode ser dividida em subetapas (E13a recorrentes, E13b resumo e alertas) no `/gerar-plano`.
+
+**Entregas**
+- RF33: recorrências FIXO e VARIAVEL; o FIXO lança sozinho no dia configurado, uma vez por mês, com Canal de Origem SISTEMA (R1 a R3, Obs4); o VARIAVEL só aparece como "sem lançamento" na DRE e no resumo (Obs3, RF28.R2); sugestão de recorrência no painel, nunca por mensagem (Obs2). Tabela `recurring_rules` em `arquitetura.md`. As telas ficam com o painel (F11 lista as telas de RF33 e RF34 junto da E13).
+- RF34: resumo semanal e alertas por exceção pelo WhatsApp, para o Dono e quem tem RECEBER_RESUMO_SEMANAL, com consentimento ativo e "parar" (R1, R2, Obs2, Obs3); modelos de utilidade aprovados pela Meta fora da janela de 24 h (Obs1, RNF08.R5). Tabela `notification_preferences` em `arquitetura.md`. O comando `parar` (RF19), hoje previsto na E10, entra aqui se a E10 ainda não tiver sido feita. Até a E10, o envio roda em modo log e pelo `pnpm dev:chat`.
+- Agendamento pela fila (pg-boss), idempotente por empresa e período (RF33.CA01: o processo rodar duas vezes não duplica).
+
+**Testes:** RF33.CA01 a CA03; RF34.CA01 a CA04 (números do resumo iguais aos do dashboard na mesma semana; gerente só com as próprias unidades e sem folha; "parar" respeitado); isolamento das tabelas novas (`tabela-nova.md`).
+
+**Pronto quando:** o aluguel FIXO aparece uma única vez no dia 5 mesmo com o job rodando duas vezes, e o dono recebe pelo `pnpm dev:chat` (modo log) um resumo semanal com os mesmos números do dashboard.
 
 Fora desta etapa, na **Fase 2**: RF32 (SEFAZ com certificado A1, só após validar P11). O acesso do contador (RF36) foi antecipado para o MVP (E11 e F13).
 
@@ -418,11 +425,11 @@ Os requisitos transversais estão em `requisitos.md`; aqui só a relação com a
 E1 ─► E2 ─► E3 ─► E4 ─► E5 ─► E6 ─► E7 ─► E8 (contínuo)
                             │     └──────────► E9 ─► E10
                             └─► E11 (feita; a E7 foi feita antes, ver DE-17)
-                                         E10 ─► (piloto) ─► E12, E13 (v1.1)
+                                         E12 (feita), E13 (MVP), E14 (feita), E10 ─► (piloto)
 ```
 
 - A E7 foi feita antes da E11: o que dependia das unidades de acesso (`trocar unidade`, `trocar empresa`, empresa citada no texto) ficou para a E11 (DE-17). Ao fazer a E11, revisar o fluxo de lançamento para usar a lista de unidades, os sinais de revisão e as permissões novas.
-- E12 e E13 são da v1.1; os resumos predefinidos da E12 podem ser antecipados (P10).
+- E12 (feita) e E13 são do MVP (DD-12, DD-53). A E13 pode ser feita antes da E10 pelo `pnpm dev:chat` e pelo envio em modo log; o envio real do resumo e dos alertas fora da janela de 24 h só funciona depois da E10 (modelos aprovados pela Meta).
 - Pendências P01 a P11 não bloqueiam nenhuma etapa (DN-11).
 - E1 e E2 não dependem de nada externo.
 - E3 e E4 dependem só do túnel e do app da Meta, que já existem. O teste com mensagem real da E3 depende de P1 (app publicado) e não bloqueia a E4.

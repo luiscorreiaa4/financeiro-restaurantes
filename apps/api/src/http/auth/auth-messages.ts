@@ -14,6 +14,14 @@ const MESSAGES: Record<string, string> = {
   NO_ACTIVE_UNIT:
     "Sua empresa está sem unidade ativa. Peça ao dono da empresa para reativar uma unidade.",
   INVALID_TOKEN: "Link inválido ou expirado. Peça um novo.",
+  // Segundo fator (RF38.Obs1).
+  TWO_FACTOR_NOT_ALLOWED: "O segundo fator não pode ser ativado nem conferido nesta conta agora.",
+  TOTP_NOT_ENABLED: "O segundo fator ainda não foi ativado nesta conta.",
+  INVALID_CODE: "Código incorreto. Confira o app autenticador e tente de novo.",
+  INVALID_BACKUP_CODE: "Código de reserva incorreto ou já usado.",
+  TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE: "Muitos códigos errados. Entre de novo com a senha.",
+  ACCOUNT_TEMPORARILY_LOCKED: "Muitos códigos errados. Aguarde 15 minutos e entre de novo.",
+  INVALID_TWO_FACTOR_COOKIE: "O tempo para confirmar o código acabou. Entre de novo com a senha.",
   PASSWORD_TOO_SHORT: "A senha precisa ter pelo menos 8 caracteres.",
   PASSWORD_TOO_LONG: "A senha pode ter no máximo 64 caracteres.",
   PASSWORD_NEEDS_LETTER_AND_DIGIT: "A senha precisa ter letras e números.",

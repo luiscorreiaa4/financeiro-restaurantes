@@ -41,7 +41,7 @@ Premissas 🧭: cada mensagem recebida gera uma resposta (a confirmação, RF16,
 
 Os planos de R$ 99 a R$ 199 são a faixa provisória do P03. Os valores acima **não incluem a IA** (cerca de US$ 0,0004 por mensagem de texto, mais a transcrição).
 
-**Mensagens proativas** (resumos e alertas da v1.1, RF34, fora da janela): US$ 0,0118 cada (Meta mais Twilio). Quatro por mês dão cerca de US$ 0,05 por restaurante. Irrelevante.
+**Mensagens proativas** (resumos e alertas do RF34, no MVP desde o DD-53, fora da janela): US$ 0,0118 cada (Meta mais Twilio). Quatro por mês dão cerca de US$ 0,05 por restaurante. Irrelevante.
 
 ### Leitura
 

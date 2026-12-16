@@ -69,3 +69,16 @@ export function formatBRL(amount: Money): string {
   const rest = (cents % 100n).toString().padStart(2, "0");
   return `R$ ${reais},${rest}`;
 }
+
+/** "US$ 0,0150": custo de IA em micro-dólar inteiro (1 US$ = 1.000.000), meio para cima. */
+export function formatUsdMicros(micros: number, decimals: 2 | 4): string {
+  if (!Number.isSafeInteger(micros) || micros < 0) {
+    throw new RangeError("micro-dólares devem ser inteiro seguro e não negativo");
+  }
+  const step = 10n ** BigInt(6 - decimals);
+  const scale = 10n ** BigInt(decimals);
+  const units = (BigInt(micros) + step / 2n) / step;
+  const whole = (units / scale).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const fraction = (units % scale).toString().padStart(decimals, "0");
+  return `US$ ${whole},${fraction}`;
+}

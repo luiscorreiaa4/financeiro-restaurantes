@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { type FullMe, type Me, meSchema, type RestrictedMe } from "@/lib/api/me-contract";
 import { parseWebEnv } from "@/lib/env";
@@ -39,17 +39,31 @@ export async function requireSessionOrRedirect(deps: SessionDeps): Promise<Me> {
   return session;
 }
 
-/** Páginas do grupo `(app)`: só acesso completo. Restrito vai a `/acesso-restrito`. */
+/** Páginas do grupo `(app)`: só acesso completo. Restrito e equipe sem empresa têm a sua rota. */
 export async function requireFullSessionOrRedirect(deps: SessionDeps): Promise<FullMe> {
   const session = await requireSessionOrRedirect(deps);
   if (session.access === "restricted") return deps.redirect("/acesso-restrito");
+  if (session.access === "internal") return deps.redirect("/interno");
   return session;
 }
 
-/** Área restrita: só acesso restrito. Completo vai a `/`. */
+/** Área restrita: só acesso restrito. Completo vai a `/` e a equipe sem empresa a `/interno`. */
 export async function requireRestrictedSessionOrRedirect(deps: SessionDeps): Promise<RestrictedMe> {
   const session = await requireSessionOrRedirect(deps);
   if (session.access === "full") return deps.redirect("/");
+  if (session.access === "internal") return deps.redirect("/interno");
+  return session;
+}
+
+/**
+ * `/interno`: qualquer sessão de quem é da equipe (C21). Para os outros a página não existe. O
+ * segundo fator é cobrado pela API (`/api/internal/*`).
+ */
+export async function requireStaffSessionOrRedirect(
+  deps: SessionDeps & { notFound: () => never },
+): Promise<Me> {
+  const session = await requireSessionOrRedirect(deps);
+  if (!session.internalStaff) return deps.notFound();
   return session;
 }
 
@@ -67,18 +81,28 @@ export const currentSession = cache(async (): Promise<Me | null> => {
 });
 
 // `cache()` do React vale por requisição: layout e páginas dividem uma só leitura de /api/me.
-/** null → /login; restrito → /acesso-restrito. */
+/** null → /login; restrito → /acesso-restrito; equipe sem empresa → /interno. */
 export const requireCurrentSession = cache(async (): Promise<FullMe> => {
   const session = await currentSession();
   if (!session) redirect("/login");
   if (session.access === "restricted") redirect("/acesso-restrito");
+  if (session.access === "internal") redirect("/interno");
   return session;
 });
 
-/** null → /login; completo → /. */
+/** null → /login; completo → /; equipe sem empresa → /interno. */
 export const requireRestrictedSession = cache(async (): Promise<RestrictedMe> => {
   const session = await currentSession();
   if (!session) redirect("/login");
   if (session.access === "full") redirect("/");
+  if (session.access === "internal") redirect("/interno");
+  return session;
+});
+
+/** null → /login; fora da equipe → página não encontrada. */
+export const requireStaffSession = cache(async (): Promise<Me> => {
+  const session = await currentSession();
+  if (!session) redirect("/login");
+  if (!session.internalStaff) notFound();
   return session;
 });

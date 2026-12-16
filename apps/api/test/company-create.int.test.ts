@@ -59,8 +59,9 @@ beforeAll(async () => {
       trustedOrigins: [ORIGIN],
       secureCookies: true,
       background: tasks,
+      internalStaff: new Set(),
     }),
-    { store, clock, background: tasks },
+    { store, clock, background: tasks, internalStaff: new Set() },
   );
   const repo = createSignupRepo(authDb);
   const checkSession = createCheckSession({ gateway, access: store, clock });
@@ -79,6 +80,8 @@ beforeAll(async () => {
         access: createPanelAccessStore(authDb, createDatabase(appPool)),
         appDb: createDatabase(appPool),
         secure: true,
+        gateway,
+        internalStaff: new Set(),
       },
       signup: {
         secure: true,

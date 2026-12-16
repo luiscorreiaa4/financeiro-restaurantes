@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { meSchema } from "@/lib/api/me-contract";
-import { meFixture, restrictedMeFixture } from "@/lib/api/me-fixture";
+import { meFixture, restrictedMeFixture, staffMeFixture } from "@/lib/api/me-fixture";
 import {
   getSession,
   requireFullSessionOrRedirect,
   requireRestrictedSessionOrRedirect,
   requireSessionOrRedirect,
+  requireStaffSessionOrRedirect,
 } from "./session";
 
 const base = "http://api.local";
@@ -204,5 +205,61 @@ describe("sessão no servidor", () => {
 
       expect(session.reason).toBe("no_membership");
     });
+  });
+});
+
+describe("equipe do produto (F10a, C21)", () => {
+  const redirect = (path: string): never => {
+    throw new Error(`REDIRECT:${path}`);
+  };
+  const notFound = (): never => {
+    throw new Error("NOT_FOUND");
+  };
+  const deps = (body: unknown) => ({
+    baseUrl: base,
+    cookieHeader: "a=b",
+    fetch: async () => json(body),
+    redirect,
+    notFound,
+  });
+
+  it("getSession lê a sessão internal", async () => {
+    await expect(getSession(deps(staffMeFixture()))).resolves.toEqual(staffMeFixture());
+  });
+
+  it("sem internalStaff o corpo é recusado", async () => {
+    const { internalStaff: _a, ...full } = meFixture();
+    const { internalStaff: _b, ...restricted } = restrictedMeFixture();
+
+    expect(meSchema.safeParse(full).success).toBe(false);
+    expect(meSchema.safeParse(restricted).success).toBe(false);
+  });
+
+  it("internal vai a /interno tanto no grupo (app) quanto na área restrita", async () => {
+    await expect(requireFullSessionOrRedirect(deps(staffMeFixture()))).rejects.toThrow(
+      "REDIRECT:/interno",
+    );
+    await expect(requireRestrictedSessionOrRedirect(deps(staffMeFixture()))).rejects.toThrow(
+      "REDIRECT:/interno",
+    );
+  });
+
+  it("/interno abre para a equipe, com ou sem empresa", async () => {
+    for (const body of [
+      staffMeFixture(),
+      meFixture({ internalStaff: true }),
+      restrictedMeFixture({ internalStaff: true }),
+    ]) {
+      await expect(requireStaffSessionOrRedirect(deps(body))).resolves.toEqual(body);
+    }
+  });
+
+  it("/interno: fora da lista é página não encontrada; sem sessão vai a /login", async () => {
+    for (const body of [meFixture(), restrictedMeFixture()]) {
+      await expect(requireStaffSessionOrRedirect(deps(body))).rejects.toThrow("NOT_FOUND");
+    }
+    await expect(
+      requireStaffSessionOrRedirect({ ...deps(meFixture()), cookieHeader: "" }),
+    ).rejects.toThrow("REDIRECT:/login");
   });
 });

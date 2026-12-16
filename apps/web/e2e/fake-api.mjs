@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { answerEntries, resetEntries } from "./fake-entries.mjs";
 import { answerExports, resetExports } from "./fake-exports.mjs";
 import { answerImports, lastUploadBytes, resetImports } from "./fake-imports.mjs";
+import { answerInternal } from "./fake-internal.mjs";
 import { answerReports } from "./fake-reports.mjs";
 import { answerSettings, createdUnits, resetSettings, taxConfigFor } from "./fake-settings.mjs";
 
@@ -15,6 +16,10 @@ const FIXED_OTP = "123456";
 const FIXED_PASSWORD = "demo12345";
 // E-mail de gerente sem unidade ativa: o login recusa com NO_ACTIVE_UNIT depois da credencial certa.
 const NO_UNIT_EMAIL = "gerente-sem-unidade@exemplo.com";
+// Equipe com segundo fator (F10a): a senha certa pede o código em vez de abrir a sessão.
+const TWO_FACTOR_EMAIL = "equipe@exemplo.com";
+const BACKUP_CODE = "abcde-12345";
+const CHALLENGE_COOKIE = "better-auth.two_factor";
 // Token do link de recuperação (RF03, DD-27): o único que a API falsa aceita; qualquer outro é inválido.
 const VALID_RESET_TOKEN = "link-valido-123";
 
@@ -279,29 +284,31 @@ function restrictedReason(req) {
   return null;
 }
 
-// Rotas de tenant e de perfil recusam a sessão restrita com 401 (RNF02).
+// Equipe do produto (F10a, C7/C21): `interno` não tem empresa; `equipe` é o dono que também é da
+// equipe. Mesmo sufixo de isolamento das restritas.
+function isPersona(req, persona) {
+  const value = sessionValue(req) ?? "";
+  const prefix = `${SESSION_VALUE}-${persona}`;
+  return value === prefix || value.startsWith(`${prefix}-`);
+}
+
+// Rotas de tenant e de perfil recusam a sessão restrita e a interna com 401 (RNF02).
 function hasFullSession(req) {
-  return hasSession(req) && restrictedReason(req) === null;
+  return hasSession(req) && restrictedReason(req) === null && !isPersona(req, "interno");
 }
 
 function meBody(req) {
   const profile = profileOf(req);
+  const who = { userId: "u-1", name: profile.name, email: profile.email };
+  if (isPersona(req, "interno")) return { access: "internal", ...who, internalStaff: true };
+  const internalStaff = isPersona(req, "equipe");
   const reason = restrictedReason(req);
-  if (reason) {
-    return {
-      access: "restricted",
-      reason,
-      userId: "u-1",
-      name: profile.name,
-      email: profile.email,
-    };
-  }
+  if (reason) return { access: "restricted", reason, ...who, internalStaff };
   const { company, unitId, source, companies } = resolveContext(req);
   return {
     access: "full",
-    userId: "u-1",
-    name: profile.name,
-    email: profile.email,
+    ...who,
+    internalStaff,
     companies: companies.map((c) => ({
       tenantId: c.tenantId,
       name: c.name,
@@ -513,12 +520,57 @@ createServer(async (req, res) => {
     if (acceptedPasswords.has(body.password) && body.email === NO_UNIT_EMAIL) {
       return send(res, 403, { code: "NO_ACTIVE_UNIT" });
     }
+    if (body.password === FIXED_PASSWORD && body.email === TWO_FACTOR_EMAIL) {
+      return send(
+        res,
+        200,
+        { twoFactorRedirect: true, twoFactorMethods: ["totp"] },
+        { "set-cookie": `${CHALLENGE_COOKIE}=desafio; Path=/; HttpOnly; SameSite=Lax` },
+      );
+    }
     return acceptedPasswords.has(body.password)
       ? send(res, 200, { token: "t", user: {} }, login)
       : send(res, 401, {
           code: "INVALID_EMAIL_OR_PASSWORD",
           message: "E-mail ou senha incorretos.",
         });
+  }
+
+  // Segundo passo (F10a): só com o cookie do desafio; a sessão que nasce é a da equipe sem empresa.
+  const isTotp = url === "/api/auth/two-factor/verify-totp";
+  if (method === "POST" && (isTotp || url === "/api/auth/two-factor/verify-backup-code")) {
+    const body = await readJson(req);
+    // Como a API real, todo erro vem com `code` e `message` (a tela usa o texto dela, não este).
+    const refuse = (code) => send(res, 401, { code, message: "Erro da API falsa." });
+    if (cookieValue(req, CHALLENGE_COOKIE) === null) return refuse("INVALID_TWO_FACTOR_COOKIE");
+    if (body.code !== (isTotp ? FIXED_OTP : BACKUP_CODE)) {
+      return refuse(isTotp ? "INVALID_CODE" : "INVALID_BACKUP_CODE");
+    }
+    return send(
+      res,
+      200,
+      { token: "t", user: {} },
+      {
+        "set-cookie": [
+          `${SESSION_COOKIE}=${SESSION_VALUE}-interno; Path=/; HttpOnly; SameSite=Lax`,
+          `${CHALLENGE_COOKIE}=; Path=/; Max-Age=0; HttpOnly`,
+          EXPIRE_CTX,
+        ],
+      },
+    );
+  }
+
+  // Painel interno (F10a): `equipe-sem2fa` é da equipe mas entrou sem o código do app.
+  if (method === "GET" && url.startsWith("/api/internal/")) {
+    if (!hasSession(req)) return send(res, 401, UNAUTHORIZED);
+    const staff = isPersona(req, "interno") || isPersona(req, "equipe");
+    const actor = !staff
+      ? "outsider"
+      : isPersona(req, "equipe-sem2fa")
+        ? "no_second_factor"
+        : "staff";
+    const answer = answerInternal(url, actor);
+    return send(res, answer.status, answer.body);
   }
 
   if (method === "POST" && url === "/api/auth/sign-out") {

@@ -1,5 +1,5 @@
 import { foreignKey, index, integer, jsonb, pgTable, text, uuid } from "drizzle-orm/pg-core";
-import { appendOnly, cents, createdAt, primaryId } from "./_shared";
+import { appendOnly, cents, createdAt, internalCanRead, primaryId } from "./_shared";
 import { inboundMessages } from "./messages";
 import { tenantId, users } from "./tenants";
 
@@ -29,6 +29,7 @@ export const aiUsage = pgTable(
     }),
     index("ai_usage_tenant_created_idx").on(t.tenantId, t.createdAt),
     ...appendOnly("ai_usage"),
+    internalCanRead("ai_usage"),
   ],
 );
 

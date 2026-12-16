@@ -1,4 +1,4 @@
-import type { FullMe, RestrictedMe } from "./me-contract";
+import type { FullMe, RestrictedMe, StaffMe } from "./me-contract";
 
 const TENANT = "0190a000-0000-7000-8000-000000000001";
 const UNIT = "0190a000-0000-7000-8000-0000000000a1";
@@ -10,6 +10,7 @@ export function meFixture(overrides: Partial<FullMe> = {}): FullMe {
     userId: "u1",
     name: "Dono",
     email: "dono@demo.dev",
+    internalStaff: false,
     companies: [
       {
         tenantId: TENANT,
@@ -43,6 +44,19 @@ export function restrictedMeFixture(overrides: Partial<RestrictedMe> = {}): Rest
     userId: "u1",
     name: "Dono",
     email: "dono@demo.dev",
+    internalStaff: false,
+    ...overrides,
+  };
+}
+
+/** Fixture de `/api/me` da equipe sem empresa que sirva ao painel (C7). */
+export function staffMeFixture(overrides: Partial<StaffMe> = {}): StaffMe {
+  return {
+    access: "internal",
+    userId: "u1",
+    name: "Equipe",
+    email: "equipe@demo.dev",
+    internalStaff: true,
     ...overrides,
   };
 }

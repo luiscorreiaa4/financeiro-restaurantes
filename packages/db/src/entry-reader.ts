@@ -118,7 +118,7 @@ function isBusinessDate(value: string): boolean {
   return YEAR_OK.test(value) && businessDateSchema.safeParse(value).success;
 }
 
-function isCreatedAtText(value: string): boolean {
+export function isCreatedAtText(value: string): boolean {
   const match = CREATED_AT_VALUE.exec(value);
   return match !== null && isBusinessDate(match[1] ?? "");
 }

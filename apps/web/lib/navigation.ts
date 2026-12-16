@@ -5,6 +5,8 @@ export type NavItem = {
   readonly href: string;
   readonly label: string;
   readonly action?: Action;
+  /** Só para a equipe do produto (`internalStaff` do `/api/me`), não é permissão do vínculo. */
+  readonly staffOnly?: boolean;
 };
 
 export const NAV_ITEMS: readonly NavItem[] = [
@@ -16,11 +18,18 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/configuracoes", label: "Configurações", action: "catalog:view" },
   // F1b: o usuário logado vira Dono de uma empresa nova (POST /api/companies).
   { href: "/nova-empresa", label: "Criar outra empresa" },
+  // F10a (C21): quem é da equipe e também tem empresa sai do painel normal por aqui.
+  { href: "/interno", label: "Painel interno", staffOnly: true },
 ];
 
-/** Itens do menu que o usuário pode ver, a partir de `allowedActions` do contexto. */
-export function visibleNavItems(allowedActions: readonly string[]): readonly NavItem[] {
+/** Itens do menu que o usuário pode ver: `allowedActions` do contexto e `internalStaff`. */
+export function visibleNavItems(
+  allowedActions: readonly string[],
+  internalStaff = false,
+): readonly NavItem[] {
   return NAV_ITEMS.filter(
-    (item) => item.action === undefined || allowedActions.includes(item.action),
+    (item) =>
+      (item.action === undefined || allowedActions.includes(item.action)) &&
+      (!item.staffOnly || internalStaff),
   );
 }

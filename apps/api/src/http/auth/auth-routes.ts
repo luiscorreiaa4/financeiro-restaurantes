@@ -23,11 +23,20 @@ const ALLOWED_PATHS = new Set([
   "/api/auth/sign-in/email-otp",
   "/api/auth/email-otp/send-verification-otp",
   "/api/auth/sign-out",
+  // Segundo fator da equipe (RF38.Obs1). Desativar, gerar códigos e reler o segredo: só script.
+  "/api/auth/two-factor/enable",
+  "/api/auth/two-factor/verify-totp",
+  "/api/auth/two-factor/verify-backup-code",
 ]);
 
 /** Entrar (2xx) e sair (qualquer status) apagam o cookie de contexto do painel (`fr_ctx`). */
 const SIGN_OUT = "/api/auth/sign-out";
-const EXPIRES_CONTEXT = new Set(["/api/auth/sign-in/email", "/api/auth/sign-in/email-otp"]);
+const EXPIRES_CONTEXT = new Set([
+  "/api/auth/sign-in/email",
+  "/api/auth/sign-in/email-otp",
+  "/api/auth/two-factor/verify-totp",
+  "/api/auth/two-factor/verify-backup-code",
+]);
 
 /** Prefixo dos cabeçalhos que só os ganchos do Better Auth usam (ver infra/auth). */
 const INTERNAL_HEADER_PREFIX = "x-auth-internal-";

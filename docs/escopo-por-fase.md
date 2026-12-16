@@ -6,7 +6,7 @@
 
 Legenda: `[x]` feito · `[~]` feito em parte (a nota diz o que falta) · `[ ]` a fazer. Fases: **MVP** (primeira versão, usada no piloto), **v1.1** (logo depois), **Fase 2** (depende de validação ou integração externa). Etapas: E = canal WhatsApp, F = painel.
 
-Atualizado em 05/11/2026 (reunião de descoberta: decisões DD-01 a DD-16 em [`decisoes.md`](decisoes.md); o MVP ganhou data de pagamento, contador multicliente, imposto estimado, importação de OFX e planilha, XML manual de NF-e, DRE na tela e resumos fixos pelo WhatsApp).
+Atualizado em 16/12/2026 (DD-53: F11 e E13 entram no MVP, com o PDF do fechamento mensal, as perguntas em linguagem natural no painel, os lançamentos recorrentes e o resumo semanal com alertas). Antes, em 05/11/2026 (reunião de descoberta: decisões DD-01 a DD-16 em [`decisoes.md`](decisoes.md); o MVP ganhou data de pagamento, contador multicliente, imposto estimado, importação de OFX e planilha, XML manual de NF-e, DRE na tela e resumos fixos pelo WhatsApp).
 
 ## Fundação (Fase 0)
 
@@ -47,13 +47,15 @@ Atualizado em 05/11/2026 (reunião de descoberta: decisões DD-01 a DD-16 em [`d
 - [x] **RF17** Correção por resposta (reply): E7
 - [x] **RF18** Desfazer lançamento: E7
 - [~] **RF19** Comandos, ajuda, suporte e fora do escopo: `ajuda`, tipo não suportado e recusa de remetente existem (E5); `cancelar` e `suporte` (E7); `trocar unidade` e `trocar empresa` vieram na E11 (DE-25); faltam `parar` e `voltar` (E10) **[PROVISÓRIO – P08]**
-- [~] **RF21** Limites de uso: mídia, mensagens por hora e por dia existem (E9); a cota mensal de consultas existe desde a E12a (300 por mês, aviso de 80% no painel pendente, F9 ou F10); falta o alerta de custo (E10) **[PROVISÓRIO – P03]**
+- [~] **RF21** Limites de uso: mídia, mensagens por hora e por dia existem (E9); a cota mensal de consultas existe desde a E12a (300 por mês, aviso de 80% no painel pendente, F9 ou F10); o alerta de custo à equipe existe desde a F10a (16/12/2026) **[PROVISÓRIO – P03, P20]**
 - [~] **RNF07** Evals da IA: 39 casos e baseline (E8); faltam casos reais e rodar no CI
 - [x] Chat de desenvolvimento no terminal (`pnpm dev:chat`): texto, `/como`, `/reply`, `/custo`, `/audio`, `/foto` e `/sair`
 
 - [~] **RF20** Consultas pelo WhatsApp, por hierarquia: atalhos fixos sem IA e pergunta livre. **E12a feita (02/12/2026):** atalhos, RESUMO e MEUS_LANCAMENTOS; **E12b:** as outras seis consultas (DD-12, DD-45)
 - [x] **RF31 (envio manual de XML)** XML da NF-e pelo painel e pelo WhatsApp, sem captura por e-mail (E14, F13, DD-10) **[PROVISÓRIO – P18]** Processamento feito na E14 (08/12/2026); as telas são da F13.
 - [x] **RF35** Importação de planilhas, extratos OFX e relatórios de vendas, tolerância zero de centavo, antecipada da v1.1 (E14, F13) Processamento feito na E14 (08/12/2026); as telas são da F13.
+- [ ] **RF33** Lançamentos recorrentes: E13 (MVP desde 16/12/2026, DD-53; era v1.1)
+- [ ] **RF34** Resumo semanal e alertas por exceção: E13 (MVP desde 16/12/2026, DD-53; era v1.1)
 
 ### Painel
 
@@ -63,7 +65,9 @@ Atualizado em 05/11/2026 (reunião de descoberta: decisões DD-01 a DD-16 em [`d
 - [x] **RF25** Ver origem e histórico de versões: F3 (parcial: texto, transcrição e chave de acesso). Áudio e imagem da origem ficam para a E10 (pendência F3-1, DD-36)
 - [x] **RF26** Lançamento manual no painel: F3c feita em 16/11/2026 (MVP desde 16/11/2026, DD-37; era v1.1)
 - [ ] **RF27** Dashboard (indicadores e gráficos): F4. Inclui ticket médio, ponto de equilíbrio e imposto estimado (DD-13)
-- [x] **RF28 (tela)** DRE gerencial na tela, antecipada da v1.1; o PDF fica na v1.1: F12a (14/12/2026)
+- [x] **RF28 (tela)** DRE gerencial na tela, antecipada da v1.1: F12a (14/12/2026)
+- [ ] **RF28 (PDF)** Fechamento mensal em PDF: F11 (MVP desde 16/12/2026, DD-53; era v1.1)
+- [ ] **RF30** Perguntas em linguagem natural sobre os dados (painel): F11 (MVP desde 16/12/2026, DD-53; era v1.1)
 - [x] **RF39** Imposto estimado por regime, opcional, todos os regimes, regras por vigência: F12 (14/12/2026) **[PROVISÓRIO – P16, P17]**
 - [ ] **RF29** Exportação em XLSX e CSV: F5
 - [ ] **RNF10** Layout responsivo e manifest PWA: F7
@@ -71,7 +75,7 @@ Atualizado em 05/11/2026 (reunião de descoberta: decisões DD-01 a DD-16 em [`d
 ### Assinatura e operação
 
 - [ ] **RF37** Assinatura, plano, período de teste e encerramento da conta: F9 **[PROVISÓRIO – P03]**
-- [ ] **RF38** Painel interno de operação (custo de IA por empresa, saúde da fila, suporte): F10
+- [~] **RF38** Painel interno de operação (custo de IA por empresa, saúde da fila, suporte): F10a feita (16/12/2026: acesso com segundo fator, contas, custo, saúde e alertas); ações de suporte na F10b **[PROVISÓRIO – P20]**
 
 ### Pronto para piloto (transversal)
 
@@ -83,10 +87,6 @@ Atualizado em 05/11/2026 (reunião de descoberta: decisões DD-01 a DD-16 em [`d
 
 ## v1.1
 
-- [ ] **RF28** Fechamento mensal em PDF (a DRE na tela já está no MVP)
-- [ ] **RF30** Perguntas em linguagem natural sobre os dados (painel)
-- [ ] **RF33** Lançamentos recorrentes: E13
-- [ ] **RF34** Resumo semanal e alertas por exceção: E13
 - [ ] Contas a pagar e fluxo de caixa, usando a data de pagamento (DD-02)
 - [ ] Resumo por empresa na tela inicial do contador (RF36.R4)
 - [ ] Pacote mensal para o contador (RF29.Obs2)
@@ -109,4 +109,4 @@ Antes dos requisitos, o trabalho era dividido em fases numeradas. A tabela liga 
 | 2 | WhatsApp: recebimento e texto | E3 a E8 (feitas) |
 | 3 | Áudio e foto | E9 (feita, sem teste com mídia real) |
 | 4 | Painel web | F0 a F8 |
-| 5 | Pronto para piloto | E10, E12 (resumos), E14, F8, F9, F10, F12, F13 |
+| 5 | Pronto para piloto | E10, E12 (resumos), E13, E14, F8, F9, F10, F11, F12, F13 |

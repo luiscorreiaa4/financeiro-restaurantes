@@ -23,6 +23,7 @@ import {
   authRole,
   createdAt,
   ingestCanRead,
+  internalCanRead,
   oneOf,
   primaryId,
   tenantIsolation,
@@ -69,6 +70,7 @@ export const units = pgTable(
     unique("units_tenant_name_unique").on(t.tenantId, t.name),
     tenantIsolation("units"),
     ingestCanRead("units"),
+    internalCanRead("units"),
     authCanInsert("units"),
     // Contexto do painel (DD-31): só id, tenant_id e status (GRANT de colunas na migration 0017).
     pgPolicy("units_auth_select", { for: "select", to: authRole, using: sql`true` }),
@@ -136,6 +138,7 @@ export const memberships = pgTable(
     ),
     tenantIsolation("memberships"),
     ingestCanRead("memberships"),
+    internalCanRead("memberships"),
     authCanInsert("memberships"),
     // O envio do código confere se há vínculo ativo (RF02.R1); só leitura.
     pgPolicy("memberships_auth_select", { for: "select", to: authRole, using: sql`true` }),

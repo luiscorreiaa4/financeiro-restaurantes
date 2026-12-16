@@ -2,7 +2,9 @@
 
 > **Papel deste documento:** diz **o quê** o produto faz e quais são as regras de negócio. É a **fonte única** das regras. O porquê das escolhas fica em [`decisoes.md`](decisoes.md); o como (técnica) em [`arquitetura.md`](arquitetura.md); a ordem de execução nos planos de desenvolvimento.
 
-- **Versão:** 1.30 (14/12/2026). F12b, DD-52 (decisões de execução): RF39.R2 com a janela da vigência (até 12 meses à frente) e o liga/desliga na configuração mais recente.
+- **Versão:** 1.32 (16/12/2026). DD-54 (painel interno): RF38.R3 com revogação, motivo, sem categoria sensível e lista de acessos para o Dono; RF38.Obs1 com app autenticador e sessão de 12 h; limites de custo em RF21.R4 e RNF08.R2 (P20); RF01.R14 com o cadastro dos códigos; RF03.Obs2 com o código no e-mail novo; duas linhas na matriz 2.3; pendência P20.
+- **Versão anterior:** 1.31 (16/12/2026). DD-53: RF28 (PDF do fechamento mensal), RF30, RF33 e RF34 passam da v1.1 para o MVP; ator Sistema (recorrências e resumos) no MVP.
+- **Versão anterior:** 1.30 (14/12/2026). F12b, DD-52 (decisões de execução): RF39.R2 com a janela da vigência (até 12 meses à frente) e o liga/desliga na configuração mais recente.
 - **Versão anterior:** 1.29 (14/12/2026). F12, DD-52: DRE na tela com linha estimada, sublinhas das deduções e recorrentes pelo histórico (RF28.R2, CA02, Obs3), RF27.R3 sem a proposta da P05, "Configurar imposto estimado" só do Dono na matriz 2.3, RF39.R3 (RBT12 pelo histórico, valor informado como reserva) e RF39.R6 (aba do XLSX).
 - **Versão anterior:** 1.28 (10/12/2026). DD-51: ativação pelo painel, reativação do contador (RF05.R8, RF36.Obs3).
 - **Versão anterior:** 1.27 (08/12/2026). Extrato e conciliação (E14c): RF35.Obs5 (vários candidatos) e Obs9 (receita do extrato sem taxa, troca de tipo para extrato), DD-50.
@@ -220,7 +222,7 @@ Decisões tomadas com os sócios durante a elaboração deste documento e que co
 | **Lançador** | Compras, caixa, cozinha. Lança pelo WhatsApp e corrige só o que lançou. | WhatsApp (painel opcional) | MVP |
 | **Contador** | Contador do restaurante. Leitura e exportação em todas as unidades, de várias empresas clientes (multicliente). Vê folha de pagamento (DD-04). | Painel | MVP |
 | **Administrador interno** | Equipe do produto. Opera o painel interno, sem acesso ao conteúdo financeiro sem autorização. | Painel interno | MVP |
-| **Sistema** | Processos automáticos: recorrências, captura de notas, resumos. | — | v1.1 |
+| **Sistema** | Processos automáticos: recorrências, captura de notas, resumos. | — | MVP (recorrências, resumo semanal e alertas, DD-53) |
 
 ## 2.2 Canais do produto
 
@@ -256,6 +258,8 @@ Referência para o RF06 e para os testes de permissão. Valores entre papéis po
 | Configurar captura de notas e certificado | Sim | Não | Não | Não |
 | Configurar imposto estimado (RF39) | Sim | Não | Não | Não |
 | Assinatura, plano e encerramento | Sim | Não | Não | Não |
+| Autorizar acesso do suporte (RF38.R3) | Sim | Não | Não | Não |
+| Ver cota de consultas (RF21.Obs1) | Sim | Não | Não | Não |
 
 ¹ Com a permissão CONSULTAR_RELATORIOS_WHATSAPP, o Lançador recebe os relatórios das suas unidades, sem folha. "Suas unidades" = Unidades de Acesso do colaborador (RF05). Categorias sensíveis seguem o RF06, regra 3, em todas as linhas.
 
@@ -292,13 +296,13 @@ Referência para o RF06 e para os testes de permissão. Valores entre papéis po
 | [RF25](#rf25--ver-origem-e-histórico-de-versões) | Ver Origem e Histórico de Versões | Painel | Essencial | MVP |
 | [RF26](#rf26--lançamento-manual-no-painel) | Lançamento Manual no Painel | Painel | Essencial | MVP |
 | [RF27](#rf27--dashboard-indicadores-e-gráficos) | Dashboard (indicadores e gráficos) | Painel | Essencial | MVP |
-| [RF28](#rf28--dre-gerencial-e-fechamento-mensal-pdf) | DRE Gerencial e Fechamento Mensal (PDF) | Relatórios | Importante | MVP (tela) e v1.1 (PDF) |
+| [RF28](#rf28--dre-gerencial-e-fechamento-mensal-pdf) | DRE Gerencial e Fechamento Mensal (PDF) | Relatórios | Importante | MVP (tela e PDF, DD-53) |
 | [RF29](#rf29--exportação-de-dados-excel-e-csv) | Exportação de Dados (Excel e CSV) | Relatórios | Essencial | MVP |
-| [RF30](#rf30--perguntas-em-linguagem-natural-sobre-os-dados-painel) | Perguntas em Linguagem Natural sobre os Dados (painel) | Relatórios | Importante | v1.1 |
+| [RF30](#rf30--perguntas-em-linguagem-natural-sobre-os-dados-painel) | Perguntas em Linguagem Natural sobre os Dados (painel) | Relatórios | Importante | MVP (DD-53) |
 | [RF31](#rf31--captura-automática-de-notas-fiscais-por-e-mail) | Captura Automática de Notas Fiscais por E-mail (reformulado: envio manual do XML) | Automações e integrações | Importante | MVP |
 | [RF32](#rf32--captura-de-nf-e-pela-sefaz-com-certificado-digital) | Captura de NF-e pela SEFAZ com Certificado Digital | Automações e integrações | Desejável | Fase 2 |
-| [RF33](#rf33--lançamentos-recorrentes) | Lançamentos Recorrentes | Automações e integrações | Importante | v1.1 |
-| [RF34](#rf34--resumo-semanal-e-alertas-por-exceção) | Resumo Semanal e Alertas por Exceção | Automações e integrações | Importante | v1.1 |
+| [RF33](#rf33--lançamentos-recorrentes) | Lançamentos Recorrentes | Automações e integrações | Importante | MVP (DD-53) |
+| [RF34](#rf34--resumo-semanal-e-alertas-por-exceção) | Resumo Semanal e Alertas por Exceção | Automações e integrações | Importante | MVP (DD-53) |
 | [RF35](#rf35--importação-de-planilhas-extratos-e-relatórios-de-vendas) | Importação de Planilhas, Extratos e Relatórios de Vendas | Automações e integrações | Importante | MVP |
 | [RF36](#rf36--acesso-do-contador-multicliente) | Acesso do Contador (multicliente) | Automações e integrações | Importante | MVP (leitura e exportação; resumo por empresa na v1.1) |
 | [RF37](#rf37--assinatura-plano-período-de-teste-e-encerramento-da-conta) | Assinatura, Plano, Período de Teste e Encerramento da Conta | Assinatura e operação | Importante | MVP |
@@ -372,7 +376,7 @@ Requisito responsável pela criação de uma nova conta (empresa cliente) pelo p
 - **R11** Celular é o número que lança pelo WhatsApp. É normalizado para o formato internacional E.164 (+55 DDD número). Números brasileiros com e sem o 9º dígito são tratados como o mesmo número. Um celular pertence a uma única pessoa no sistema; se o número já pertence a outro usuário, o cadastro é interrompido (FE02) sem revelar a qual conta ele está vinculado.
 - **R12** Senha é opcional, porque o acesso pode ser feito só com código por e-mail (RF02). Quando informada, deve ter de 8 a 64 caracteres, com letras e números, ser diferente do e-mail e igual à confirmação. Nunca é exibida nem armazenada em texto puro (RNF01).
 - **R13** O aceite é obrigatório e sem valor pré-marcado. O sistema registra a data e a hora do aceite e a versão vigente dos Termos de Uso, da Política de Privacidade e do Acordo de Tratamento de Dados (DPA), no qual o restaurante é o controlador e o produto é o operador dos dados (LGPD).
-- **R14** Código de Indicação é opcional e identifica o contador ou parceiro que indicou o produto (canal de vendas). Código inexistente é recusado com mensagem, sem bloquear o cadastro se o campo for apagado.
+- **R14** Código de Indicação é opcional e identifica o contador ou parceiro que indicou o produto (canal de vendas). Código inexistente é recusado com mensagem, sem bloquear o cadastro se o campo for apagado. Os códigos são cadastrados pela equipe do produto no painel interno (RF38, DD-54); código inativo é recusado como o inexistente.
 - **R15** Toda conta nasce com Plano = TESTE. A duração do teste é configurada pela equipe do produto (sugestão: 14 dias; pilotos podem receber 60 a 90 dias). Os demais planos são ESSENCIAL e PROFISSIONAL (RF37). **[PROVISÓRIO – P03]** Duração do teste, planos e preços ainda serão definidos pelos sócios. Proposta adotada: teste de 14 dias; pilotos com 60 a 90 dias.
 - **R16** Situação da Conta pode ser ATIVA, SOMENTE_LEITURA (teste vencido ou pagamento pendente: o painel continua consultável, mas novos lançamentos são recusados com aviso), CANCELADA (encerramento solicitado; dados disponíveis por 90 dias) ou ENCERRADA (dados eliminados ou anonimizados após o prazo). As transições estão no RF37.
 
@@ -508,7 +512,7 @@ Requisito responsável por permitir que o usuário recupere o acesso ao painel q
 
 - **Obs1:** Concluída a recuperação, todas as sessões do usuário são encerradas e ele recebe um e-mail avisando da troca de senha, com orientação para procurar o suporte caso não tenha sido ele.
 - **Obs3:** A tela `/redefinir-senha` abre também para quem está logado (por exemplo, ao vir do "Meu perfil"); concluir encerra a sessão do aparelho e leva ao login (RF02.R9, DD-33). O link de recuperação é enviado e aceito para quem tem acesso completo ou restrito, e segue em silêncio para quem seria recusado.
-- **Obs2:** Usuário que perdeu o acesso ao próprio e-mail não recupera a conta sozinho: o Dono pode trocar o e-mail de um colaborador (RF05). Se for o próprio Dono, a troca é feita pelo suporte, mediante confirmação de identidade registrada no painel interno (RF38).
+- **Obs2:** Usuário que perdeu o acesso ao próprio e-mail não recupera a conta sozinho: o Dono pode trocar o e-mail de um colaborador (RF05). Se for o próprio Dono, a troca é feita pelo suporte, mediante confirmação de identidade registrada no painel interno (RF38) e um código enviado ao e-mail novo (DD-54).
 
 **Alteração:**
 
@@ -1521,7 +1525,7 @@ Requisito responsável por limitar o uso do WhatsApp e da IA para manter o custo
 - **R1** Conforme RF13.
 - **R2** Valores iniciais sugeridos: 60 mensagens por usuário por hora e 1.000 por empresa por dia, configuráveis por plano. Acima do limite, o usuário recebe uma única vez por hora: "Recebi muitas mensagens seguidas. Aguarde alguns minutos e tente de novo." As mensagens excedentes são guardadas e não processadas.
 - **R3** Cota mensal generosa por plano (sugestão: 300 consultas no Essencial, 1.000 no Profissional). Ao atingir 80%, o Dono recebe aviso no painel; ao atingir 100%, as consultas pelo WhatsApp são recusadas com orientação para usar o painel, que não tem cota. **[PROVISÓRIO – P03]** Cotas por plano dependem da definição dos planos.
-- **R4** Ao ultrapassar o limite de custo configurado pela equipe do produto, a equipe é alertada (RF38). O cliente não é bloqueado automaticamente por custo.
+- **R4** Ao ultrapassar o limite de custo configurado pela equipe do produto, a equipe é alertada (RF38). O cliente não é bloqueado automaticamente por custo. Valor padrão: US$ 5 por empresa no mês, ajustável por empresa (DD-54). **[PROVISÓRIO – P20]**
 
 - **Obs1:** Os limites e a contagem ficam visíveis à equipe interna (RF38); o Dono vê apenas a cota de consultas.
 
@@ -1879,7 +1883,7 @@ Não se aplica.
 
 ### RF28 – DRE Gerencial e Fechamento Mensal (PDF)
 
-**Prioridade:** Importante · **Fase:** MVP (DRE na tela, DD-11) e v1.1 (PDF do fechamento mensal) · **Módulo:** Relatórios
+**Prioridade:** Importante · **Fase:** MVP (DRE na tela, DD-11; PDF do fechamento mensal, DD-53, era v1.1) · **Módulo:** Relatórios
 
 Requisito responsável pelo relatório de resultado do mês no formato de DRE gerencial simplificado, visível no painel e exportável em PDF para o dono e para o contador.
 
@@ -1972,7 +1976,7 @@ Lista das exportações dos últimos 7 dias do próprio usuário, com situação
 
 ### RF30 – Perguntas em Linguagem Natural sobre os Dados (painel)
 
-**Prioridade:** Importante · **Fase:** v1.1 · **Módulo:** Relatórios
+**Prioridade:** Importante · **Fase:** MVP (DD-53; era v1.1) · **Módulo:** Relatórios
 
 Requisito responsável por permitir que o usuário faça perguntas sobre os números do restaurante em uma caixa de conversa no painel ("quanto gastei com bebidas em setembro comparado com agosto?", "qual fornecedor de carne ficou mais caro?"), com respostas em texto, tabela e gráfico.
 
@@ -2130,7 +2134,7 @@ Mesma tela do RF31.
 
 ### RF33 – Lançamentos Recorrentes
 
-**Prioridade:** Importante · **Fase:** v1.1 · **Módulo:** Automações e integrações
+**Prioridade:** Importante · **Fase:** MVP (DD-53; era v1.1) · **Módulo:** Automações e integrações
 
 Requisito responsável pelos gastos que se repetem todo mês. Gastos de valor fixo (aluguel, mensalidade de sistema) podem ser lançados automaticamente; gastos de valor variável (energia, água, gás) não são lançados nem cobrados, apenas aparecem no fechamento como "ainda sem lançamento neste mês".
 
@@ -2182,7 +2186,7 @@ Lista de recorrências com próximo lançamento previsto.
 
 ### RF34 – Resumo Semanal e Alertas por Exceção
 
-**Prioridade:** Importante · **Fase:** v1.1 · **Módulo:** Automações e integrações
+**Prioridade:** Importante · **Fase:** MVP (DD-53; era v1.1) · **Módulo:** Automações e integrações
 
 Requisito responsável pelas mensagens proativas: um resumo curto toda semana e poucos alertas, só quando algo foge do padrão. Poucos e relevantes, para não virarem ruído.
 
@@ -2419,9 +2423,9 @@ Ações administrativas registradas: estender teste, ajustar limites, trocar o e
 
 - **R1** Alerta quando o custo de uma empresa passar do limite configurado (RF21) ou o custo médio por mensagem passar do valor de referência (RNF08).
 - **R2** A equipe vê apenas metadados das mensagens (horário, tipo, situação, erro), nunca o texto, a transcrição, o áudio ou a imagem.
-- **R3** Acesso ao conteúdo financeiro de um cliente só com autorização registrada do Dono (por exemplo, para suporte), por tempo limitado (24 horas), com registro de cada visualização na trilha de auditoria.
+- **R3** Acesso ao conteúdo financeiro de um cliente só com autorização registrada do Dono (por exemplo, para suporte), por tempo limitado (24 horas), com registro de cada visualização na trilha de auditoria. A autorização é revogável pelo Dono a qualquer momento; a equipe informa o motivo; categoria sensível nunca aparece; o Dono vê a lista de acessos (quem, quando e motivo) (DD-54).
 
-- **Obs1:** Atores: Administrador interno. Acesso com senha forte e segundo fator obrigatório, a partir de lista de e-mails autorizados.
+- **Obs1:** Atores: Administrador interno. Acesso com senha forte e segundo fator obrigatório, a partir de lista de e-mails autorizados. O segundo fator é o código de um app autenticador (TOTP), com login por senha; a sessão interna vale por 12 horas (DD-54).
 - **Obs2:** Toda ação do painel interno é registrada (quem, quando, o quê, em qual empresa).
 
 **Alteração:**
@@ -2612,7 +2616,7 @@ Não se aplica.
 **Prioridade:** Importante · **Fase:** MVP · **Módulo:** Requisito não funcional
 
 - **R1** Todo uso de IA (tokens de entrada e saída, leitura de cache, segundos de áudio, modelo e custo estimado) é registrado por empresa e por mensagem.
-- **R2** Referência de custo variável: até US$ 5 por restaurante por mês no uso típico (cerca de 300 lançamentos, metade por áudio, 60 fotos e 30 consultas). O custo médio por mensagem é acompanhado no painel interno (RF38), com alerta acima do valor de referência.
+- **R2** Referência de custo variável: até US$ 5 por restaurante por mês no uso típico (cerca de 300 lançamentos, metade por áudio, 60 fotos e 30 consultas). O custo médio por mensagem é acompanhado no painel interno (RF38), com alerta acima do valor de referência: US$ 0,015 por mensagem, a partir de 30 mensagens processadas no mês (DD-54). **[PROVISÓRIO – P20]**
 - **R3** Uso do modelo mais barato por padrão e do modelo mais capaz apenas por sinais objetivos (saída inválida, mensagem longa, foto difícil), não pela "confiança" declarada pelo próprio modelo.
 - **R4** Cache de instruções por empresa para reduzir custo (parte estável primeiro, mensagem e data depois).
 - **R5** Mensagens iniciadas pelo produto usam a categoria de utilidade do WhatsApp; nunca a de marketing para avisos operacionais.
@@ -2723,6 +2727,7 @@ Itens que precisam de decisão antes ou durante o desenvolvimento dos requisitos
 | P17 | Reforma tributária: vigências | Datas e alíquotas de CBS e IBS, transição e efeito em cada regime (inclusive Simples). | Tabela versionada por vigência; sem valores até o Matheus informar. | Matheus | RF39 |
 | P18 | NF-e por envio manual | Revisar as regras que sobram do RF31 para o envio manual de XML (painel e WhatsApp): quem pode enviar, CNPJ do destinatário diferente, nota de entrada × saída. | Dono, gerente e lançador enviam; destinatário diferente é recusado com aviso. | Matheus | RF31 |
 | P19 | Conciliação e limite de importação | Janela de 3 dias, diferença de até R$ 5,00 na conciliação (com sinal VALOR_A_REVISAR, DD-14) e limite de 5.000 linhas por importação (DD-48). | Janela de 3 dias, diferença até R$ 5,00 e 5.000 linhas, todos provisórios. | Matheus | RF35, RF12.R13, RF22.R4 |
+| P20 | Limites de custo de IA | Fazer um estudo de custo real antes de fixar os limites que alertam a equipe. | US$ 5 por empresa no mês e US$ 0,015 por mensagem, com mínimo de 30 mensagens, todos provisórios (DD-54). | Luís | RF21, RNF08, RF38 |
 | P15 | Desbloqueios da Meta | Publicar o app (P1) e resolver o erro 130497 (P2), número definitivo e verificação da empresa. | Seguir docs/planos/canal-whatsapp.md, E10. | Luís e Matheus (CNPJ) | Todo o canal WhatsApp |
 
 # Notas de conversão

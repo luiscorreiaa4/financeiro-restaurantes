@@ -9,6 +9,7 @@ import {
 } from "@app/ai";
 import type { Env } from "@app/config/env";
 import {
+  AI_COST_DEFAULTS,
   DEFAULT_USAGE_LIMITS,
   type EmailSender,
   type ExportFileStore,
@@ -17,6 +18,7 @@ import {
   type MediaDownloader,
   type MessageSender,
   normalizeBrazilianPhone,
+  parseStaffEmails,
   type Transcriber,
 } from "@app/core";
 import {
@@ -34,8 +36,12 @@ import {
   createInboundMediaRepo,
   createInboundProcessingRepo,
   createInboundSenderRepo,
+  createInternalAlertStore,
+  createInternalAuditStore,
+  createInternalReader,
   createMemberDirectory,
   createMembersRepo,
+  createMonthCostStore,
   createOutboundMessageRepo,
   createOwnedUnitsStore,
   createPanelAccessStore,
@@ -53,6 +59,7 @@ import {
 } from "@app/db";
 import type { AppDeps } from "./app";
 import { appOriginOf } from "./http/origin-guard";
+import type { PanelDeps } from "./http/panel/panel-context";
 import { createBackgroundTasks } from "./infra/auth/background-tasks";
 import { createAuth, createAuthGateway } from "./infra/auth/create-auth";
 import { createSystemClock } from "./infra/clock";
@@ -87,6 +94,11 @@ import { createFailureNotifier } from "./modules/inbound/notify-failure";
 import { createProcessInbound } from "./modules/inbound/process-inbound";
 import { createRouteInbound, defaultHandlers } from "./modules/inbound/route-inbound";
 import { createPendingAnswerRouter, createSwitchHandlers } from "./modules/inbound/switch-handlers";
+import {
+  createCheckCostAlerts,
+  createCostAlertHook,
+  createTenantName,
+} from "./modules/internal/check-cost-alerts";
 import { createProfileService } from "./modules/profile/profile-service";
 import { createQueryHandlers } from "./modules/queries/query-handlers";
 import {
@@ -134,6 +146,7 @@ export async function compose(
       imports: auth.imports,
       settings: auth.settings,
       restricted: auth.restricted,
+      ...(auth.internal ? { internal: auth.internal } : {}),
     },
     async close() {
       await queue.stop();
@@ -161,6 +174,8 @@ function composeAuth(
   imports: NonNullable<AppDeps["imports"]>;
   settings: NonNullable<AppDeps["settings"]>;
   restricted: NonNullable<AppDeps["restricted"]>;
+  /** Painel interno; ausente sem `DATABASE_INTERNAL_URL`. */
+  internal: AppDeps["internal"];
   close(): Promise<void>;
 } {
   if (env.DATABASE_AUTH_URL === undefined) {
@@ -176,6 +191,10 @@ function composeAuth(
   // Painel (F2): dado de tenant pelo papel `app`, sob RLS; os vínculos pelo `app_auth`.
   const appPool = createPool(env.DATABASE_URL);
   const appDb = createDatabase(appPool);
+  // Painel interno (RF38): pool próprio do papel `app_internal`. Obrigatória em produção; em
+  // desenvolvimento, sem a variável o painel interno fica desligado.
+  const internalPool =
+    env.DATABASE_INTERNAL_URL === undefined ? null : createPool(env.DATABASE_INTERNAL_URL);
   const panelAccess = createPanelAccessStore(authDb, appDb);
   const store = createAuthStore(authDb, clock);
   const signupStore = createSignupStore(authDb, clock);
@@ -198,6 +217,8 @@ function composeAuth(
       ),
     onDrop: (pending) => logger.warn({ pending }, "envio de código descartado: fila cheia"),
   });
+  // Equipe do produto (RF38.Obs1); vazia = ninguém ativa o segundo fator.
+  const internalStaff = parseStaffEmails(env.INTERNAL_STAFF_EMAILS);
   const auth = createAuth({
     pool,
     store,
@@ -208,19 +229,21 @@ function composeAuth(
     trustedOrigins: [appOriginOf(env.APP_URL)],
     secureCookies: env.NODE_ENV !== "development",
     background,
+    internalStaff,
     log: (level, message) => logger[level]({ component: "better-auth" }, message),
   });
-  const gateway = createAuthGateway(auth, { store, clock, background });
+  const gateway = createAuthGateway(auth, { store, clock, background, internalStaff });
   const checkSession = createCheckSession({ gateway, access: store, clock });
   const checkEntry = createCheckEntry({ gateway, access: store, clock });
   const signupRepo = createSignupRepo(authDb);
-  const panel: NonNullable<AppDeps["panel"]> = {
+  const panel: PanelDeps = {
     checkSession,
     checkEntry,
     access: panelAccess,
     appDb,
     secure: env.NODE_ENV !== "development",
   };
+  const internalDb = internalPool === null ? null : createDatabase(internalPool);
   return {
     deps: {
       gateway,
@@ -264,7 +287,15 @@ function composeAuth(
       },
     },
     recovery: {
-      recover: createRecoverPassword({ store, gateway, email, background, clock, onAuditFailure }),
+      recover: createRecoverPassword({
+        store,
+        gateway,
+        email,
+        background,
+        clock,
+        internalStaff,
+        onAuditFailure,
+      }),
       requestLink: createRequestRecoveryLink({ gateway }),
     },
     profile: {
@@ -279,7 +310,7 @@ function composeAuth(
         onAuditFailure,
       }),
     },
-    panel,
+    panel: { ...panel, gateway, internalStaff },
     // Lançamentos (F3a, F3b): os mesmos guards e o mesmo banco do painel, mais o relógio, o
     // cadastro e a gravação da edição (o mesmo `EntryStore` do canal, pelo papel `app`).
     entries: { ...panel, clock, store: createEntryStore(appDb), newId: uuidv7 },
@@ -343,9 +374,20 @@ function composeAuth(
       linkSigner: createExportLinkSigner(env.AUTH_SECRET, clock),
       newId: uuidv7,
     },
+    // Painel interno (F10a, RF38): as mesmas sessões, dados pelo papel `app_internal`.
+    internal:
+      internalDb === null
+        ? undefined
+        : {
+            gateway,
+            internalStaff,
+            clock,
+            reader: createInternalReader(internalDb, { now: () => clock.now() }),
+            audit: createInternalAuditStore(internalDb),
+          },
     async close() {
       await background.drain();
-      await Promise.all([pool.end(), appPool.end()]);
+      await Promise.all([pool.end(), appPool.end(), internalPool?.end()]);
     },
   };
 }
@@ -357,7 +399,7 @@ function productPhoneOf(raw: string | undefined): string | null {
   return phone.ok ? phone.value.e164 : null;
 }
 
-/** E-mail do código de acesso. O envio real (domínio, SPF, DKIM) chega na F8. */
+/** E-mail do código de acesso e dos alertas à equipe. O envio real (domínio, SPF, DKIM) chega na F8. */
 export function createAuthEmailSender(env: Pick<Env, "NODE_ENV" | "DEV_MAIL_DIR">): EmailSender {
   if (env.NODE_ENV === "production") {
     throw new Error(
@@ -471,6 +513,16 @@ export async function composeWorker(
     logger,
     usageGuard: { store: createUsageGuardStore(appDb), limits: DEFAULT_USAGE_LIMITS },
   });
+  // Alerta de custo de IA para a equipe (RF21.R4): depois de cada mensagem processada.
+  const checkCostAlerts = createCheckCostAlerts({
+    monthCost: createMonthCostStore(appDb),
+    alerts: createInternalAlertStore(appDb),
+    email: createAuthEmailSender(env),
+    staffEmails: parseStaffEmails(env.INTERNAL_STAFF_EMAILS),
+    tenantName: createTenantName(appDb),
+    limitsFor: async () => AI_COST_DEFAULTS,
+    now: () => clock.now(),
+  });
   const processInbound = createProcessInbound({
     repo: createInboundProcessingRepo(ingestDb),
     route,
@@ -480,6 +532,7 @@ export async function composeWorker(
       supportContact: env.SUPPORT_CONTACT,
       logger,
     }),
+    afterProcessed: createCostAlertHook({ ingestDb, check: checkCostAlerts }),
   });
 
   const worker = await startProcessInboundWorker({

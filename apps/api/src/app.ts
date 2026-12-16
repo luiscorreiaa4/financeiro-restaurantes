@@ -4,9 +4,9 @@ import { type AuthRoutesDeps, authRoutes } from "./http/auth/auth-routes";
 import { type EntriesRoutesDeps, entriesRoutes } from "./http/entries/entries-routes";
 import { type ExportsRoutesDeps, exportsRoutes } from "./http/exports/exports-routes";
 import { type ImportsRoutesDeps, importsRoutes } from "./http/imports/imports-routes";
+import { type InternalRoutesDeps, internalRoutes } from "./http/internal/internal-routes";
 import { appOriginOf, originGuard } from "./http/origin-guard";
-import type { PanelDeps } from "./http/panel/panel-context";
-import { panelRoutes } from "./http/panel/panel-routes";
+import { type PanelRoutesDeps, panelRoutes } from "./http/panel/panel-routes";
 import { type ProfileRoutesDeps, profileRoutes } from "./http/profile/profile-routes";
 import { type RecoveryRoutesDeps, recoveryRoutes } from "./http/recovery/recovery-routes";
 import { type ReportsRoutesDeps, reportsRoutes } from "./http/reports/reports-routes";
@@ -39,7 +39,7 @@ export interface AppDeps {
   /** Perfil do usuário logado (F1c): `/api/profile*`, nome, senha e sessões. */
   readonly profile?: ProfileRoutesDeps;
   /** Contexto do painel (F2): guards de empresa, unidade e permissão. `GET /api/me`, `POST /api/context` e `GET /api/units`. */
-  readonly panel?: PanelDeps;
+  readonly panel?: PanelRoutesDeps;
   /** Lançamentos do painel (F3a, RF22): `GET /api/entries`, `/api/entries/totals` e `/api/entries/options`. */
   readonly entries?: EntriesRoutesDeps;
   /** Relatórios do dashboard e da DRE (F4, F12, RF27, RF28, RF39): `/api/reports/*`. */
@@ -59,6 +59,8 @@ export interface AppDeps {
     TaxRoutesDeps;
   /** Reativar unidade no acesso restrito (F6a, DD-33): `/api/restricted/units*`. */
   readonly restricted?: RestrictedUnitsDeps;
+  /** Painel interno da equipe (F10a, RF38): `/api/internal/*`. Sem o banco interno fica de fora. */
+  readonly internal?: InternalRoutesDeps;
   /** Destino dos logs; o padrão é stdout. Existe para os testes lerem o que foi registrado. */
   readonly logStream?: { write(line: string): void };
 }
@@ -82,6 +84,10 @@ export function buildApp(env: Pick<Env, "LOG_LEVEL" | "APP_URL">, deps: AppDeps 
   // DD-32 item 3: toda escrita exige Origin do painel; só o webhook (assinatura) fica de fora.
   app.addHook("onRequest", originGuard({ appOrigin: appOriginOf(env.APP_URL) }));
 
+  // O 404 padrão do Fastify loga e devolve o endereço inteiro; a query pode levar CNPJ e celular
+  // (busca interna) e caixa, barra dupla ou erro de digitação caem aqui (RNF11).
+  app.setNotFoundHandler((_request, reply) => reply.code(404).send({ code: "not_found" }));
+
   app.get("/health", async () => ({ status: "ok" }));
 
   if (deps.whatsapp) app.register(whatsappWebhookRoutes, { deps: deps.whatsapp });
@@ -103,6 +109,7 @@ export function buildApp(env: Pick<Env, "LOG_LEVEL" | "APP_URL">, deps: AppDeps 
   if (deps.settings) app.register(accountantsRoutes, { deps: deps.settings });
   if (deps.settings) app.register(taxRoutes, { deps: deps.settings });
   if (deps.restricted) app.register(restrictedUnitsRoutes, { deps: deps.restricted });
+  if (deps.internal) app.register(internalRoutes, { deps: deps.internal });
 
   return app;
 }

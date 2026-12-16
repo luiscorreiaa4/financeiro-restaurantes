@@ -9,6 +9,8 @@ import {
   createEntryStore,
   createFeeReapplyRepo,
   createImportRepo,
+  createInternalAuditStore,
+  createInternalReader,
   createMemberDirectory,
   createMembersRepo,
   createOwnedUnitsStore,
@@ -73,6 +75,8 @@ export interface AuthHarness {
   /** Arquivos das importações; os jobs vão para `exports.jobs`, a mesma fila falsa. */
   media: ReturnType<typeof createInMemoryMediaStore>;
   db: TestDatabase;
+  /** Lista da equipe interna (`INTERNAL_STAFF_EMAILS`); vazia até o teste acrescentar. */
+  internalStaff: Set<string>;
   authPool: ReturnType<typeof createPool>;
   appPool: ReturnType<typeof createPool>;
   app: ReturnType<typeof buildApp>;
@@ -127,6 +131,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
   const store = createAuthStore(createDatabase(authPool), clock);
   const email = createMemoryEmailSender();
   const tasks = createBackgroundTasks({ onError: () => undefined, onDrop: () => undefined });
+  const internalStaff = new Set<string>();
   const auth = createAuth({
     pool: authPool,
     store,
@@ -137,8 +142,9 @@ export async function startAuthHarness(): Promise<AuthHarness> {
     trustedOrigins: [ORIGIN],
     secureCookies: true,
     background: tasks,
+    internalStaff,
   });
-  const gateway = createAuthGateway(auth, { store, clock, background: tasks });
+  const gateway = createAuthGateway(auth, { store, clock, background: tasks, internalStaff });
   const logLines: string[] = [];
   const exportsKit: ExportsTestKit = {
     store: createInMemoryExportStore(),
@@ -176,7 +182,14 @@ export async function startAuthHarness(): Promise<AuthHarness> {
         secure: true,
       },
       recovery: {
-        recover: createRecoverPassword({ store, gateway, email, background: tasks, clock }),
+        recover: createRecoverPassword({
+          store,
+          gateway,
+          email,
+          background: tasks,
+          clock,
+          internalStaff,
+        }),
         requestLink: createRequestRecoveryLink({ gateway }),
       },
       profile: {
@@ -190,7 +203,14 @@ export async function startAuthHarness(): Promise<AuthHarness> {
           clock,
         }),
       },
-      panel,
+      panel: { ...panel, gateway, internalStaff },
+      internal: {
+        gateway,
+        internalStaff,
+        clock,
+        reader: createInternalReader(createDatabase(db.internal), { now: () => clock.now() }),
+        audit: createInternalAuditStore(createDatabase(db.internal)),
+      },
       entries: { ...panel, clock, store: createEntryStore(panel.appDb), newId: uuidv7 },
       reports: { ...panel, taxRepo: createTaxRepo(panel.appDb) },
       settings: {
@@ -362,6 +382,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
   return {
     exports: exportsKit,
     media,
+    internalStaff,
     setMergeLimit: (limit) => {
       limits.mergeLimit = limit;
     },
