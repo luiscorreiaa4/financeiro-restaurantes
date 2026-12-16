@@ -62,15 +62,20 @@ test("custos: total do servidor, média sem mensagem é um traço e o mês vai p
   await expect(page).toHaveURL(/\/interno\/custos\?mes=2026-10$/);
 });
 
-test("saúde: a falha mostra tipo, empresa e código, sem conteúdo", async ({ page }) => {
+test("saúde: a falha mostra tipo, empresa e código, sem conteúdo", async ({ page, isMobile }) => {
   await signIn(page, "interno");
   await page.goto("/interno/saude");
-  const failures = page.getByRole("table", { name: "Mensagens com falha" });
+  // Tabela no computador, cartões no celular: o mesmo nome acessível nos dois.
+  const failures = page.getByLabel("Mensagens com falha").filter({ visible: true });
   await expect(failures).toContainText("16/12/2026 12:30");
   await expect(failures).toContainText("Áudio");
   await expect(failures).toContainText("Cantina da Praça");
   await expect(failures).toContainText("Error:ETIMEDOUT");
-  await expect(page.getByRole("table", { name: "Falhas de envio" })).toContainText("131047");
+  await expect(page.getByLabel("Falhas de envio").filter({ visible: true })).toContainText(
+    "131047",
+  );
+  // No celular não há tabela: rolagem lateral sem foco de teclado reprova no axe (fonte do CI).
+  if (isMobile) await expect(page.getByRole("table")).toHaveCount(0);
 });
 
 test("alertas: valor e limite do mês", async ({ page }) => {
