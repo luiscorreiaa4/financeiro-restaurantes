@@ -15,7 +15,7 @@ const BASE = "http://localhost:3100";
 const T1 = "0190a000-0000-7000-8000-000000000001";
 const FULL_CTX = `${T1}.all`;
 
-type State = "none" | "full" | "restricted" | "invalid";
+type State = "none" | "full" | "restricted" | "invalid" | "internal" | "staff";
 
 const STATES: Record<State, string | null> = {
   none: null,
@@ -23,6 +23,9 @@ const STATES: Record<State, string | null> = {
   restricted: "sessao-falsa-restrito-dono",
   // Valor que a API falsa não reconhece: /api/me responde 401, como cookie vencido na API real.
   invalid: "valor-invalido-ou-vencido",
+  // Equipe do produto (F10a): sem empresa, e dona de empresa que também é da equipe.
+  internal: "sessao-falsa-interno",
+  staff: "sessao-falsa-equipe",
 };
 
 async function setSession(page: Page, state: State) {
@@ -32,7 +35,9 @@ async function setSession(page: Page, state: State) {
   await page.context().addCookies([
     { name: "better-auth.session_token", value, url: BASE },
     // Aparelho que já abriu o painel: sem isso a casca grava o contexto e recarrega (DD-31).
-    ...(state === "full" ? [{ name: "fr_ctx", value: FULL_CTX, url: BASE }] : []),
+    ...(state === "full" || state === "staff"
+      ? [{ name: "fr_ctx", value: FULL_CTX, url: BASE }]
+      : []),
   ]);
 }
 
@@ -129,6 +134,12 @@ for (const route of APP_ROUTES) {
     await expectStableUrl(page, /\/acesso-restrito$/);
   });
 
+  test(`(app) ${route}: equipe sem empresa vai a /interno sem laço`, async ({ page }) => {
+    await setSession(page, "internal");
+    await page.goto(url);
+    await expectStableUrl(page, /\/interno$/);
+  });
+
   test(`(app) ${route}: cookie inválido vai a /login sem laço`, async ({ page }) => {
     await setSession(page, "invalid");
     await page.goto(url);
@@ -158,6 +169,12 @@ for (const route of ["/acesso-restrito", "/acesso-restrito/nova-empresa"]) {
     await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
     expect(pathOf(page)).toBe(route);
     await expect(page.getByRole("button", { name: "Sair" })).toBeVisible();
+  });
+
+  test(`${route}: equipe sem empresa vai a /interno sem laço`, async ({ page }) => {
+    await setSession(page, "internal");
+    await page.goto(route);
+    await expectStableUrl(page, /\/interno$/);
   });
 
   test(`${route}: cookie inválido vai a /login sem laço`, async ({ page }) => {
@@ -221,6 +238,12 @@ for (const route of ["/login", "/cadastro", "/recuperar-senha"]) {
     await expectStableUrl(page, /\/acesso-restrito$/);
   });
 
+  test(`${route}: equipe sem empresa termina em /interno (via /)`, async ({ page }) => {
+    await setSession(page, "internal");
+    await page.goto(route);
+    await expectStableUrl(page, /\/interno$/);
+  });
+
   test(`${route}: cookie inválido abre o formulário e a URL se estabiliza (sem laço)`, async ({
     page,
   }) => {
@@ -263,7 +286,7 @@ test("/login?next=https://evil.com com sessão completa termina em / e o dono se
 // ---------------------------------------------------------------------------------------------
 const RESET = "/redefinir-senha#token=link-valido-123";
 
-for (const state of ["none", "full", "restricted", "invalid"] as const) {
+for (const state of ["none", "full", "restricted", "invalid", "internal"] as const) {
   test(`/redefinir-senha: abre com sessão ${state}`, async ({ page }) => {
     await setSession(page, state);
     await page.goto(RESET);
@@ -297,7 +320,7 @@ for (const state of ["full", "restricted"] as const) {
 // Linha 5: /termos e /privacidade
 // ---------------------------------------------------------------------------------------------
 for (const route of ["/termos", "/privacidade"]) {
-  for (const state of ["none", "full", "restricted", "invalid"] as const) {
+  for (const state of ["none", "full", "restricted", "invalid", "internal"] as const) {
     test(`${route}: abre com sessão ${state}`, async ({ page }) => {
       await setSession(page, state);
       await page.goto(route);
@@ -306,6 +329,64 @@ for (const route of ["/termos", "/privacidade"]) {
     });
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Linha 6: /interno (F10a). A autorização de verdade é da API (/api/internal/*).
+// ---------------------------------------------------------------------------------------------
+const panelHeading = (page: Page) => page.getByRole("heading", { level: 1, name: "Contas" });
+
+test("/interno: sem sessão vai a /login?next=", async ({ page }) => {
+  await page.goto("/interno");
+  await expectStableUrl(page, /\/login\?next=%2Finterno$/);
+});
+
+for (const state of ["internal", "staff"] as const) {
+  test(`/interno: abre para a equipe (${state})`, async ({ page }) => {
+    await setSession(page, state);
+    await page.goto("/interno");
+    await expect(panelHeading(page)).toBeVisible();
+    expect(pathOf(page)).toBe("/interno");
+  });
+}
+
+for (const state of ["full", "restricted"] as const) {
+  test(`/interno: fora da lista (${state}) é página não encontrada`, async ({ page }) => {
+    await setSession(page, state);
+    await page.goto("/interno");
+    await expect(page.getByRole("heading", { name: "Página não encontrada" })).toBeVisible();
+    await expect(panelHeading(page)).toHaveCount(0);
+  });
+}
+
+test("/interno: cookie inválido vai a /login sem laço", async ({ page }) => {
+  await setSession(page, "invalid");
+  await page.goto("/interno");
+  await expectStableUrl(page, /\/login$/);
+  await expect(page.getByLabel("E-mail")).toBeVisible();
+});
+
+test("equipe com empresa usa o painel normal e chega a /interno pelo menu (C21)", async ({
+  page,
+  isMobile,
+}) => {
+  await setSession(page, "staff");
+  await page.goto("/dashboard");
+  await expect(loading(page)).toBeHidden();
+  const link = page.getByRole("link", { name: "Painel interno" }).filter({ visible: true });
+  if (isMobile) {
+    const dialog = page.getByRole("dialog");
+    // O clique antes da hidratação não abre nada.
+    await expect(async () => {
+      if (!(await dialog.isVisible())) {
+        await page.getByRole("button", { name: "Abrir menu" }).click();
+      }
+      await expect(dialog).toBeVisible();
+    }).toPass();
+  }
+  await link.click();
+  await expect(page).toHaveURL(/\/interno$/);
+  await expect(panelHeading(page)).toBeVisible();
+});
 
 // ---------------------------------------------------------------------------------------------
 // redirect() em Server Component dentro de <Suspense> com cacheComponents: carga direta e cliente

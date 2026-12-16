@@ -125,6 +125,20 @@ const MENU = [
     ],
   },
   { persona: "staff", links: ["Lançamentos", "Criar outra empresa"] },
+  // Dono que também é da equipe do produto (C21).
+  {
+    persona: "equipe",
+    links: [
+      "Lançamentos",
+      "Dashboard",
+      "DRE",
+      "Exportações",
+      "Importações",
+      "Configurações",
+      "Criar outra empresa",
+      "Painel interno",
+    ],
+  },
   {
     persona: "accountant",
     links: [
