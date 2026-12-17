@@ -1,0 +1,17 @@
+default_permissions = ":workspace"
+
+# O bloqueio de arquivos deste perfil exige o sandbox provisionado no Windows.
+# No perfil padrão, aprove o hook PreToolUse de proteger.mjs em /hooks.
+[permissions.financeiro]
+description = "Edição do projeto com arquivos de ambiente protegidos"
+extends = ":workspace"
+
+[permissions.financeiro.filesystem.":workspace_roots"]
+".env" = "deny"
+"**/.env" = "deny"
+"**/.env.local" = "deny"
+"**/.env.*.local" = "deny"
+"**/.env.development" = "deny"
+"**/.env.test" = "deny"
+"**/.env.staging" = "deny"
+"**/.env.production" = "deny"
