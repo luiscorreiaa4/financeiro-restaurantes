@@ -1,4 +1,4 @@
-import { AI_COST_DEFAULTS, type EmailSender } from "@app/core";
+import type { EmailSender } from "@app/core";
 import {
   createDatabase,
   createInboundProcessingRepo,
@@ -6,6 +6,7 @@ import {
   createInternalAlertStore,
   createMonthCostStore,
   createPool,
+  createTenantLimitsStore,
   seedDevData,
   seedSystemCategories,
   uuidv7,
@@ -20,6 +21,7 @@ import {
   createCostAlertHook,
   createTenantName,
 } from "../src/modules/internal/check-cost-alerts";
+import { createLimitsFor } from "../src/modules/internal/effective-limits-for";
 
 /** Alerta de custo de IA para a equipe (F10a, RF21.R4, RNF08.CA03): banco e papéis reais. */
 let db: TestDatabase;
@@ -46,7 +48,9 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.admin.query("truncate internal_alerts, ai_usage, inbound_messages cascade");
+  await db.admin.query(
+    "truncate internal_alerts, ai_usage, inbound_messages, tenant_limit_overrides cascade",
+  );
 });
 
 const spend = (costUsdMicros: number) =>
@@ -93,7 +97,7 @@ function setup(options: { staff?: string[]; email?: EmailSender } = {}) {
     email: options.email ?? memory,
     staffEmails: new Set(options.staff ?? STAFF),
     tenantName: createTenantName(appDb),
-    limitsFor: async () => AI_COST_DEFAULTS,
+    limitsFor: createLimitsFor(createTenantLimitsStore(appDb)),
     now: () => NOW,
   });
   const hook = createCostAlertHook({ ingestDb: createDatabase(ingestPool), check });
@@ -127,6 +131,99 @@ function processing(hook: ReturnType<typeof setup>["hook"]) {
     );
   return { run, lines };
 }
+
+/** Limites próprios da empresa (F10b, C11), como a equipe grava; `null` usa o padrão. */
+async function setOverrides(
+  tenantId: string,
+  o: { monthly?: number | null; perMessage?: number | null; queries?: number | null },
+) {
+  const { rows } = await db.admin.query<{ user_id: string }>(
+    "select user_id from memberships where tenant_id = $1 limit 1",
+    [tenantId],
+  );
+  await db.admin.query(
+    `insert into tenant_limit_overrides
+       (id, tenant_id, ai_cost_limit_usd_micros, cost_per_message_ref_usd_micros,
+        whatsapp_queries_per_month, updated_by)
+     values ($1, $2, $3, $4, $5, $6)`,
+    [
+      uuidv7(),
+      tenantId,
+      o.monthly ?? null,
+      o.perMessage ?? null,
+      o.queries ?? null,
+      rows[0]?.user_id,
+    ],
+  );
+}
+
+describe("limites próprios no alerta (F10b, C11)", () => {
+  it("limite próprio de US$ 2 dispara o alerta com US$ 3 de custo, com o limite da empresa no aviso", async () => {
+    await setOverrides(DEMO, { monthly: 2_000_000 });
+    await spend(3_000_000);
+    const { memory, hook } = setup();
+
+    await hook({ id: await insertMessage(DEMO, "processed") });
+
+    expect(await alertRows()).toEqual([
+      {
+        tenant_id: DEMO,
+        kind: "monthly_cost",
+        month: "2026-03-01",
+        value_usd_micros: "3000000",
+        threshold_usd_micros: "2000000",
+      },
+    ]);
+    expect(memory.sentInternalAlerts).toHaveLength(1);
+  });
+
+  it("os mesmos US$ 3 sem limite próprio não disparam (padrão de US$ 5)", async () => {
+    await spend(3_000_000);
+    const { memory, check } = setup();
+
+    await check(DEMO);
+
+    expect(await alertRows()).toEqual([]);
+    expect(memory.sentInternalAlerts).toEqual([]);
+  });
+
+  it("limite próprio maior que o padrão evita o alerta que o padrão dispararia", async () => {
+    await setOverrides(DEMO, { monthly: 10_000_000 });
+    await spend(6_000_000);
+    const { check } = setup();
+
+    await check(DEMO);
+
+    expect(await alertRows()).toEqual([]);
+  });
+
+  it("referência própria por mensagem vale (mínimo de 30 mensagens segue o padrão)", async () => {
+    await setOverrides(DEMO, { perMessage: 10_000 });
+    await spend(360_000); // 30 mensagens × US$ 0,012: abaixo do padrão, acima do próprio
+    for (let i = 0; i < 29; i += 1) await insertMessage(DEMO, "processed");
+    const { hook } = setup();
+
+    await hook({ id: await insertMessage(DEMO, "processed") });
+
+    expect(await alertRows()).toMatchObject([
+      { kind: "cost_per_message", value_usd_micros: "12000", threshold_usd_micros: "10000" },
+    ]);
+  });
+
+  it("o limite de uma empresa não vale para a outra", async () => {
+    const other = (
+      await db.admin.query<{ id: string }>("select id from tenants where id <> $1 limit 1", [DEMO])
+    ).rows[0]?.id;
+    if (other === undefined) throw new Error("o seed precisa de uma segunda empresa");
+    await setOverrides(other, { monthly: 1 });
+    await spend(3_000_000);
+    const { check } = setup();
+
+    await check(DEMO);
+
+    expect(await alertRows()).toEqual([]);
+  });
+});
 
 describe("alerta de custo de IA", () => {
   it("custo do mês acima de US$ 5 grava o alerta e avisa a equipe uma vez (CA03)", async () => {

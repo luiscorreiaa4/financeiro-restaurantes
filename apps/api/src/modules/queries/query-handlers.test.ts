@@ -16,6 +16,7 @@ import {
   RESTRICTED_LINE,
   type SenderMembership,
   UNIT_NOT_FOUND_TEXT,
+  WHATSAPP_QUERIES_PER_MONTH,
   type WhatsappQuery,
   type WhatsappQueryStore,
 } from "@app/core";
@@ -69,6 +70,8 @@ function setup(
   options: {
     sender?: Partial<SenderMembership>;
     count?: number;
+    /** Cota efetiva da empresa; sem ela vale a padrão. */
+    quota?: number;
     hasReport?: boolean;
     interpreted?: ReturnType<QueryInterpreter["interpret"]>;
     query?: WhatsappQuery;
@@ -95,6 +98,7 @@ function setup(
     itemTotal: [] as Parameters<WhatsappQueryStore["itemTotal"]>[1][],
     monthly: [] as Parameters<WhatsappQueryStore["monthly"]>[1][],
     itemPrices: [] as Parameters<WhatsappQueryStore["itemPrices"]>[1][],
+    quotaFor: [] as string[],
   };
   const catalog = {
     categories: [],
@@ -196,6 +200,10 @@ function setup(
     newId: () => "id-new",
     appUrl: "https://app.test",
     logger: { info: () => {}, warn: () => {}, error: () => {} },
+    quotaFor: async (tenantId) => {
+      calls.quotaFor.push(tenantId);
+      return options.quota ?? WHATSAPP_QUERIES_PER_MONTH;
+    },
   });
   const context = {
     message: { id: "in-1", type: "text", text: SECRET },
@@ -234,6 +242,28 @@ describe("consultas do WhatsApp", () => {
     ]);
     expect(calls.usage).toHaveLength(1);
     expect(calls.records).toHaveLength(0);
+  });
+
+  it("cota própria de 10 recusa na 11ª consulta, sem chamar o interpretador", async () => {
+    const { handlers, context, calls } = setup({ count: 10, quota: 10 });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    expect(calls.quotaFor).toEqual([TENANT]);
+    expect(calls.interpret).toBe(0);
+    expect(calls.replies.map((r) => r.purpose)).toEqual(["notice"]);
+    expect(calls.records).toHaveLength(0);
+  });
+
+  it("cota própria de 10 deixa passar a 10ª consulta", async () => {
+    const { handlers, context, calls } = setup({ count: 9, quota: 10 });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    expect(calls.interpret).toBe(1);
+    expect(calls.records).toHaveLength(1);
+  });
+
+  it("cota própria maior que 300 deixa passar quem o padrão já recusaria", async () => {
+    const { handlers, context, calls } = setup({ count: 300, quota: 1000 });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    expect(calls.interpret).toBe(1);
   });
 
   it("lançador sem permissão pedindo resumo recebe a recusa, sem record", async () => {

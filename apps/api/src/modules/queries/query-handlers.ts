@@ -21,7 +21,6 @@ import {
   senderToActor,
   summaryText,
   UNIT_NOT_FOUND_TEXT,
-  WHATSAPP_QUERIES_PER_MONTH,
   type WhatsappQuery,
   type WhatsappQueryStore,
   whatsappQueryAccess,
@@ -80,6 +79,8 @@ export interface QueryHandlerDeps {
   /** Endereço do painel, sem barra no fim. */
   readonly appUrl: string;
   readonly logger: JobLogger;
+  /** Cota mensal de consultas que vale para a empresa: a própria ou, sem ela, a padrão (C11). */
+  readonly quotaFor: (tenantId: string) => Promise<number>;
 }
 
 export interface QueryHandlers {
@@ -228,7 +229,7 @@ export function createQueryHandlers(deps: QueryHandlerDeps): QueryHandlers {
       tenantId,
       monthStartInstant(clock.today(QUOTA_TIME_ZONE)),
     );
-    if (used >= WHATSAPP_QUERIES_PER_MONTH) {
+    if (used >= (await deps.quotaFor(tenantId))) {
       const month = resolveQueryPeriod({ kind: "this_month" }, today);
       const link = "kind" in month ? deps.appUrl : entriesLink(deps.appUrl, month.period);
       logger.info({ inboundMessageId: messageId }, "cota de consultas esgotada");

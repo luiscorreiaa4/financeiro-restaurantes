@@ -13,11 +13,17 @@ import {
   createInternalReader,
   createMemberDirectory,
   createMembersRepo,
+  createMessageReprocessAdmin,
   createOwnedUnitsStore,
+  createOwnerEmailChangeStore,
   createPanelAccessStore,
   createPool,
   createSuppliersSettingsRepo,
+  createSupportAccessStore,
+  createSupportEntriesReader,
   createTaxRepo,
+  createTenantLimitsAdmin,
+  createTenantTrialAdmin,
   createUnitSettingsRepo,
   seedDevData,
   uuidv7,
@@ -33,8 +39,14 @@ import { createSystemClock } from "../../src/infra/clock";
 import { createMemoryEmailSender } from "../../src/infra/email/memory-email-sender";
 import { createExportLinkSigner } from "../../src/infra/exports/export-link";
 import { createInMemoryExportStore } from "../../src/infra/exports/local-export-store";
+import { InMemoryQueue } from "../../src/infra/in-memory-queue";
 import { createInMemoryMediaStore } from "../../src/infra/media/local-media-store";
 import { createCheckEntry, createCheckSession } from "../../src/modules/auth/check-session";
+import {
+  createOwnerEmailChange,
+  createOwnerEmailCodeHasher,
+} from "../../src/modules/internal/owner-email-change";
+import { createReprocessMessage } from "../../src/modules/internal/reprocess-message";
 import { createProfileService } from "../../src/modules/profile/profile-service";
 import {
   createRecoverPassword,
@@ -74,6 +86,8 @@ export interface AuthHarness {
   exports: ExportsTestKit;
   /** Arquivos das importações; os jobs vão para `exports.jobs`, a mesma fila falsa. */
   media: ReturnType<typeof createInMemoryMediaStore>;
+  /** Fila do reprocessamento de mensagens (respeita `singletonKey`; `failWith` simula fila fora do ar). */
+  reprocessQueue: InMemoryQueue;
   db: TestDatabase;
   /** Lista da equipe interna (`INTERNAL_STAFF_EMAILS`); vazia até o teste acrescentar. */
   internalStaff: Set<string>;
@@ -153,6 +167,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
     failNext: false,
   };
   const media = createInMemoryMediaStore();
+  const reprocessQueue = new InMemoryQueue();
   /** Fila falsa (exportações, reaplicação de taxa e importações): guarda os jobs e falha sob comando. */
   const fakeQueue = {
     async enqueue(queue: string, payload: Readonly<Record<string, unknown>>) {
@@ -210,6 +225,35 @@ export async function startAuthHarness(): Promise<AuthHarness> {
         clock,
         reader: createInternalReader(createDatabase(db.internal), { now: () => clock.now() }),
         audit: createInternalAuditStore(createDatabase(db.internal)),
+        limits: createTenantLimitsAdmin(createDatabase(db.internal)),
+        trial: createTenantTrialAdmin(createDatabase(db.internal)),
+        supportEntries: createSupportEntriesReader(createDatabase(db.internal), {
+          log: {
+            warn: (fields, message) => logLines.push(JSON.stringify({ ...fields, msg: message })),
+          },
+        }),
+        reprocess: createReprocessMessage({
+          admin: createMessageReprocessAdmin({
+            internal: createDatabase(db.internal),
+            ingest: createDatabase(db.ingest),
+            app: createDatabase(appPool),
+          }),
+          queue: reprocessQueue,
+        }),
+        ownerEmail: createOwnerEmailChange({
+          store: createOwnerEmailChangeStore({
+            internal: createDatabase(db.internal),
+            auth: createDatabase(authPool),
+          }),
+          email,
+          hasher: createOwnerEmailCodeHasher(SECRET),
+          clock,
+          internalStaff,
+          // Vai para o mesmo fluxo de log do app (a prova de que nada sensível sai por ele).
+          log: {
+            error: (fields, message) => logLines.push(JSON.stringify({ ...fields, msg: message })),
+          },
+        }),
       },
       entries: { ...panel, clock, store: createEntryStore(panel.appDb), newId: uuidv7 },
       reports: { ...panel, taxRepo: createTaxRepo(panel.appDb) },
@@ -229,6 +273,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
         members: createMembersRepo(panel.appDb),
         accountants: createAccessRepo(panel.appDb),
         taxRepo: createTaxRepo(panel.appDb),
+        supportAccess: createSupportAccessStore(panel.appDb),
         directory: createMemberDirectory(createDatabase(authPool)),
         productPhoneE164: PRODUCT_PHONE,
         email,
@@ -382,6 +427,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
   return {
     exports: exportsKit,
     media,
+    reprocessQueue,
     internalStaff,
     setMergeLimit: (limit) => {
       limits.mergeLimit = limit;

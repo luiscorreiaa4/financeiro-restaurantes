@@ -9,7 +9,6 @@ import {
 } from "@app/ai";
 import type { Env } from "@app/config/env";
 import {
-  AI_COST_DEFAULTS,
   DEFAULT_USAGE_LIMITS,
   type EmailSender,
   type ExportFileStore,
@@ -41,20 +40,28 @@ import {
   createInternalReader,
   createMemberDirectory,
   createMembersRepo,
+  createMessageReprocessAdmin,
   createMonthCostStore,
   createOutboundMessageRepo,
   createOwnedUnitsStore,
+  createOwnerEmailChangeStore,
   createPanelAccessStore,
   createPool,
   createSenderDirectory,
   createSignupRepo,
   createSignupStore,
   createSuppliersSettingsRepo,
+  createSupportAccessStore,
+  createSupportEntriesReader,
   createTaxRepo,
   createTenantConversationRepo,
+  createTenantLimitsAdmin,
+  createTenantLimitsStore,
+  createTenantTrialAdmin,
   createUnitSettingsRepo,
   createUsageGuardStore,
   createWhatsappQueryStore,
+  type Database,
   uuidv7,
 } from "@app/db";
 import type { AppDeps } from "./app";
@@ -99,6 +106,12 @@ import {
   createCostAlertHook,
   createTenantName,
 } from "./modules/internal/check-cost-alerts";
+import { createLimitsFor, createQueriesQuotaFor } from "./modules/internal/effective-limits-for";
+import {
+  createOwnerEmailChange,
+  createOwnerEmailCodeHasher,
+} from "./modules/internal/owner-email-change";
+import { createReprocessMessage } from "./modules/internal/reprocess-message";
 import { createProfileService } from "./modules/profile/profile-service";
 import { createQueryHandlers } from "./modules/queries/query-handlers";
 import {
@@ -126,7 +139,7 @@ export async function compose(
   const ingestPool = createPool(env.DATABASE_INGEST_URL);
   const queue = await createPgBossQueue(env.DATABASE_ADMIN_URL, onQueueError);
   const repo = createInboundIngestRepo(createDatabase(ingestPool));
-  const auth = composeAuth(env, queue);
+  const auth = composeAuth(env, queue, createDatabase(ingestPool));
 
   return {
     deps: {
@@ -162,6 +175,8 @@ export async function compose(
 function composeAuth(
   env: Env,
   queue: JobQueue,
+  /** Papel do worker (`app_ingest`): reprocessar mensagem com falha escreve o estado dela. */
+  ingestDb: Database,
 ): {
   deps: NonNullable<AppDeps["auth"]>;
   signup: NonNullable<AppDeps["signup"]>;
@@ -354,6 +369,8 @@ function composeAuth(
       accountants: createAccessRepo(appDb),
       // Imposto estimado (F12, RF39): configuração só do dono, gravada com auditoria.
       taxRepo: createTaxRepo(appDb),
+      // Autorização do suporte (F10b, RF38.R3): só o dono, pelo papel `app` sob RLS.
+      supportAccess: createSupportAccessStore(appDb),
       productPhoneE164: productPhoneOf(env.PRODUCT_WHATSAPP_NUMBER),
       email,
       loginUrl: new URL("/login", env.APP_URL).toString(),
@@ -384,6 +401,26 @@ function composeAuth(
             clock,
             reader: createInternalReader(internalDb, { now: () => clock.now() }),
             audit: createInternalAuditStore(internalDb),
+            limits: createTenantLimitsAdmin(internalDb),
+            trial: createTenantTrialAdmin(internalDb),
+            supportEntries: createSupportEntriesReader(internalDb, { log: logger }),
+            reprocess: createReprocessMessage({
+              admin: createMessageReprocessAdmin({
+                internal: internalDb,
+                ingest: ingestDb,
+                app: appDb,
+              }),
+              queue,
+            }),
+            ownerEmail: createOwnerEmailChange({
+              store: createOwnerEmailChangeStore({ internal: internalDb, auth: authDb }),
+              email,
+              // Chave derivada do segredo de autenticação: sem variável nova (RF03.Obs3).
+              hasher: createOwnerEmailCodeHasher(env.AUTH_SECRET),
+              clock,
+              internalStaff,
+              log: logger,
+            }),
           },
     async close() {
       await background.drain();
@@ -448,6 +485,8 @@ export async function composeWorker(
   // Quem enfileira no worker (exportação e planilha recebida pelo WhatsApp).
   const queue = await createPgBossQueue(env.DATABASE_ADMIN_URL, onQueueError);
   const imports = createImportRepo(appDb);
+  // Limites próprios da empresa (RF21, C11): lidos pelo papel `app`, sob RLS.
+  const tenantLimits = createTenantLimitsStore(appDb);
   // Consultas pelo WhatsApp (E12a): o atalho `resumo` e a pergunta livre.
   const queryHandlers = createQueryHandlers({
     store: entryStore,
@@ -457,6 +496,7 @@ export async function composeWorker(
     newId: uuidv7,
     appUrl: env.APP_URL.replace(/\/+$/, ""),
     logger,
+    quotaFor: createQueriesQuotaFor(tenantLimits),
   });
   const entryHandlers = createEntryHandlers({
     store: entryStore,
@@ -520,7 +560,7 @@ export async function composeWorker(
     email: createAuthEmailSender(env),
     staffEmails: parseStaffEmails(env.INTERNAL_STAFF_EMAILS),
     tenantName: createTenantName(appDb),
-    limitsFor: async () => AI_COST_DEFAULTS,
+    limitsFor: createLimitsFor(tenantLimits),
     now: () => clock.now(),
   });
   const processInbound = createProcessInbound({

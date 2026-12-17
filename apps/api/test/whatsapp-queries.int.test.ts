@@ -28,6 +28,7 @@ import {
   createOutboundMessageRepo,
   createSenderDirectory,
   createTenantConversationRepo,
+  createTenantLimitsStore,
   createUsageGuardStore,
   createWhatsappQueryStore,
   DEV_PHONES,
@@ -51,6 +52,7 @@ import {
   createPendingAnswerRouter,
   createSwitchHandlers,
 } from "../src/modules/inbound/switch-handlers";
+import { createQueriesQuotaFor } from "../src/modules/internal/effective-limits-for";
 import {
   createQueryHandlers,
   PENDING_ENTRY_STILL_OPEN_HINT,
@@ -77,7 +79,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await db.admin.query(
-    "truncate outbound_messages, whatsapp_opt_ins, pending_questions, ai_usage, whatsapp_queries, inbound_messages cascade",
+    "truncate outbound_messages, whatsapp_opt_ins, pending_questions, ai_usage, whatsapp_queries, inbound_messages, tenant_limit_overrides cascade",
   );
   await db.admin.query("delete from entry_versions");
   await db.admin.query("delete from entries");
@@ -167,6 +169,7 @@ function world(script: Script = {}) {
     newId: uuidv7,
     appUrl: "https://painel.exemplo.com.br",
     logger,
+    quotaFor: createQueriesQuotaFor(createTenantLimitsStore(appDb)),
   });
   const switchHandlers = createSwitchHandlers({
     choices: createChoiceStore(appDb),
@@ -675,6 +678,80 @@ describe("consultas pelo WhatsApp (RF20)", () => {
     expect(reply?.purpose).toBe("report");
     const sums = await sqlSums(DEMO, await unitIds(DEMO, ["Matriz"]), false);
     expect(cents(reply?.text ?? "", "Receita")).toBe(sums.gross);
+  });
+
+  /** Consultas do gerente no mês: a cota é da empresa e as mensagens dele não pesam na rajada do dono. */
+  async function useQuota(tenantId: string, queries: number) {
+    await db.admin.query(
+      `insert into inbound_messages (id, tenant_id, user_id, wa_message_id, type, raw)
+       select gen_random_uuid(), $1, $2, 'cota.' || g, 'text', '{}'::jsonb
+         from generate_series(1, $3::int) g`,
+      [tenantId, MANAGER_ID, queries],
+    );
+    await db.admin.query(
+      `insert into whatsapp_queries (id, tenant_id, user_id, inbound_message_id, query_kind)
+       select gen_random_uuid(), tenant_id, user_id, id, 'summary' from inbound_messages
+        where tenant_id = $1 and wa_message_id like 'cota.%'`,
+      [tenantId],
+    );
+  }
+  async function setQuota(tenantId: string, queries: number) {
+    await db.admin.query(
+      `insert into tenant_limit_overrides (id, tenant_id, whatsapp_queries_per_month, updated_by)
+       values ($1, $2, $3, $4)`,
+      [uuidv7(), tenantId, queries, OWNER_ID],
+    );
+  }
+
+  it("cota própria de 10 recusa a 11ª consulta (F10b, C11)", async () => {
+    await seedLedger();
+    await setQuota(DEMO, 10);
+    await useQuota(DEMO, 9);
+    const w = world({
+      extractions: [{ result: queryIntent }, { result: queryIntent }],
+      queries: [
+        { result: { kind: "query", query: summary() } },
+        { result: { kind: "query", query: summary() } },
+      ],
+    });
+
+    await w.say(OWNER, "quanto vendi no mês?");
+    expect((await lastReply())?.purpose).toBe("report");
+
+    await w.say(OWNER, "quanto vendi esse mês de novo?");
+    const refused = await lastReply();
+    expect(refused?.purpose).toBe("notice");
+    expect(refused?.text).toContain("As consultas pelo WhatsApp deste mês acabaram");
+    expect(w.interpreter.calls).toHaveLength(1);
+    expect(await quotaRows()).toHaveLength(10);
+  });
+
+  it("cota própria maior que 300 deixa passar quem o padrão já recusaria", async () => {
+    await seedLedger();
+    await setQuota(DEMO, 1000);
+    await useQuota(DEMO, 300);
+    const w = world({
+      extractions: [{ result: queryIntent }],
+      queries: [{ result: { kind: "query", query: summary() } }],
+    });
+
+    await w.say(OWNER, "quanto vendi no mês?");
+
+    expect((await lastReply())?.purpose).toBe("report");
+  });
+
+  it("a cota própria de uma empresa não vale para a outra", async () => {
+    await seedLedger();
+    await setQuota(DEMO_2, 1);
+    await useQuota(DEMO_2, 1);
+    const w = world({
+      extractions: [{ result: queryIntent }],
+      queries: [{ result: { kind: "query", query: summary() } }],
+    });
+
+    await w.say(OWNER, "quanto vendi no mês?");
+
+    expect((await lastReply())?.purpose).toBe("report");
   });
 });
 

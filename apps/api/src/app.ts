@@ -20,6 +20,10 @@ import { type CategoriesRoutesDeps, categoriesRoutes } from "./http/settings/cat
 import { type FeeReapplyRoutesDeps, feeReapplyRoutes } from "./http/settings/fee-reapply-routes";
 import { type MembersRoutesDeps, membersRoutes } from "./http/settings/members-routes";
 import { type SuppliersRoutesDeps, suppliersRoutes } from "./http/settings/suppliers-routes";
+import {
+  type SupportAccessRoutesDeps,
+  supportAccessRoutes,
+} from "./http/settings/support-access-routes";
 import { type TaxRoutesDeps, taxRoutes } from "./http/settings/tax-routes";
 import { type UnitsRoutesDeps, unitsRoutes } from "./http/settings/units-routes";
 import { type SignupRoutesDeps, signupRoutes } from "./http/signup/signup-routes";
@@ -56,7 +60,8 @@ export interface AppDeps {
     FeeReapplyRoutesDeps &
     MembersRoutesDeps &
     AccountantsRoutesDeps &
-    TaxRoutesDeps;
+    TaxRoutesDeps &
+    SupportAccessRoutesDeps;
   /** Reativar unidade no acesso restrito (F6a, DD-33): `/api/restricted/units*`. */
   readonly restricted?: RestrictedUnitsDeps;
   /** Painel interno da equipe (F10a, RF38): `/api/internal/*`. Sem o banco interno fica de fora. */
@@ -108,6 +113,7 @@ export function buildApp(env: Pick<Env, "LOG_LEVEL" | "APP_URL">, deps: AppDeps 
   if (deps.settings) app.register(membersRoutes, { deps: deps.settings });
   if (deps.settings) app.register(accountantsRoutes, { deps: deps.settings });
   if (deps.settings) app.register(taxRoutes, { deps: deps.settings });
+  if (deps.settings) app.register(supportAccessRoutes, { deps: deps.settings });
   if (deps.restricted) app.register(restrictedUnitsRoutes, { deps: deps.restricted });
   if (deps.internal) app.register(internalRoutes, { deps: deps.internal });
 
