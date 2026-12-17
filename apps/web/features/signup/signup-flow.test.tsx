@@ -1,6 +1,7 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api/client";
 import type { SignupApi } from "./signup-api";
 import { SignupFlow } from "./signup-flow";
 import { apiError, fakeSignupApi, pickCity } from "./signup-test-helpers";
@@ -287,6 +288,66 @@ describe("cadastro do dono", () => {
     expect(onDone).toHaveBeenCalledTimes(1);
     // Depois do sucesso o botão não volta: nada de segundo envio.
     expect(screen.getByRole("button", { name: /Criar conta|Criando/ })).toBeDisabled();
+  });
+
+  it("campo de código de indicação é opcional e vai no envio só quando preenchido (RF01.R14)", async () => {
+    const user = userEvent.setup();
+    const api = fakeSignupApi();
+    renderFlow(api);
+    await reachForm(user);
+    await fillValidForm(user);
+    expect(screen.getByLabelText("Código de indicação (opcional)")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Código de indicação (opcional)"), " contabilx ");
+
+    await user.click(screen.getByRole("button", { name: "Criar conta" }));
+
+    expect(api.submitSignup).toHaveBeenCalledWith(
+      expect.objectContaining({ referralCode: "contabilx" }),
+    );
+  });
+
+  it("sem código de indicação o envio não leva o campo", async () => {
+    const user = userEvent.setup();
+    const api = fakeSignupApi();
+    renderFlow(api);
+    await reachForm(user);
+    await fillValidForm(user);
+    await user.type(screen.getByLabelText("Código de indicação (opcional)"), "   ");
+
+    await user.click(screen.getByRole("button", { name: "Criar conta" }));
+
+    const sent = vi.mocked(api.submitSignup).mock.calls[0]?.[0];
+    expect(sent).toBeDefined();
+    expect(sent).not.toHaveProperty("referralCode");
+  });
+
+  it("422 referral_code_not_found marca o campo com o texto fixo e apagar o campo deixa enviar", async () => {
+    const user = userEvent.setup();
+    const submitSignup = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiError("A API respondeu 422", 422, { code: "referral_code_not_found" }),
+      )
+      .mockResolvedValueOnce({ tenantId: "tenant-1" });
+    const onDone = renderFlow(fakeSignupApi({ submitSignup }));
+    await reachForm(user);
+    await fillValidForm(user);
+    const field = screen.getByLabelText("Código de indicação (opcional)");
+    await user.type(field, "NAOEXISTE");
+
+    await user.click(screen.getByRole("button", { name: "Criar conta" }));
+
+    const message = "Código não encontrado. Confira ou apague o campo para continuar.";
+    await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
+    expect(field).toHaveAccessibleDescription(new RegExp(message));
+    expect(onDone).not.toHaveBeenCalled();
+    // Apagar o campo tira o erro e o mesmo formulário segue, sem o campo.
+    await user.clear(field);
+    expect(field).not.toHaveAttribute("aria-invalid", "true");
+    await user.click(screen.getByRole("button", { name: "Criar conta" }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(submitSignup).toHaveBeenCalledTimes(2);
+    expect(submitSignup.mock.calls[1]?.[0]).not.toHaveProperty("referralCode");
   });
 
   it("password and confirmation must match before sending", async () => {

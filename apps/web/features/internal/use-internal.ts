@@ -13,6 +13,7 @@ export const internalKeys = {
   usage: (month: string) => ["internal", "usage", month],
   health: ["internal", "health"],
   alerts: (month: string) => ["internal", "alerts", month],
+  referralCodes: ["internal", "referral-codes"],
 } as const;
 
 export function useInternalApi(): InternalApi {
@@ -58,4 +59,8 @@ export function useInternalHealth(api: InternalApi) {
 
 export function useInternalAlerts(api: InternalApi, month: string) {
   return useQuery({ queryKey: internalKeys.alerts(month), queryFn: () => api.alerts(month) });
+}
+
+export function useInternalReferralCodes(api: InternalApi) {
+  return useQuery({ queryKey: internalKeys.referralCodes, queryFn: () => api.referralCodes() });
 }

@@ -15,8 +15,6 @@ import { citiesForForm } from "./cities-for-form";
 import { hashSignupEmail } from "./signup-hashing";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** `valid_from` do imposto é a data de criação neste fuso (F1b, spec). */
-const SIGNUP_TIME_ZONE = "America/Sao_Paulo";
 
 export interface CreateCompanyDeps {
   readonly repo: {
@@ -87,7 +85,8 @@ export function createCreateCompany(deps: CreateCompanyDeps): CreateCompany {
       ids: { tenantId: deps.newId(), unitId: deps.newId(), membershipId: deps.newId() },
       now,
       trialEndsAt: new Date(now.getTime() + TRIAL_DAYS * DAY_MS),
-      signupDate: deps.clock.today(SIGNUP_TIME_ZONE),
+      // `valid_from` do imposto é o mês do cadastro no fuso da unidade (RF04.R4), não o de São Paulo.
+      signupDate: deps.clock.today(form.unit.timezone),
       legal: LEGAL_VERSIONS,
       emailHash: hashSignupEmail(input.email),
       ip: input.ip,

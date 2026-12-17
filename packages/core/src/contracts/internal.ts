@@ -7,6 +7,7 @@ import type { InboundMessageType } from "../ports/ports";
 import { MEMBER_EMAIL_MAX } from "../registry/member";
 import { UNIT_STATUSES } from "../registry/unit";
 import { ACCOUNT_STATUSES } from "../signup/signup-defaults";
+import { normalizeReferralCode, PARTNER_KINDS } from "../signup/signup-rules";
 import {
   ENTRY_CURSOR_MAX,
   ENTRY_PAGE_DEFAULT,
@@ -37,7 +38,8 @@ void _inboundTypes;
  * acrescentam: `support_access_required` (403, sem autorização vigente do dono), `message_has_entries`
  * `not_failed` e `reprocess_pending` (409, reprocessar; o último é job ainda pendente na fila), `not_owner` (422) e `email_in_use` (409) na troca do e-mail do
  * dono, `invalid_code` (422, código errado), `too_many_attempts` (429), `expired` (410), `same_email` (422, e-mail novo igual ao atual)
- * e `staff_email` (422, o e-mail novo ou o usuário-alvo é da equipe do produto).
+ * e `staff_email` (422, o e-mail novo ou o usuário-alvo é da equipe do produto). Os códigos de
+ * indicação da F10c acrescentam `referral_code_taken` (409, código já cadastrado).
  */
 export const INTERNAL_ERROR_CODES = [
   "forbidden",
@@ -55,6 +57,7 @@ export const INTERNAL_ERROR_CODES = [
   "expired",
   "same_email",
   "staff_email",
+  "referral_code_taken",
 ] as const;
 export const internalErrorCodeSchema = z.enum(INTERNAL_ERROR_CODES);
 
@@ -73,6 +76,8 @@ export const internalAccountListQuerySchema = z
   .object({
     /** Nome, CNPJ ou final do celular do dono. */
     q: z.string().trim().min(1).max(ENTRY_SEARCH_MAX).optional(),
+    /** Só as contas que vieram por este código de indicação (F10c, C16). */
+    referralCodeId: idSchema.optional(),
     cursor: z.string().min(1).max(ENTRY_CURSOR_MAX).optional(),
     limit: z.coerce
       .number<string | number>()
@@ -281,6 +286,46 @@ export const internalOwnerEmailConfirmBodySchema = z
 
 export const internalOwnerEmailConfirmSchema = z.object({ confirmedAt: timestampSchema }).strict();
 
+/** Teto do nome do parceiro que indicou (RF01.R14). */
+export const PARTNER_NAME_MAX = 120;
+
+const partnerNameSchema = z.string().trim().min(1).max(PARTNER_NAME_MAX);
+
+/** Código de indicação da equipe; `accountCount` é contado no servidor (contas por `referral_code_id`). */
+export const internalReferralCodeSchema = z
+  .object({
+    id: idSchema,
+    code: z.string(),
+    partnerName: z.string(),
+    partnerKind: z.enum(PARTNER_KINDS),
+    active: z.boolean(),
+    createdAt: timestampSchema,
+    accountCount: count,
+  })
+  .strict();
+
+export const internalReferralCodeListSchema = z
+  .object({ items: z.array(internalReferralCodeSchema) })
+  .strict();
+
+/**
+ * `POST /referral-codes`: o código vira maiúsculas sem espaços (RF01.R14). Autor e data nunca vêm
+ * do corpo: o autor é a sessão da equipe e a data é do servidor.
+ */
+export const internalReferralCodeBodySchema = z
+  .object({
+    code: z.string().max(64).transform(normalizeReferralCode).pipe(z.string()),
+    partnerName: partnerNameSchema,
+    partnerKind: z.enum(PARTNER_KINDS),
+  })
+  .strict();
+
+/** `PATCH /referral-codes/:id`: só nome e situação; o código e o tipo não mudam. */
+export const internalReferralCodePatchSchema = z
+  .object({ partnerName: partnerNameSchema.optional(), active: z.boolean().optional() })
+  .strict()
+  .refine((body) => body.partnerName !== undefined || body.active !== undefined);
+
 export type InternalErrorCode = z.infer<typeof internalErrorCodeSchema>;
 export type InternalAccountListQuery = z.infer<typeof internalAccountListQuerySchema>;
 export type InternalMonthQuery = z.infer<typeof internalMonthQuerySchema>;
@@ -304,4 +349,8 @@ export type InternalReprocess = z.infer<typeof internalReprocessSchema>;
 export type InternalOwnerEmailBody = z.infer<typeof internalOwnerEmailBodySchema>;
 export type InternalOwnerEmailRequest = z.infer<typeof internalOwnerEmailRequestSchema>;
 export type InternalOwnerEmailConfirmBody = z.infer<typeof internalOwnerEmailConfirmBodySchema>;
+export type InternalReferralCode = z.infer<typeof internalReferralCodeSchema>;
+export type InternalReferralCodeList = z.infer<typeof internalReferralCodeListSchema>;
+export type InternalReferralCodeBody = z.infer<typeof internalReferralCodeBodySchema>;
+export type InternalReferralCodePatch = z.infer<typeof internalReferralCodePatchSchema>;
 export type InternalOwnerEmailConfirm = z.infer<typeof internalOwnerEmailConfirmSchema>;

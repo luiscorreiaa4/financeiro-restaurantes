@@ -175,6 +175,8 @@ interface FormOptions {
   tradeName?: string;
   taxRegime?: string;
   termsAccepted?: boolean;
+  /** Valor bruto do campo `referralCode`; sem a chave, o campo nem vai no corpo. */
+  referralCode?: unknown;
 }
 
 function form(options: FormOptions = {}) {
@@ -194,8 +196,23 @@ function form(options: FormOptions = {}) {
     },
     unit: { name: "Centro", city: "Maceió", uf: "AL" },
     terms: { accepted: options.termsAccepted ?? true },
+    ...("referralCode" in options ? { referralCode: options.referralCode } : {}),
   };
 }
+
+/** Código de indicação cadastrado pela equipe (gravado direto, como o seed ou o /interno). */
+async function seedReferralCode(code: string, active = true): Promise<string> {
+  const id = uuidv7();
+  await db.admin.query(
+    "insert into referral_codes (id, code, partner_name, partner_kind, active) values ($1, $2, $3, $4, $5)",
+    [id, code, "Contabilidade X", "accountant", active],
+  );
+  return id;
+}
+
+const referralOf = async (tenantId: string): Promise<string | null> =>
+  (await db.admin.query("select referral_code_id from tenants where id = $1", [tenantId])).rows[0]
+    .referral_code_id;
 
 function postSignup(body: unknown) {
   return app.inject({
@@ -597,5 +614,90 @@ describe("gravação da conta no autocadastro (RF01)", () => {
     expect(
       await count("tax_settings where tenant_id = $1", [notSure.response.json().tenantId]),
     ).toBe(0);
+  });
+
+  describe("código de indicação (RF01.R14, C16)", () => {
+    it('" contabilx " é aceito como CONTABILX e o tenant guarda referral_code_id', async () => {
+      const id = await seedReferralCode("CONTABILX");
+      const { response } = await signup({ referralCode: " contabilx " });
+      expect(response.statusCode).toBe(201);
+      expect(await referralOf(response.json().tenantId)).toBe(id);
+    });
+
+    it("código inexistente: 422 referral_code_not_found, só { code }, sem eco, nada criado nem comprovante gasto", async () => {
+      const address = newEmail();
+      const tradeName = `Restaurante ${unique()}`;
+      const receipt = await issueReceipt(address);
+      const body = { receipt, email: address, ...form({ tradeName, referralCode: "NAOEXISTE" }) };
+      const response = await postSignup(body);
+      expect(response.statusCode).toBe(422);
+      expect(response.json()).toEqual({ code: "referral_code_not_found" });
+      expect(response.body).not.toContain("NAOEXISTE");
+      await expectNothingWritten(address, tradeName);
+      expect(await receiptConsumed(address)).toBe(false);
+      // Apagado o campo, o mesmo comprovante conclui o cadastro (RF01.R14).
+      const retry = await postSignup({ ...body, referralCode: "" });
+      expect(retry.statusCode).toBe(201);
+      expect(await referralOf(retry.json().tenantId)).toBeNull();
+    });
+
+    it("código inativo é indistinguível do inexistente (mesmo status e corpo) e não cria nada", async () => {
+      await seedReferralCode("DESATIVADO", false);
+      const inactive = await signup({ referralCode: "desativado" });
+      const missing = await signup({ referralCode: "nunca-existiu" });
+      expect(inactive.response.statusCode).toBe(422);
+      expect(inactive.response.statusCode).toBe(missing.response.statusCode);
+      expect(inactive.response.body).toBe(missing.response.body);
+      expect(await count("users where email = $1", [inactive.email])).toBe(0);
+    });
+
+    it("comprovante inválido dá 401 antes de qualquer 422 de código (formato ruim ou inexistente)", async () => {
+      for (const referralCode of ["ab", "NAOEXISTE", 123]) {
+        const address = newEmail();
+        const body = { receipt: "comprovante-falso", email: address, ...form({ referralCode }) };
+        const response = await postSignup(body);
+        expect(response.statusCode, JSON.stringify(referralCode)).toBe(401);
+        expect(response.json().code).toBe("RECEIPT_INVALID");
+      }
+    });
+
+    it("fora do formato (curto, com espaço, longo, não é texto) é recusado como inexistente", async () => {
+      for (const referralCode of ["ab", "con tab", "x".repeat(33), 123, ["ABC"]]) {
+        const { response } = await signup({ referralCode });
+        expect(response.statusCode, JSON.stringify(referralCode)).toBe(422);
+        expect(response.json()).toEqual({ code: "referral_code_not_found" });
+      }
+    });
+
+    it("campo ausente, vazio, em branco ou nulo: cadastro normal sem origem", async () => {
+      await seedReferralCode("QUALQUER");
+      for (const options of [
+        {},
+        { referralCode: "" },
+        { referralCode: "   " },
+        { referralCode: null },
+      ]) {
+        const { response } = await signup(options);
+        expect(response.statusCode, JSON.stringify(options)).toBe(201);
+        expect(await referralOf(response.json().tenantId)).toBeNull();
+      }
+    });
+
+    it("erro de formulário continua 400, mesmo com código válido", async () => {
+      await seedReferralCode("VALIDO");
+      const { response } = await signup({ referralCode: "VALIDO", termsAccepted: false });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().code).toBe("INVALID_FIELDS");
+    });
+
+    it("desativar o código entre o cadastro dele e o uso: o cadastro seguinte é recusado, o anterior guarda a origem", async () => {
+      const id = await seedReferralCode("TEMPORARIO");
+      const first = await signup({ referralCode: "TEMPORARIO" });
+      expect(first.response.statusCode).toBe(201);
+      await db.admin.query("update referral_codes set active = false where id = $1", [id]);
+      const second = await signup({ referralCode: "TEMPORARIO" });
+      expect(second.response.statusCode).toBe(422);
+      expect(await referralOf(first.response.json().tenantId)).toBe(id);
+    });
   });
 });

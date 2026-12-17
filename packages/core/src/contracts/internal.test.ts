@@ -16,6 +16,10 @@ import {
   internalOwnerEmailConfirmBodySchema,
   internalOwnerEmailConfirmSchema,
   internalOwnerEmailRequestSchema,
+  internalReferralCodeBodySchema,
+  internalReferralCodeListSchema,
+  internalReferralCodePatchSchema,
+  internalReferralCodeSchema,
   internalReprocessSchema,
   internalUsageSchema,
   QUERIES_PER_MONTH_MAX,
@@ -197,6 +201,7 @@ describe("contrato do painel interno (RF38)", () => {
       "expired",
       "same_email",
       "staff_email",
+      "referral_code_taken",
     ]);
   });
 
@@ -414,5 +419,83 @@ describe("troca do e-mail do dono (C12, C19)", () => {
       accepts(internalOwnerEmailConfirmBodySchema, { changeId: ID, code: "123456", extra: 1 }),
     ).toBe(false);
     expect(accepts(internalOwnerEmailConfirmSchema, { confirmedAt: AT })).toBe(true);
+  });
+});
+
+describe("códigos de indicação (RF01.R14, C16)", () => {
+  const item = {
+    id: ID,
+    code: "CONTABILX",
+    partnerName: "Contabilidade X",
+    partnerKind: "accountant",
+    active: true,
+    createdAt: AT,
+    accountCount: 3,
+  };
+
+  it("o item e a lista são estritos e trazem a contagem de contas", () => {
+    expect(internalReferralCodeSchema.parse(item)).toEqual(item);
+    expect(internalReferralCodeListSchema.parse({ items: [item] })).toEqual({ items: [item] });
+    expect(internalReferralCodeSchema.safeParse({ ...item, extra: 1 }).success).toBe(false);
+    expect(internalReferralCodeSchema.safeParse({ ...item, accountCount: -1 }).success).toBe(false);
+    expect(internalReferralCodeSchema.safeParse({ ...item, partnerKind: "x" }).success).toBe(false);
+  });
+
+  it("criar: o código é aparado e posto em maiúsculas; formato ruim é recusado", () => {
+    const parsed = internalReferralCodeBodySchema.parse({
+      code: " contabilx ",
+      partnerName: "  Contabilidade X ",
+      partnerKind: "accountant",
+    });
+    expect(parsed).toEqual({
+      code: "CONTABILX",
+      partnerName: "Contabilidade X",
+      partnerKind: "accountant",
+    });
+    for (const code of ["ab", "con tab", "a".repeat(33), "", 7]) {
+      expect(
+        internalReferralCodeBodySchema.safeParse({ code, partnerName: "X", partnerKind: "other" })
+          .success,
+        String(code),
+      ).toBe(false);
+    }
+  });
+
+  it("criar: nome obrigatório (até 120), tipo conhecido, sem campo extra (nem autor nem data)", () => {
+    const ok = { code: "ABC", partnerName: "X", partnerKind: "other" };
+    expect(internalReferralCodeBodySchema.safeParse(ok).success).toBe(true);
+    expect(internalReferralCodeBodySchema.safeParse({ ...ok, partnerName: "   " }).success).toBe(
+      false,
+    );
+    expect(
+      internalReferralCodeBodySchema.safeParse({ ...ok, partnerName: "x".repeat(121) }).success,
+    ).toBe(false);
+    expect(internalReferralCodeBodySchema.safeParse({ ...ok, partnerKind: "x" }).success).toBe(
+      false,
+    );
+    for (const extra of [{ createdBy: ID }, { createdAt: AT }, { active: false }, { id: ID }]) {
+      expect(internalReferralCodeBodySchema.safeParse({ ...ok, ...extra }).success).toBe(false);
+    }
+  });
+
+  it("alterar: só nome e situação, ao menos um, sem o código nem o tipo", () => {
+    expect(internalReferralCodePatchSchema.parse({ active: false })).toEqual({ active: false });
+    expect(internalReferralCodePatchSchema.parse({ partnerName: " Novo " })).toEqual({
+      partnerName: "Novo",
+    });
+    for (const bad of [{}, { code: "NOVO" }, { partnerKind: "other" }, { active: "sim" }]) {
+      expect(internalReferralCodePatchSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(
+        false,
+      );
+    }
+  });
+
+  it("a lista de contas filtra por código de indicação (uuid)", () => {
+    expect(internalAccountListQuerySchema.parse({ referralCodeId: ID }).referralCodeId).toBe(ID);
+    expect(internalAccountListQuerySchema.safeParse({ referralCodeId: "x" }).success).toBe(false);
+  });
+
+  it("o erro `referral_code_taken` é um código conhecido", () => {
+    expect(internalErrorCodeSchema.parse("referral_code_taken")).toBe("referral_code_taken");
   });
 });

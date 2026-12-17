@@ -189,3 +189,36 @@ export function validateSignupInput(
     terms: { accepted: true },
   });
 }
+
+/** Tipos de parceiro que indica clientes (RF01.R14, desenho F10 C16). */
+export const PARTNER_KINDS = ["accountant", "other"] as const;
+export type PartnerKind = (typeof PARTNER_KINDS)[number];
+
+/** Código de indicação já normalizado: maiúsculas, dígitos e hífen, de 3 a 32 caracteres. */
+export const REFERRAL_CODE_PATTERN = /^[A-Z0-9-]{3,32}$/;
+const REFERRAL_CODE_INPUT = /^[A-Za-z0-9-]{3,32}$/;
+
+/**
+ * Normaliza o código de indicação digitado (RF01.R14): aparas e maiúsculas. Vazio ou fora do
+ * formato dá `null`. A checagem vale sobre o texto digitado, antes de pôr em maiúsculas, para que
+ * letras que se expandem (como "ß") não virem um código válido.
+ */
+export function normalizeReferralCode(raw: string): string | null {
+  const text = raw.trim();
+  return REFERRAL_CODE_INPUT.test(text) ? text.toUpperCase() : null;
+}
+
+/**
+ * Lê o campo `referralCode` do cadastro (RF01.R14): ausente, nulo ou em branco é cadastro normal
+ * (`null`); texto fora do formato, ou que não é texto, nunca existe no cadastro e é recusado como
+ * código inexistente.
+ */
+export function readReferralCodeField(
+  raw: unknown,
+): Result<string | null, "referral_code_invalid"> {
+  if (raw === undefined || raw === null) return ok(null);
+  if (typeof raw !== "string") return err("referral_code_invalid");
+  if (raw.trim() === "") return ok(null);
+  const code = normalizeReferralCode(raw);
+  return code === null ? err("referral_code_invalid") : ok(code);
+}

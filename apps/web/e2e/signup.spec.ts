@@ -209,3 +209,51 @@ test("município: lista do estado com busca sem acento, só aceita item da lista
   await page.getByLabel("Estado (UF)").selectOption("AL");
   await expect(city).toHaveValue("");
 });
+
+// Código de indicação (F10c, RF01.R14). A API falsa só conhece CONTABILX.
+async function reachForm(page: Page) {
+  await confirmEmail(page);
+  await expect(page.getByText("E-mail confirmado:")).toBeVisible();
+  await page.getByLabel("Nome completo").fill("Zé da Silva");
+  await page.getByLabel("Celular (WhatsApp)").fill("(11) 98765-4321");
+  await fillCompany(page, VALID_CNPJ);
+}
+
+test("código de indicação válido segue para o /bem-vindo (aceita minúsculas e espaços)", async ({
+  page,
+}) => {
+  await reachForm(page);
+  await page.getByLabel("Código de indicação (opcional)").fill(" contabilx ");
+  await page.getByRole("button", { name: "Criar conta" }).click();
+  await expect(page).toHaveURL(/\/bem-vindo$/);
+});
+
+test("código de indicação inexistente é recusado com mensagem e apagar o campo deixa continuar", async ({
+  page,
+}) => {
+  await reachForm(page);
+  const field = page.getByLabel("Código de indicação (opcional)");
+  await field.fill("NAOEXISTE");
+  await page.getByRole("button", { name: "Criar conta" }).click();
+
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await expect(field).toHaveAccessibleDescription(
+    /Código não encontrado\. Confira ou apague o campo/,
+  );
+  await expect(page).toHaveURL(/\/cadastro/);
+
+  await field.fill("");
+  await page.getByRole("button", { name: "Criar conta" }).click();
+  await expect(page).toHaveURL(/\/bem-vindo$/);
+});
+
+test("sem código de indicação o cadastro segue normal e o campo cabe no celular", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await reachForm(page);
+  await expect(page.getByLabel("Código de indicação (opcional)")).toBeVisible();
+  expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
+  await page.getByRole("button", { name: "Criar conta" }).click();
+  await expect(page).toHaveURL(/\/bem-vindo$/);
+});

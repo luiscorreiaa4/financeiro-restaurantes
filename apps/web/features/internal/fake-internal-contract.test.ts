@@ -11,6 +11,10 @@ import {
   internalOwnerEmailBodySchema,
   internalOwnerEmailConfirmSchema,
   internalOwnerEmailRequestSchema,
+  internalReferralCodeBodySchema,
+  internalReferralCodeListSchema,
+  internalReferralCodePatchSchema,
+  internalReferralCodeSchema,
   internalReprocessSchema,
   internalUsageSchema,
   QUERIES_PER_MONTH_MAX,
@@ -270,5 +274,37 @@ describe("API falsa do painel interno: recusa o que o contrato recusa", () => {
   it("reprocessar: corpo vazio passa; qualquer chave é 422", () => {
     const path = "/messages/0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a60/reprocess";
     expect(call("POST", path, { force: true }).status).toBe(422);
+  });
+});
+
+// Códigos de indicação (F10c) na API falsa: dentro do contrato, com os mesmos erros.
+describe("API falsa do painel interno: códigos de indicação", () => {
+  afterEach(() => resetInternal());
+
+  it("lista, cria, altera e recusa duplicado dentro do contrato", () => {
+    const list = answerInternal("/api/internal/referral-codes", "staff");
+    expect(list.status).toBe(200);
+    expect(internalReferralCodeListSchema.safeParse(list.body).success).toBe(true);
+
+    const body = { code: " nova-2026 ", partnerName: "Parceiro Novo", partnerKind: "other" };
+    // O servidor normaliza o código antes de gravar (contrato do corpo).
+    const parsedBody = internalReferralCodeBodySchema.parse(body);
+    expect(parsedBody.code).toBe("NOVA-2026");
+    const created = answerInternal("/api/internal/referral-codes", "staff", "POST", parsedBody);
+    expect(created.status).toBe(201);
+    const item = internalReferralCodeSchema.parse(created.body);
+
+    const duplicate = answerInternal("/api/internal/referral-codes", "staff", "POST", parsedBody);
+    expect(duplicate).toEqual({ status: 409, body: { code: "referral_code_taken" } });
+
+    const patch = internalReferralCodePatchSchema.parse({ active: false });
+    const patched = answerInternal(
+      `/api/internal/referral-codes/${item.id}`,
+      "staff",
+      "PATCH",
+      patch,
+    );
+    expect(patched.status).toBe(200);
+    expect(internalReferralCodeSchema.parse(patched.body).active).toBe(false);
   });
 });

@@ -41,6 +41,7 @@ export const TABLES = [
   "owner_email_changes",
   "payment_methods",
   "pending_questions",
+  "referral_codes",
   "sales_channels",
   "sessions",
   "signup_verifications",
@@ -82,12 +83,14 @@ export const AUTH_TABLES = [
 /**
  * Tabelas do painel interno (RF38): o papel `app` não as lê (no máximo insere o alerta da própria
  * empresa). Ficam fora do meta-teste de leitura por tenant; `internal-grants.int.test.ts` e
- * `support-access.int.test.ts` as cobrem.
+ * `support-access.int.test.ts` as cobrem. `referral_codes` (F10c) é catálogo global da equipe, sem
+ * `tenant_id`: o `app` não tem GRANT nem política, e `referral.int.test.ts` a cobre.
  */
 export const INTERNAL_TABLES = [
   "internal_alerts",
   "internal_audit",
   "owner_email_changes",
+  "referral_codes",
 ] as const;
 
 let phoneCounter = 0;
@@ -449,6 +452,10 @@ export function insertsFor(f: TenantFixture): Record<string, { sql: string; para
               identity_note, expires_at, requested_by)
             values ($1, $2, $3, 'intruso@exemplo.com', 'h', 'other', 'x', now(), $3)`,
       params: [id(), f.tenantId, f.userId],
+    },
+    referral_codes: {
+      sql: "insert into referral_codes (id, code, partner_name, partner_kind) values ($1, 'INTRUSO', 'x', 'other')",
+      params: [id()],
     },
     tax_rules: {
       sql: `insert into tax_rules (id, regime, valid_from, components)

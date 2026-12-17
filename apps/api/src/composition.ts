@@ -47,6 +47,7 @@ import {
   createOwnerEmailChangeStore,
   createPanelAccessStore,
   createPool,
+  createReferralCodeAdmin,
   createSenderDirectory,
   createSignupRepo,
   createSignupStore,
@@ -159,6 +160,7 @@ export async function compose(
       imports: auth.imports,
       settings: auth.settings,
       restricted: auth.restricted,
+      usage: auth.usage,
       ...(auth.internal ? { internal: auth.internal } : {}),
     },
     async close() {
@@ -189,6 +191,7 @@ function composeAuth(
   imports: NonNullable<AppDeps["imports"]>;
   settings: NonNullable<AppDeps["settings"]>;
   restricted: NonNullable<AppDeps["restricted"]>;
+  usage: NonNullable<AppDeps["usage"]>;
   /** Painel interno; ausente sem `DATABASE_INTERNAL_URL`. */
   internal: AppDeps["internal"];
   close(): Promise<void>;
@@ -391,6 +394,13 @@ function composeAuth(
       linkSigner: createExportLinkSigner(env.AUTH_SECRET, clock),
       newId: uuidv7,
     },
+    // Cota de consultas do dono (F10c, RF21.Obs1): a mesma contagem e a mesma cota do canal.
+    usage: {
+      ...panel,
+      clock,
+      queries: createWhatsappQueryStore(appDb),
+      quotaFor: createQueriesQuotaFor(createTenantLimitsStore(appDb)),
+    },
     // Painel interno (F10a, RF38): as mesmas sessões, dados pelo papel `app_internal`.
     internal:
       internalDb === null
@@ -403,6 +413,7 @@ function composeAuth(
             audit: createInternalAuditStore(internalDb),
             limits: createTenantLimitsAdmin(internalDb),
             trial: createTenantTrialAdmin(internalDb),
+            referralCodes: createReferralCodeAdmin(internalDb),
             supportEntries: createSupportEntriesReader(internalDb, { log: logger }),
             reprocess: createReprocessMessage({
               admin: createMessageReprocessAdmin({

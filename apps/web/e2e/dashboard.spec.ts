@@ -44,6 +44,30 @@ test("o dono vê os indicadores do servidor com os valores exatos", async ({ pag
   );
 });
 
+const QUOTA_TEXT =
+  "Você usou 250 de 300 consultas pelo WhatsApp neste mês. No painel não há limite.";
+
+test("o dono acima de 80% da cota de consultas vê a faixa de aviso (RF21.R3)", async ({ page }) => {
+  await signIn(page, "dono");
+  await page.goto(`/dashboard?${PERIOD}&compare=previous_period`);
+  await expect(card(page, "Receita bruta")).toContainText("R$ 10.000,00");
+  await expect(page.getByRole("complementary", { name: "Aviso da cota de consultas" })).toHaveText(
+    QUOTA_TEXT,
+  );
+});
+
+test("o gerente não vê a faixa de cota e não chama a rota", async ({ page }) => {
+  const calls: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/usage/queries")) calls.push(request.url());
+  });
+  await signIn(page, "manager", U1);
+  await page.goto(`/dashboard?${PERIOD}&compare=previous_period`);
+  await expect(card(page, "Receita bruta")).toContainText("R$ 10.000,00");
+  await expect(page.getByText(QUOTA_TEXT)).toHaveCount(0);
+  expect(calls).toEqual([]);
+});
+
 test("o gerente sem VER_FOLHA não vê o cartão de folha e vê Pessoal (restrito)", async ({
   page,
 }) => {

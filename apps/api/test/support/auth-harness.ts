@@ -18,13 +18,16 @@ import {
   createOwnerEmailChangeStore,
   createPanelAccessStore,
   createPool,
+  createReferralCodeAdmin,
   createSuppliersSettingsRepo,
   createSupportAccessStore,
   createSupportEntriesReader,
   createTaxRepo,
   createTenantLimitsAdmin,
+  createTenantLimitsStore,
   createTenantTrialAdmin,
   createUnitSettingsRepo,
+  createWhatsappQueryStore,
   seedDevData,
   uuidv7,
 } from "@app/db";
@@ -42,6 +45,7 @@ import { createInMemoryExportStore } from "../../src/infra/exports/local-export-
 import { InMemoryQueue } from "../../src/infra/in-memory-queue";
 import { createInMemoryMediaStore } from "../../src/infra/media/local-media-store";
 import { createCheckEntry, createCheckSession } from "../../src/modules/auth/check-session";
+import { createQueriesQuotaFor } from "../../src/modules/internal/effective-limits-for";
 import {
   createOwnerEmailChange,
   createOwnerEmailCodeHasher,
@@ -227,6 +231,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
         audit: createInternalAuditStore(createDatabase(db.internal)),
         limits: createTenantLimitsAdmin(createDatabase(db.internal)),
         trial: createTenantTrialAdmin(createDatabase(db.internal)),
+        referralCodes: createReferralCodeAdmin(createDatabase(db.internal)),
         supportEntries: createSupportEntriesReader(createDatabase(db.internal), {
           log: {
             warn: (fields, message) => logLines.push(JSON.stringify({ ...fields, msg: message })),
@@ -303,6 +308,12 @@ export async function startAuthHarness(): Promise<AuthHarness> {
         // Sem categorizador: os itens vão para "Outras despesas".
         itemCategorizer: null,
         newId: uuidv7,
+      },
+      usage: {
+        ...panel,
+        clock,
+        queries: createWhatsappQueryStore(panel.appDb),
+        quotaFor: createQueriesQuotaFor(createTenantLimitsStore(panel.appDb)),
       },
       logStream: { write: (line) => logLines.push(line) },
     },

@@ -1,4 +1,4 @@
-import type { IDENTITY_METHODS } from "@app/core";
+import type { IDENTITY_METHODS, PartnerKind } from "@app/core";
 import type {
   InternalAccountDetail,
   InternalAccountItem,
@@ -53,4 +53,9 @@ export const MESSAGE_TYPE_LABELS: Record<InternalHealthFailure["type"], string> 
 export const ALERT_KIND_LABELS: Record<InternalAlert["kind"], string> = {
   monthly_cost: "Custo do mês",
   cost_per_message: "Custo por mensagem",
+};
+
+export const PARTNER_KIND_LABELS: Record<PartnerKind, string> = {
+  accountant: "Contador",
+  other: "Outro",
 };

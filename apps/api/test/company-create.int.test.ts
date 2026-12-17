@@ -341,6 +341,23 @@ describe("criar outra empresa com usuário logado (F1b, RF01)", () => {
     ).toBe(1);
   });
 
+  it('"Criar outra empresa" ignora o código de indicação, mesmo válido ou inexistente (RF01.R14, C16)', async () => {
+    const codeId = uuidv7();
+    await db.admin.query(
+      "insert into referral_codes (id, code, partner_name, partner_kind) values ($1, 'CONTABILY', 'Contabilidade Y', 'other')",
+      [codeId],
+    );
+    const user = await seedUser();
+    for (const referralCode of ["CONTABILY", "NAOEXISTE"]) {
+      const response = await postCompany({ ...ownForm(user), referralCode }, user.cookie);
+      expect(response.statusCode, referralCode).toBe(201);
+      const { rows } = await db.admin.query("select referral_code_id from tenants where id = $1", [
+        response.json().tenantId,
+      ]);
+      expect(rows[0].referral_code_id, referralCode).toBeNull();
+    }
+  });
+
   it("user without phone (accountant) must send a phone; it is saved; without it → 400 phone_required", async () => {
     const accountant = await seedUser({ role: "accountant", phone: null });
     const missing = form();

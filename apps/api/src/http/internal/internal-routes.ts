@@ -16,6 +16,10 @@ import {
   internalOwnerEmailConfirmBodySchema,
   internalOwnerEmailConfirmSchema,
   internalOwnerEmailRequestSchema,
+  internalReferralCodeBodySchema,
+  internalReferralCodeListSchema,
+  internalReferralCodePatchSchema,
+  internalReferralCodeSchema,
   internalReprocessBodySchema,
   internalReprocessSchema,
   internalUsageSchema,
@@ -25,6 +29,7 @@ import {
 import {
   type createInternalAuditStore,
   type createInternalReader,
+  type createReferralCodeAdmin,
   type createSupportEntriesReader,
   type createTenantLimitsAdmin,
   type createTenantTrialAdmin,
@@ -55,6 +60,8 @@ export type InternalRoutesDeps = InternalGuardDeps & {
   readonly ownerEmail: ReturnType<typeof createOwnerEmailChange>;
   /** Leitura de lançamentos com autorização do dono: visualização e trilha antes da leitura (C14). */
   readonly supportEntries: ReturnType<typeof createSupportEntriesReader>;
+  /** Cadastro dos códigos de indicação (RF01.R14, C16): escrita e trilha na mesma transação. */
+  readonly referralCodes: ReturnType<typeof createReferralCodeAdmin>;
 };
 
 function fail(reply: FastifyReply, status: number, code: InternalErrorCode) {
@@ -170,6 +177,29 @@ export const internalRoutes: FastifyPluginAsync<{ deps: InternalRoutesDeps }> = 
       if (error instanceof InvalidCursorError) return fail(reply, 400, "invalid_request");
       throw error;
     }
+  });
+
+  // Códigos de indicação (RF01.R14, C16). O código e o nome do parceiro nunca vão ao log; o autor
+  // vem da sessão da equipe, nunca do corpo. Erro de corpo é 422 como nas outras escritas.
+  app.get("/api/internal/referral-codes", async () =>
+    internalReferralCodeListSchema.parse({ items: await deps.referralCodes.list() }),
+  );
+
+  app.post("/api/internal/referral-codes", async (request, reply) => {
+    const body = internalReferralCodeBodySchema.safeParse(request.body);
+    if (!body.success) return fail(reply, 422, "invalid_request");
+    const result = await deps.referralCodes.create(body.data, actorOf(request).userId);
+    if (result.kind === "taken") return fail(reply, 409, "referral_code_taken");
+    return reply.code(201).send(internalReferralCodeSchema.parse(result.item));
+  });
+
+  app.patch("/api/internal/referral-codes/:id", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = internalReferralCodePatchSchema.safeParse(request.body);
+    if (!body.success) return fail(reply, 422, "invalid_request");
+    const result = await deps.referralCodes.update(id, body.data, actorOf(request).userId);
+    if (result.kind === "not_found") return fail(reply, 404, "not_found");
+    return internalReferralCodeSchema.parse(result.item);
   });
 
   app.put("/api/internal/accounts/:id/limits", async (request, reply) => {

@@ -10,7 +10,8 @@ Regras deste módulo. As gerais estão no `CLAUDE.md` da raiz; a ordem das etapa
 4. **A autorização real é da API.** Esconder botão é conforto. O `proxy.ts` só redireciona quem não tem cookie.
 5. **Toda chamada à API passa por `lib/api`** (`createApiClient`), com schema Zod na resposta. Erro vira `ApiError` (`status` 0 = API fora do ar). Nunca use dado da API sem validar.
 6. **Toda chave de query de dado de tenant usa `tenantKey(ctx, ...)`** (`lib/query/keys.ts`), que inclui empresa e unidade. Chave escrita à mão para dado de tenant é proibida. Dado do usuário (perfil) não é do tenant e usa chave própria. No servidor, `getQueryClient()` devolve um cliente novo por chamada.
-7. Texto de mensagem de usuário (e conteúdo de arquivo enviado) é entrada não confiável: renderize como texto, nunca como HTML.
+7. **Chaves `["internal", ...]` (painel interno, `features/internal/use-internal.ts`) nunca levam `tenantKey`.** O `/interno` olha várias empresas e não tem `X-Context`; `tenantKey` é só para dado de uma empresa. O inverso também vale: dado de tenant (como a faixa de cota do dashboard) nunca usa chave `internal`.
+8. Texto de mensagem de usuário (e conteúdo de arquivo enviado) é entrada não confiável: renderize como texto, nunca como HTML.
 
 ## Dados, estado e exibição
 

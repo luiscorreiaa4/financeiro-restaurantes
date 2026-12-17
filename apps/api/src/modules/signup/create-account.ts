@@ -7,6 +7,7 @@ import {
   normalizeEmail,
   ok,
   type Result,
+  readReferralCodeField,
   type SignupFieldErrors,
   TRIAL_DAYS,
   validateSignupInput,
@@ -15,8 +16,6 @@ import { citiesForForm } from "./cities-for-form";
 import { hashSecret, hashSignupEmail } from "./signup-hashing";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** `valid_from` do imposto é a data do cadastro neste fuso (F1b, spec). */
-const SIGNUP_TIME_ZONE = "America/Sao_Paulo";
 
 export interface CreateAccountDeps {
   readonly repo: {
@@ -42,7 +41,7 @@ export interface CreateAccountInput {
   readonly receipt: string;
   /** E-mail do comprovante; o corpo não pode trocar (Foco 4). */
   readonly email: string;
-  /** Resto do corpo: `owner`, `company`, `unit`, `terms`. */
+  /** Resto do corpo: `owner`, `company`, `unit`, `terms` e o `referralCode` opcional (RF01.R14). */
   readonly form: Record<string, unknown>;
   readonly ip: string | undefined;
   readonly userAgent: string | undefined;
@@ -64,7 +63,8 @@ const asRecord = (value: unknown): Record<string, unknown> =>
 /**
  * `POST /api/signup` (RF01, F1b). Valida antes de tocar no comprovante (erro de formulário não o
  * gasta), confere o comprovante só lendo (antes do scrypt da senha); depois grava tudo numa transação que consome o comprovante, e só então abre a sessão
- * sem "manter conectado" (RF01.Obs2).
+ * sem "manter conectado" (RF01.Obs2). O código de indicação (RF01.R14) só vale no autocadastro:
+ * "Criar outra empresa" (`create-company`) não o lê.
  */
 export function createCreateAccount(deps: CreateAccountDeps): CreateAccount {
   return async (input) => {
@@ -78,7 +78,6 @@ export function createCreateAccount(deps: CreateAccountDeps): CreateAccount {
     );
     if (!validated.ok) return err({ kind: "invalid_fields", fields: validated.error });
     const form = validated.value;
-
     const now = deps.clock.now();
     const receiptHash = hashSecret(input.receipt);
     // Antes do hash de senha (scrypt, caro): comprovante falso não pode gastar CPU. O uso único
@@ -86,6 +85,11 @@ export function createCreateAccount(deps: CreateAccountDeps): CreateAccount {
     if (!(await deps.receipts.isReceiptLive({ email, receiptHash, now }))) {
       return err({ kind: "receipt_invalid" });
     }
+    // Só depois do comprovante: comprovante inválido dá sempre 401, antes de qualquer 422 de código.
+    // Código em branco é cadastro normal; fora do formato nunca existe (RF01.R14). A existência e a
+    // situação (ativo) são conferidas na gravação, na mesma transação da conta.
+    const referral = readReferralCodeField(input.form.referralCode);
+    if (!referral.ok) return err({ kind: "referral_code_not_found" });
     const passwordHash =
       form.owner.password === null ? null : await deps.gateway.hashPassword(form.owner.password);
     const created = await deps.repo.createAccount({
@@ -93,6 +97,7 @@ export function createCreateAccount(deps: CreateAccountDeps): CreateAccount {
       email,
       receiptHash,
       passwordHash,
+      referralCode: referral.value,
       ids: {
         tenantId: deps.newId(),
         userId: deps.newId(),
@@ -101,7 +106,8 @@ export function createCreateAccount(deps: CreateAccountDeps): CreateAccount {
       },
       now,
       trialEndsAt: new Date(now.getTime() + TRIAL_DAYS * DAY_MS),
-      signupDate: deps.clock.today(SIGNUP_TIME_ZONE),
+      // `valid_from` do imposto é o mês do cadastro no fuso da unidade (RF04.R4), não o de São Paulo.
+      signupDate: deps.clock.today(form.unit.timezone),
       legal: LEGAL_VERSIONS,
       emailHash: hashSignupEmail(email),
       ip: input.ip,

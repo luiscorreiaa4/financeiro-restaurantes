@@ -8,7 +8,6 @@ import {
   entryScopeFor,
   MAX_QUERY_RANGE_MONTHS,
   MY_ENTRIES_MAX_LINES,
-  monthStartInstant,
   myEntriesText,
   NO_REPORT_ACCESS_TEXT,
   type PendingQuestionRecord,
@@ -37,10 +36,10 @@ import {
   evolutionBranch,
   itemPriceBranch,
 } from "./query-branches";
+import { quotaMonthStart } from "./quota-month";
 
 /** A pergunta de volta vale por 24 horas (RF15.R3), como a dos lançamentos. */
 const QUESTION_TTL_MS = 24 * 60 * 60 * 1000;
-const QUOTA_TIME_ZONE = "America/Sao_Paulo";
 
 /** `[PROVISÓRIO – P08]` */
 const FUTURE_PERIOD_QUESTION = "Esse período ainda não aconteceu. De qual período você quer ver?";
@@ -225,10 +224,7 @@ export function createQueryHandlers(deps: QueryHandlerDeps): QueryHandlers {
     const currentUnit = catalog.units.find((unit) => unit.id === context.defaultUnitId);
     const today = clock.today(currentUnit?.timezone);
 
-    const used = await queries.countSince(
-      tenantId,
-      monthStartInstant(clock.today(QUOTA_TIME_ZONE)),
-    );
+    const used = await queries.countSince(tenantId, quotaMonthStart(clock));
     if (used >= (await deps.quotaFor(tenantId))) {
       const month = resolveQueryPeriod({ kind: "this_month" }, today);
       const link = "kind" in month ? deps.appUrl : entriesLink(deps.appUrl, month.period);

@@ -26,6 +26,7 @@ export * from "./outbound-message-repo";
 export * from "./owner-email-change-store";
 export * from "./panel-access-store";
 export * from "./panel-entry-writer";
+export * from "./referral-code-admin";
 export * from "./report-reader";
 export * from "./sender-directory";
 export * from "./signup-repo";
