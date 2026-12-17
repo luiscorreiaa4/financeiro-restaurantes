@@ -70,6 +70,42 @@ export function formatBRL(amount: Money): string {
   return `R$ ${reais},${rest}`;
 }
 
+const USD_INPUT = /^(?:US\$|\$)?\s*(\d[\d.]*)(?:,(\d+))?$/i;
+const USD_INPUT_DOT_DECIMAL = /^(?:US\$|\$)?\s*(\d+)(?:\.(\d+))?$/i;
+
+/**
+ * Lê o que a equipe digita num limite de custo em dólar ("5", "2,50", "0,015", "US$ 1.234,56") e
+ * devolve micro-dólar inteiro, só com texto e bigint (nunca float). Com vírgula, o ponto é milhar;
+ * sem vírgula, um ponto só é o separador decimal ("0.015"). No máximo 6 casas; nunca negativo.
+ */
+export function parseUsdMicrosInput(
+  text: string,
+): Result<number, Extract<DomainError, { code: "InvalidAmount" }>> {
+  const typed = text.trim();
+  const invalid = () => fail("InvalidAmount", { value: Number.NaN });
+  let whole: string;
+  let fraction = "";
+  if (typed.includes(",")) {
+    const match = USD_INPUT.exec(typed);
+    if (match === null) return invalid();
+    whole = (match[1] as string).replaceAll(".", "");
+    fraction = match[2] ?? "";
+  } else if (typed.split(".").length > 2) {
+    const match = USD_INPUT.exec(typed);
+    if (match === null) return invalid();
+    whole = (match[1] as string).replaceAll(".", "");
+  } else {
+    const match = USD_INPUT_DOT_DECIMAL.exec(typed);
+    if (match === null) return invalid();
+    whole = match[1] as string;
+    fraction = match[2] ?? "";
+  }
+  if (whole === "" || fraction.length > 6) return invalid();
+  const micros = BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, "0"));
+  if (micros > BigInt(Number.MAX_SAFE_INTEGER)) return invalid();
+  return ok(Number(micros));
+}
+
 /** "US$ 0,0150": custo de IA em micro-dólar inteiro (1 US$ = 1.000.000), meio para cima. */
 export function formatUsdMicros(micros: number, decimals: 2 | 4): string {
   if (!Number.isSafeInteger(micros) || micros < 0) {

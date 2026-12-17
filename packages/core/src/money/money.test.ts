@@ -6,6 +6,7 @@ import {
   type Money,
   money,
   mulBasisPoints,
+  parseUsdMicrosInput,
   subtract,
   ZERO,
 } from "./money";
@@ -131,5 +132,44 @@ describe("formatUsdMicros (custo de IA em micro-dólar)", () => {
   it("recusa fração e negativo", () => {
     expect(() => formatUsdMicros(0.5, 2)).toThrow(RangeError);
     expect(() => formatUsdMicros(-1, 2)).toThrow(RangeError);
+  });
+});
+
+describe("parseUsdMicrosInput (limite de custo digitado em dólar)", () => {
+  const micros = (text: string) => {
+    const result = parseUsdMicrosInput(text);
+    return result.ok ? result.value : result.error.code;
+  };
+
+  it("lê dólar com vírgula ou ponto decimal, com milhar e prefixo", () => {
+    expect(micros("5")).toBe(5_000_000);
+    expect(micros("2,50")).toBe(2_500_000);
+    expect(micros("0,015")).toBe(15_000);
+    expect(micros("0.015")).toBe(15_000);
+    expect(micros("1.234,56")).toBe(1_234_560_000);
+    expect(micros("US$ 5,00")).toBe(5_000_000);
+    expect(micros("  $0,000001 ")).toBe(1);
+    expect(micros("0")).toBe(0);
+  });
+
+  it("é exato em inteiros (nunca passa por float)", () => {
+    expect(micros("0,1")).toBe(100_000);
+    expect(micros("0,3")).toBe(300_000);
+    expect(micros("1000000")).toBe(1_000_000_000_000);
+  });
+
+  it("recusa vazio, negativo, texto, mais de 6 casas e valor acima do inteiro seguro", () => {
+    for (const text of [
+      "",
+      "  ",
+      "-1",
+      "abc",
+      "1,2,3",
+      "0,0000001",
+      "1e3",
+      "9999999999999999999",
+    ]) {
+      expect(micros(text), text).toBe("InvalidAmount");
+    }
   });
 });
