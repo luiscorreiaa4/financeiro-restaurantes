@@ -22,6 +22,7 @@ const CONDITIONAL = ["categories", "entries", "payment_methods"];
 const INSERTABLE = [
   "internal_audit",
   "owner_email_changes",
+  "referral_codes",
   "support_access_views",
   "tenant_limit_overrides",
 ];
@@ -36,6 +37,7 @@ const UPDATABLE: Record<string, string[]> = {
     "updated_by",
     "whatsapp_queries_per_month",
   ],
+  referral_codes: ["active", "partner_name"],
   tenants: ["trial_ends_at"],
 };
 
@@ -103,6 +105,15 @@ const READABLE: Record<string, string[]> = {
     "user_id",
   ],
   payment_methods: ["id", "name", "tenant_id"],
+  referral_codes: [
+    "active",
+    "code",
+    "created_at",
+    "created_by",
+    "id",
+    "partner_kind",
+    "partner_name",
+  ],
   support_access_grants: [
     "created_at",
     "expires_at",
@@ -127,6 +138,7 @@ const READABLE: Record<string, string[]> = {
     "id",
     "name",
     "plan",
+    "referral_code_id",
     "status",
     "trial_ends_at",
     "trial_started_at",
@@ -223,6 +235,8 @@ describe("privilégios efetivos do app_internal", () => {
       { table: "internal_audit", privilege: "INSERT" },
       { table: "owner_email_changes", privilege: "INSERT" },
       { table: "owner_email_changes", privilege: "UPDATE" },
+      { table: "referral_codes", privilege: "INSERT" },
+      { table: "referral_codes", privilege: "UPDATE" },
       { table: "support_access_views", privilege: "INSERT" },
       { table: "tenant_limit_overrides", privilege: "INSERT" },
       { table: "tenant_limit_overrides", privilege: "UPDATE" },
@@ -283,6 +297,19 @@ describe("leitura de metadado pelo app_internal (sem tenant)", () => {
           [[a.userId, b.userId]],
         );
         expect(rows.map((row) => row.id).sort()).toEqual([a.userId, b.userId].sort());
+        return;
+      }
+      if (table === "referral_codes") {
+        // Catálogo global, sem tenant_id: lê a linha criada pelo admin.
+        const id = uuidv7();
+        await db.admin.query(
+          "insert into referral_codes (id, code, partner_name, partner_kind) values ($1, $2, 'x', 'other')",
+          [id, `LEITURA-${id.slice(-8).toUpperCase()}`],
+        );
+        const { rows } = await db.internal.query("select id from referral_codes where id = $1", [
+          id,
+        ]);
+        expect(rows).toEqual([{ id }]);
         return;
       }
       const column = table === "tenants" ? "id" : "tenant_id";

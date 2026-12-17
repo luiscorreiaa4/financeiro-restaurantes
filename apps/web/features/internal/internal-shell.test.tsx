@@ -67,6 +67,7 @@ describe("casca do painel interno", () => {
       ["Custos", "/interno/custos"],
       ["Saúde", "/interno/saude"],
       ["Alertas", "/interno/alertas"],
+      ["Indicações", "/interno/indicacoes"],
     ]);
     expect(menu.getByRole("link", { name: "Contas" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Sair" })).toBeInTheDocument();

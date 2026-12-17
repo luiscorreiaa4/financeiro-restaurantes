@@ -164,6 +164,35 @@ test("saúde: reprocessar uma mensagem com falha tira a falha da lista", async (
   await expect(page.getByText("Nenhuma mensagem com falha.")).toBeVisible();
 });
 
+test("indicações: cadastra um código, vê a contagem e desativa", async ({ page }) => {
+  await signIn(page, "interno");
+  await page.goto("/interno/indicacoes");
+  await expect(heading(page, "Indicações")).toBeVisible();
+  const contabilx = page.getByRole("listitem").filter({ hasText: "CONTABILX" });
+  await expect(contabilx).toContainText("Contabilidade X");
+  await expect(contabilx).toContainText("Contador");
+  await expect(contabilx.getByText("7", { exact: true })).toBeVisible();
+
+  await page.getByLabel("Código", { exact: true }).fill(" feira-nova ");
+  await page.getByLabel("Nome do parceiro").fill("Feira Nova");
+  await page.getByLabel("Tipo").selectOption("other");
+  await page.getByRole("button", { name: "Cadastrar código" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Código cadastrado." })).toBeVisible();
+  const nova = page.getByRole("listitem").filter({ hasText: "FEIRA-NOVA" });
+  await expect(nova).toContainText("Ativo");
+
+  // Repetir o mesmo código mostra o texto fixo do 409.
+  await page.getByLabel("Código", { exact: true }).fill("FEIRA-NOVA");
+  await page.getByLabel("Nome do parceiro").fill("Outra feira");
+  await page.getByRole("button", { name: "Cadastrar código" }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Este código de indicação já está cadastrado." }),
+  ).toBeVisible();
+
+  await nova.getByRole("button", { name: "Desativar" }).click();
+  await expect(nova).toContainText("Inativo");
+});
+
 const PAGES = [
   ["/interno", "Contas"],
   [`/interno/contas/${ACCOUNT_ID}`, "Cantina da Praça"],
@@ -171,6 +200,7 @@ const PAGES = [
   ["/interno/custos", "Custos"],
   ["/interno/saude", "Saúde"],
   ["/interno/alertas", "Alertas"],
+  ["/interno/indicacoes", "Indicações"],
 ] as const;
 
 for (const [path, title] of PAGES) {

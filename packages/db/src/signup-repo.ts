@@ -12,6 +12,7 @@ import {
 import { and, eq, isNull } from "drizzle-orm";
 import { accounts, authAudit } from "../schema/auth";
 import { paymentMethods, salesChannels } from "../schema/catalog";
+import { referralCodes } from "../schema/referral";
 import { taxSettings } from "../schema/tax";
 import { memberships, tenants, units, users } from "../schema/tenants";
 import type { Database, Transaction } from "./client";
@@ -24,7 +25,9 @@ export interface SignupRepo {
    * Cria a conta inteira numa transação `app_auth`: consome o comprovante e grava empresa,
    * dono, cadastros padrão, unidade, vínculo, imposto (se houver regime) e auditoria. Unicidade
    * violada (23505) vira erro tipado pelo nome da restrição; qualquer outro erro desfaz tudo e
-   * é relançado.
+   * é relançado. Com `referralCode` (RF01.R14), resolve o código na mesma transação, antes de
+   * gravar qualquer linha da conta: inexistente ou inativo devolve `referral_code_not_found`
+   * (igual nos dois casos), desfaz tudo (o comprovante não é gasto) e não cria nada.
    */
   createAccount(
     account: NewAccount,
@@ -44,7 +47,10 @@ export interface SignupRepoOptions {
   readonly afterUnitInsert?: (tx: Transaction) => Promise<void>;
 }
 
-const CONSTRAINT_ERRORS: Record<string, Exclude<CreateAccountError, "receipt_invalid">> = {
+/** Erros de unicidade: os demais de `CreateAccountError` não vêm de restrição do banco. */
+type UniqueError = Exclude<CreateAccountError, "receipt_invalid" | "referral_code_not_found">;
+
+const CONSTRAINT_ERRORS: Record<string, UniqueError> = {
   tenants_cnpj_open_unique: "cnpj_taken",
   users_phone_e164_unique: "phone_taken",
   users_email_unique: "email_taken",
@@ -66,6 +72,9 @@ function uniqueViolation(error: unknown): string | null {
 /** Sinal interno para desfazer a transação quando o comprovante não vale. */
 class ReceiptInvalid extends Error {}
 
+/** Sinal interno para desfazer a transação quando o código de indicação não vale (RF01.R14). */
+class ReferralCodeNotFound extends Error {}
+
 /** O que a gravação da empresa precisa, venha do cadastro novo ou de "Criar outra empresa". */
 interface CompanyRows {
   readonly input: SignupInput;
@@ -81,6 +90,8 @@ interface CompanyRows {
   readonly legal: { readonly terms: string; readonly privacy: string; readonly dpa: string };
   /** `now` em "Criar outra empresa": a empresa nova vira a ativa no canal (DE-25). */
   readonly preferredAt: Date | null;
+  /** Origem da conta (RF01.R14): só o autocadastro tem; "Criar outra empresa" grava `null`. */
+  readonly referralCodeId: string | null;
 }
 
 /**
@@ -109,6 +120,7 @@ async function insertCompany(
     privacyVersion: rows.legal.privacy,
     dpaVersion: rows.legal.dpa,
     termsAcceptedBy: ownerId,
+    referralCodeId: rows.referralCodeId,
     createdAt: now,
   });
 
@@ -181,7 +193,7 @@ async function insertCompany(
 }
 
 /** 23505 conhecido vira o erro tipado; o resto não é tratado aqui. */
-function mapUniqueViolation(error: unknown): Exclude<CreateAccountError, "receipt_invalid"> | null {
+function mapUniqueViolation(error: unknown): UniqueError | null {
   const constraint = uniqueViolation(error);
   return (constraint === null ? undefined : CONSTRAINT_ERRORS[constraint]) ?? null;
 }
@@ -205,6 +217,20 @@ export function createSignupRepo(db: Database, options: SignupRepoOptions = {}):
             tx,
           );
           if (!consumed) throw new ReceiptInvalid();
+
+          // O código vale agora: dentro desta transação e antes de qualquer linha da conta. Inativo
+          // e inexistente saem iguais (sem pista de quais códigos existem).
+          let referralCodeId: string | null = null;
+          if (account.referralCode !== null) {
+            const [found] = await tx
+              .select({ id: referralCodes.id })
+              .from(referralCodes)
+              .where(
+                and(eq(referralCodes.code, account.referralCode), eq(referralCodes.active, true)),
+              );
+            if (!found) throw new ReferralCodeNotFound();
+            referralCodeId = found.id;
+          }
 
           // `users` antes de `tenants`: `terms_accepted_by` aponta para o dono, e o app_auth
           // não tem UPDATE em `tenants` para preencher depois.
@@ -239,6 +265,7 @@ export function createSignupRepo(db: Database, options: SignupRepoOptions = {}):
               signupDate: account.signupDate,
               legal: account.legal,
               preferredAt: null,
+              referralCodeId,
             },
             options.afterUnitInsert,
           );
@@ -255,6 +282,7 @@ export function createSignupRepo(db: Database, options: SignupRepoOptions = {}):
         });
       } catch (error) {
         if (error instanceof ReceiptInvalid) return err("receipt_invalid");
+        if (error instanceof ReferralCodeNotFound) return err("referral_code_not_found");
         const mapped = mapUniqueViolation(error);
         if (mapped !== null) return err(mapped);
         throw error;
@@ -285,6 +313,7 @@ export function createSignupRepo(db: Database, options: SignupRepoOptions = {}):
               signupDate: company.signupDate,
               legal: company.legal,
               preferredAt: now,
+              referralCodeId: null,
             },
             options.afterUnitInsert,
           );

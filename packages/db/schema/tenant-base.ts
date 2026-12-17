@@ -23,6 +23,7 @@ import {
   oneOf,
   primaryId,
 } from "./_shared";
+import { referralCodes } from "./referral";
 
 /**
  * Pessoa. Global (não pertence a um tenant); o vínculo com restaurantes é `memberships`.
@@ -106,6 +107,8 @@ export const tenants = pgTable(
     privacyVersion: text("privacy_version"),
     dpaVersion: text("dpa_version"),
     termsAcceptedBy: uuid("terms_accepted_by").references(() => users.id),
+    /** Código de indicação usado no autocadastro (RF01.R14, F10c); nulo quando não houve. */
+    referralCodeId: uuid("referral_code_id").references(() => referralCodes.id),
     createdAt: createdAt(),
   },
   (t) => [

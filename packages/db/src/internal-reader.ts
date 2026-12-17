@@ -161,11 +161,16 @@ export function createInternalReader(db: Database, options: { now?: () => Date }
     /** Da conta mais nova para a mais antiga. */
     async listAccounts(p: {
       q?: string | undefined;
+      /** Só as contas que vieram por este código de indicação (F10c). */
+      referralCodeId?: string | undefined;
       cursor?: string | undefined;
       limit: number;
     }): Promise<InternalAccountList> {
       const conditions = [sql`true`];
       if (p.q !== undefined) conditions.push(searchCondition(p.q));
+      if (p.referralCodeId !== undefined) {
+        conditions.push(sql`t.referral_code_id = ${p.referralCodeId}::uuid`);
+      }
       if (p.cursor !== undefined) {
         const { v, id } = decodeCursor(p.cursor);
         conditions.push(sql`(t.created_at, t.id) < (${v}::timestamptz, ${id}::uuid)`);

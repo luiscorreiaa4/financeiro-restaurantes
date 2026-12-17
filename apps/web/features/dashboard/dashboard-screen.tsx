@@ -17,6 +17,7 @@ import { DashboardFilters } from "./dashboard-filters";
 import { EmptyState } from "./empty-state";
 import { IndicatorCards } from "./indicator-cards";
 import { ResultChart, RevenueExpenseChart } from "./monthly-chart";
+import { QueryQuotaBanner } from "./query-quota-banner";
 import { reportsApi } from "./reports-api";
 import {
   type DashboardParams,
@@ -106,9 +107,13 @@ function View({
         onChange={(next) => router.push(`${pathname}?${serializeDashboardParams(next)}`)}
       />
       {isClient ? (
-        <BlockBoundary title="Indicadores">
-          <Body params={params} whatsappNumber={whatsappNumber} />
-        </BlockBoundary>
+        <>
+          {/* Só o dono vê (RF21.Obs1): a faixa decide pela ação `usage:view` e a API recusa os outros. */}
+          <QueryQuotaBanner me={me} />
+          <BlockBoundary title="Indicadores">
+            <Body params={params} whatsappNumber={whatsappNumber} />
+          </BlockBoundary>
+        </>
       ) : (
         // Os dados do tenant vêm da API pelo navegador (com o contexto no cabeçalho): sem consulta no servidor.
         <Skeleton className="h-32 w-full" />

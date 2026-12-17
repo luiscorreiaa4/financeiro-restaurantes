@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { isValidTimezone } from "../registry/unit";
 import { timezoneForUf } from "./signup-defaults";
-import { validateSignupInput } from "./signup-rules";
+import {
+  normalizeReferralCode,
+  PARTNER_KINDS,
+  readReferralCodeField,
+  validateSignupInput,
+} from "./signup-rules";
 
 const base = () => ({
   owner: { name: "Maria D'Ávila-Silva", email: "maria@exemplo.com", phone: "(82) 99658-5647" },
@@ -149,5 +155,90 @@ describe("timezoneForUf", () => {
     expect(timezoneForUf("AC")).toBe("America/Rio_Branco");
     expect(timezoneForUf("SP")).toBe("America/Sao_Paulo");
     expect(timezoneForUf("??")).toBe("America/Sao_Paulo");
+  });
+
+  // RF04.R4: sugerido pela UF, padrão America/Sao_Paulo. Conferido com a tzdb em 17/12/2026 (F1b-13):
+  // cada UF fora do fuso de Brasília aponta para a zona IANA da capital.
+  it("devolve o fuso IANA de cada UF (as 27)", () => {
+    const expected: Record<string, string> = {
+      AC: "America/Rio_Branco",
+      AL: "America/Maceio",
+      AM: "America/Manaus",
+      AP: "America/Belem",
+      BA: "America/Bahia",
+      CE: "America/Fortaleza",
+      DF: "America/Sao_Paulo",
+      ES: "America/Sao_Paulo",
+      GO: "America/Sao_Paulo",
+      MA: "America/Fortaleza",
+      MG: "America/Sao_Paulo",
+      MS: "America/Campo_Grande",
+      MT: "America/Cuiaba",
+      PA: "America/Belem",
+      PB: "America/Fortaleza",
+      PE: "America/Recife",
+      PI: "America/Fortaleza",
+      PR: "America/Sao_Paulo",
+      RJ: "America/Sao_Paulo",
+      RN: "America/Fortaleza",
+      RO: "America/Porto_Velho",
+      RR: "America/Boa_Vista",
+      RS: "America/Sao_Paulo",
+      SC: "America/Sao_Paulo",
+      SE: "America/Maceio",
+      SP: "America/Sao_Paulo",
+      TO: "America/Araguaina",
+    };
+    expect(Object.keys(expected)).toHaveLength(27);
+    for (const [uf, zone] of Object.entries(expected)) {
+      expect(timezoneForUf(uf), uf).toBe(zone);
+      expect(isValidTimezone(zone), zone).toBe(true);
+    }
+  });
+
+  it("aceita a UF em minúsculas e com espaços", () => {
+    expect(timezoneForUf(" am ")).toBe("America/Manaus");
+  });
+});
+
+describe("código de indicação (RF01.R14)", () => {
+  it('aparas e maiúsculas: " contabilx " vira CONTABILX', () => {
+    expect(normalizeReferralCode(" contabilx ")).toBe("CONTABILX");
+    expect(normalizeReferralCode("Contab-Ilx-2")).toBe("CONTAB-ILX-2");
+  });
+  it("vazio ou só espaços vira null", () => {
+    expect(normalizeReferralCode("")).toBeNull();
+    expect(normalizeReferralCode("   ")).toBeNull();
+  });
+  it("só aceita A-Z, 0-9 e hífen, de 3 a 32 caracteres", () => {
+    expect(normalizeReferralCode("ab")).toBeNull();
+    expect(normalizeReferralCode("abc")).toBe("ABC");
+    expect(normalizeReferralCode("a".repeat(32))).toBe("A".repeat(32));
+    expect(normalizeReferralCode("a".repeat(33))).toBeNull();
+    for (const bad of ["con tab", "conta_b", "contáb", "conta.b", "conta/b", "```", "ß-ß-ß-ß"]) {
+      expect(normalizeReferralCode(bad), bad).toBeNull();
+    }
+  });
+  it("os tipos de parceiro são contador e outro", () => {
+    expect([...PARTNER_KINDS]).toEqual(["accountant", "other"]);
+  });
+});
+
+describe("readReferralCodeField", () => {
+  it("campo ausente, nulo, vazio ou só espaços: cadastro normal (null)", () => {
+    for (const raw of [undefined, null, "", "   "]) {
+      expect(readReferralCodeField(raw), String(raw)).toEqual({ ok: true, value: null });
+    }
+  });
+  it("código válido sai normalizado", () => {
+    expect(readReferralCodeField(" contabilx ")).toEqual({ ok: true, value: "CONTABILX" });
+  });
+  it("texto fora do formato, ou que não é texto, é recusado como código inexistente", () => {
+    for (const raw of ["ab", "con tab", "x".repeat(33), 123, {}, ["ABC"], true]) {
+      expect(readReferralCodeField(raw), JSON.stringify(raw)).toEqual({
+        ok: false,
+        error: "referral_code_invalid",
+      });
+    }
   });
 });

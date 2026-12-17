@@ -17,6 +17,7 @@ const MENU = [
   { href: "/interno/custos", label: "Custos" },
   { href: "/interno/saude", label: "Saúde" },
   { href: "/interno/alertas", label: "Alertas" },
+  { href: "/interno/indicacoes", label: "Indicações" },
 ] as const;
 
 function isActive(pathname: string, href: string): boolean {

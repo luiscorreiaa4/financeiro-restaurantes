@@ -31,6 +31,7 @@ import {
   type CompanyPayload,
   createSignupApi,
   fieldErrorMessage,
+  REFERRAL_NOT_FOUND,
   type SignupApi,
   signupErrorCode,
   signupErrorMessage,
@@ -279,6 +280,8 @@ export function PhoneField({
 export const CONFLICT_FIELDS: Record<string, { path: string; message: string }> = {
   CNPJ_TAKEN: { path: "company.cnpj", message: "CNPJ já cadastrado." },
   PHONE_TAKEN: { path: "owner.phone", message: "Celular já em uso." },
+  // Só o autocadastro envia o código; "Criar outra empresa" nunca recebe este erro.
+  referral_code_not_found: { path: "referralCode", message: REFERRAL_NOT_FOUND },
 };
 
 type CompanyFieldsProps = {

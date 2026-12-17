@@ -1,7 +1,15 @@
 import type { SignupInput } from "./signup-rules";
 
-/** Por que a gravação da conta foi recusada (unicidade pelo nome da restrição, comprovante). */
-export type CreateAccountError = "receipt_invalid" | "cnpj_taken" | "phone_taken" | "email_taken";
+/**
+ * Por que a gravação da conta foi recusada (unicidade pelo nome da restrição, comprovante, código
+ * de indicação inexistente ou inativo, que não se distinguem: RF01.R14).
+ */
+export type CreateAccountError =
+  | "receipt_invalid"
+  | "cnpj_taken"
+  | "phone_taken"
+  | "email_taken"
+  | "referral_code_not_found";
 
 /** Tudo que a gravação atômica do autocadastro precisa (porta entre o caso de uso e o banco). */
 export interface NewAccount {
@@ -13,6 +21,11 @@ export interface NewAccount {
   readonly receiptHash: string;
   /** Hash da senha (mecanismo do Better Auth) ou `null` sem senha. */
   readonly passwordHash: string | null;
+  /**
+   * Código de indicação já normalizado (RF01.R14) ou `null` sem código. A gravação o resolve na
+   * mesma transação e só aceita código existente e ativo; senão não cria nada.
+   */
+  readonly referralCode: string | null;
   /** UUID v7 gerados fora (os das linhas de catálogo são gerados no banco da app, também v7). */
   readonly ids: {
     readonly tenantId: string;

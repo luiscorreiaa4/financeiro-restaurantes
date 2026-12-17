@@ -120,6 +120,10 @@ export const signupRoutes: FastifyPluginAsync<{ deps: SignupRoutesDeps }> = asyn
     if (failure.kind === "receipt_invalid") {
       return reply.code(401).send(signupError(401, "RECEIPT_INVALID"));
     }
+    if (failure.kind === "referral_code_not_found") {
+      // Inexistente, inativo e fora do formato saem iguais; sem eco do código digitado.
+      return reply.code(422).send({ code: "referral_code_not_found" });
+    }
     return reply.code(409).send(signupError(409, CREATE_CONFLICTS[failure.kind]));
   });
 

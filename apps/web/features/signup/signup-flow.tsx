@@ -42,6 +42,9 @@ const WRONG_CODE = "Código incorreto ou vencido. Confira os 6 dígitos ou peça
 const INCOMPLETE_CODE = "Digite os 6 dígitos do código.";
 const PASSWORDS_DIFFER = "As senhas não conferem.";
 
+/** Caminho do erro do campo de indicação (`CONFLICT_FIELDS` aponta para o mesmo). */
+const REFERRAL_PATH = "referralCode";
+
 type Owner = { name: string; phone: string; password: string; passwordConfirm: string };
 const EMPTY_OWNER: Owner = { name: "", phone: "", password: "", passwordConfirm: "" };
 const OWNER_PATHS: Record<keyof Owner, string> = {
@@ -78,6 +81,7 @@ export function SignupFlow({ api, onDone }: Props) {
   // Passo 2: formulário. Fica guardado mesmo se for preciso confirmar o e-mail de novo.
   const [owner, setOwner] = useState<Owner>(EMPTY_OWNER);
   const [company, setCompany] = useState<CompanyValues>(EMPTY_COMPANY);
+  const [referralCode, setReferralCode] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
   const [alert, setAlert] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -176,8 +180,15 @@ export function SignupFlow({ api, onDone }: Props) {
     setErrors((current) => withoutError(current, COMPANY_PATHS[field]));
   }
 
+  function changeReferralCode(value: string) {
+    setReferralCode(value);
+    // Apagar ou corrigir o campo tira o erro: o cadastro segue sem o código (RF01.R14).
+    setErrors((current) => withoutError(current, REFERRAL_PATH));
+  }
+
   function buildPayload(currentReceipt: string): SignupPayload {
     const normalizedEmail = email.trim();
+    const referral = referralCode.trim();
     return {
       receipt: currentReceipt,
       email: normalizedEmail,
@@ -188,6 +199,7 @@ export function SignupFlow({ api, onDone }: Props) {
         password: owner.password,
       },
       ...toCompanyPayload(company),
+      ...(referral === "" ? {} : { referralCode: referral }),
     };
   }
 
@@ -378,6 +390,22 @@ export function SignupFlow({ api, onDone }: Props) {
         onChange={changeCompany}
         onBlurField={(field) => blurPath(COMPANY_PATHS[field])}
       />
+
+      <fieldset className="flex flex-col gap-4" disabled={locked}>
+        <legend className="mb-2 text-base font-semibold">Indicação</legend>
+        <TextField
+          id="signup-referral-code"
+          label="Código de indicação (opcional)"
+          hint="Se um contador ou parceiro indicou o app, digite o código dele. Pode deixar em branco."
+          autoCapitalize="characters"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={32}
+          value={referralCode}
+          onChange={changeReferralCode}
+          error={errors[REFERRAL_PATH]}
+        />
+      </fieldset>
 
       <TermsField
         id="signup-terms"

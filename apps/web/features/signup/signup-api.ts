@@ -20,6 +20,8 @@ export type SignupPayload = CompanyPayload & {
   receipt: string;
   email: string;
   owner: { name: string; email: string; phone: string; password: string };
+  /** Código de indicação (RF01.R14): só vai quando preenchido; a API normaliza e confere. */
+  referralCode?: string;
 };
 
 /** `owner.phone` vai sempre: quem já tem celular na conta precisa digitar o mesmo (DD-51 j). */
@@ -55,6 +57,10 @@ const errorBodySchema = z.object({
   fields: z.record(z.string(), z.unknown()).optional(),
 });
 
+/** Texto do campo de indicação recusado (inexistente e inativo não se distinguem, RF01.R14). */
+export const REFERRAL_NOT_FOUND =
+  "Código não encontrado. Confira ou apague o campo para continuar.";
+
 /** Textos por código, usados quando a API não mandou `message` (a API é a fonte principal). */
 const FALLBACKS: Record<string, string> = {
   INVALID_CODE: "Código inválido ou vencido. Confira os 6 dígitos ou peça um novo código.",
@@ -67,6 +73,8 @@ const FALLBACKS: Record<string, string> = {
   CNPJ_TAKEN:
     "Este CNPJ já está cadastrado. Se a empresa é sua, entre na conta existente ou fale com o suporte.",
   PHONE_TAKEN: "Este celular já está em uso. Fale com o suporte para continuar.",
+  // 422 sem `message`: código inexistente ou inativo saem iguais (RF01.R14).
+  referral_code_not_found: REFERRAL_NOT_FOUND,
   SIGNUP_FAILED: "Não foi possível concluir o cadastro. Tente entrar ou fale com o suporte.",
   UNAUTHORIZED: "Sua sessão terminou. Entre de novo para continuar.",
 };

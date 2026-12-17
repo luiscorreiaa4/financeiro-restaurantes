@@ -36,7 +36,29 @@ const DEFAULT_LIMITS = {
 };
 const OWNER_CODE = "123456";
 const STAFF_NAME = "Luís da equipe";
+// Códigos de indicação (F10c): dois de partida; `resetInternal` volta a eles.
+const SEED_REFERRALS = () => [
+  {
+    id: "0190a100-0000-7000-8000-0000000000c1",
+    code: "CONTABILX",
+    partnerName: "Contabilidade X",
+    partnerKind: "accountant",
+    active: true,
+    createdAt: AT,
+    accountCount: 7,
+  },
+  {
+    id: "0190a100-0000-7000-8000-0000000000c2",
+    code: "FEIRA-2026",
+    partnerName: "Feira do Bom Prato",
+    partnerKind: "other",
+    active: false,
+    createdAt: AT,
+    accountCount: 0,
+  },
+];
 const state = {
+  referrals: SEED_REFERRALS(),
   overrides: new Map(),
   trialEnds: new Map(),
   ownerEmail: new Map(),
@@ -48,6 +70,7 @@ const state = {
 };
 
 export function resetInternal() {
+  state.referrals = SEED_REFERRALS();
   state.overrides.clear();
   state.trialEnds.clear();
   state.ownerEmail.clear();
@@ -248,8 +271,46 @@ function answerEntries(input) {
   };
 }
 
+const REFERRAL_FORMAT = /^[A-Z0-9-]{3,32}$/;
+
+function answerReferralCodes(method, path, input) {
+  if (method === "POST" && path === "/referral-codes") {
+    const code = typeof input.code === "string" ? input.code.trim().toUpperCase() : "";
+    const name = typeof input.partnerName === "string" ? input.partnerName.trim() : "";
+    const kind = input.partnerKind;
+    if (!REFERRAL_FORMAT.test(code) || name === "" || !["accountant", "other"].includes(kind)) {
+      return { status: 422, body: { code: "invalid_request" } };
+    }
+    if (state.referrals.some((r) => r.code === code)) {
+      return { status: 409, body: { code: "referral_code_taken" } };
+    }
+    const created = {
+      id: `0190a100-0000-7000-8000-0000000000d${state.referrals.length}`,
+      code,
+      partnerName: name,
+      partnerKind: kind,
+      active: true,
+      createdAt: new Date().toISOString(),
+      accountCount: 0,
+    };
+    state.referrals.unshift(created);
+    return { status: 201, body: created };
+  }
+  const match = /^\/referral-codes\/([^/]+)$/.exec(path);
+  if (method === "PATCH" && match) {
+    const found = state.referrals.find((r) => r.id === match[1]);
+    if (!found) return notFound;
+    if (typeof input.active === "boolean") found.active = input.active;
+    if (typeof input.partnerName === "string") found.partnerName = input.partnerName.trim();
+    return { status: 200, body: found };
+  }
+  return null;
+}
+
 function answerAction(method, path, body) {
   const input = body && typeof body === "object" ? body : {};
+  const referral = answerReferralCodes(method, path, input);
+  if (referral !== null) return referral;
   const limitsMatch = /^\/accounts\/([^/]+)\/limits$/.exec(path);
   if (method === "PUT" && limitsMatch) {
     const id = limitsMatch[1];
@@ -369,6 +430,7 @@ export function answerInternal(rawUrl, actor, method = "GET", body = {}) {
   const path = url.pathname.replace("/api/internal", "");
   if (method !== "GET") return answerAction(method, path, body);
   if (path === "/me") return { status: 200, body: { email: STAFF_EMAIL } };
+  if (path === "/referral-codes") return { status: 200, body: { items: state.referrals } };
   if (path === "/accounts") {
     const q = (url.searchParams.get("q") ?? "").toLocaleLowerCase("pt-BR");
     const items = ACCOUNTS.filter((a) => a.name.toLocaleLowerCase("pt-BR").includes(q));

@@ -27,6 +27,7 @@ import {
 import { type TaxRoutesDeps, taxRoutes } from "./http/settings/tax-routes";
 import { type UnitsRoutesDeps, unitsRoutes } from "./http/settings/units-routes";
 import { type SignupRoutesDeps, signupRoutes } from "./http/signup/signup-routes";
+import { type UsageRoutesDeps, usageRoutes } from "./http/usage/usage-routes";
 import { type WhatsAppWebhookDeps, whatsappWebhookRoutes } from "./http/webhooks/whatsapp";
 
 export interface AppDeps {
@@ -66,6 +67,8 @@ export interface AppDeps {
   readonly restricted?: RestrictedUnitsDeps;
   /** Painel interno da equipe (F10a, RF38): `/api/internal/*`. Sem o banco interno fica de fora. */
   readonly internal?: InternalRoutesDeps;
+  /** Cota de consultas que o dono vê (F10c, RF21): `/api/usage/queries`. */
+  readonly usage?: UsageRoutesDeps;
   /** Destino dos logs; o padrão é stdout. Existe para os testes lerem o que foi registrado. */
   readonly logStream?: { write(line: string): void };
 }
@@ -115,6 +118,7 @@ export function buildApp(env: Pick<Env, "LOG_LEVEL" | "APP_URL">, deps: AppDeps 
   if (deps.settings) app.register(taxRoutes, { deps: deps.settings });
   if (deps.settings) app.register(supportAccessRoutes, { deps: deps.settings });
   if (deps.restricted) app.register(restrictedUnitsRoutes, { deps: deps.restricted });
+  if (deps.usage) app.register(usageRoutes, { deps: deps.usage });
   if (deps.internal) app.register(internalRoutes, { deps: deps.internal });
 
   return app;

@@ -147,6 +147,7 @@ const ACTIONS_BY_ROLE = {
     "user:manage",
     "tax:configure",
     "support:grant",
+    "usage:view",
     "panel:access",
   ],
   manager: [
@@ -410,6 +411,20 @@ createServer(async (req, res) => {
     }
     const answer = answerEntries(method, url, body, company, unitId);
     return send(res, answer.status, answer.body);
+  }
+
+  // Cota de consultas pelo WhatsApp (F10c, RF21.R3): só o dono (usage:view); o dado é fixo, acima de 80%.
+  if (method === "GET" && pathname === "/api/usage/queries") {
+    if (!hasFullSession(req)) return send(res, 401, UNAUTHORIZED);
+    const { company, unitId, source } = resolveContext(req);
+    if (source === "invalid_cookie") return send(res, 403, { code: "context_invalid" });
+    if (req.headers["x-context"] !== `${company.tenantId}.${unitId}`) {
+      return send(res, 409, { code: "context_changed" });
+    }
+    if (!ACTIONS_BY_ROLE[company.role].includes("usage:view")) {
+      return send(res, 403, { code: "forbidden" });
+    }
+    return send(res, 200, { used: 250, quota: 300, ratioPermille: 833, warn: true });
   }
 
   // Relatórios do dashboard (F4, RF27): as mesmas checagens de sessão e contexto das rotas de lançamentos.
@@ -706,6 +721,12 @@ createServer(async (req, res) => {
         message: "Confira os campos marcados.",
         fields: { "owner.phone": "phone_required" },
       });
+    }
+    // Código de indicação (F10c, RF01.R14): só o CONTABILX existe e está ativo; inativo e inexistente saem iguais.
+    if (url === "/api/signup" && body.referralCode !== undefined) {
+      if (String(body.referralCode).trim().toUpperCase() !== "CONTABILX") {
+        return send(res, 422, { code: "referral_code_not_found" });
+      }
     }
     const cnpj = body.company?.cnpj ?? "";
     if (cnpj.trim() !== "" && !isValidCnpj(cnpj)) {

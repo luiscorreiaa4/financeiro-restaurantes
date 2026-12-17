@@ -13,6 +13,10 @@ import {
   type InternalOwnerEmailConfirm,
   type InternalOwnerEmailConfirmBody,
   type InternalOwnerEmailRequest,
+  type InternalReferralCode,
+  type InternalReferralCodeBody,
+  type InternalReferralCodeList,
+  type InternalReferralCodePatch,
   type InternalReprocess,
   type InternalUsage,
   internalAccountDetailSchema,
@@ -25,6 +29,8 @@ import {
   internalMeSchema,
   internalOwnerEmailConfirmSchema,
   internalOwnerEmailRequestSchema,
+  internalReferralCodeListSchema,
+  internalReferralCodeSchema,
   internalReprocessSchema,
   internalUsageSchema,
   type SupportEntries,
@@ -44,6 +50,10 @@ export type InternalApi = {
   usage(month: string): Promise<InternalUsage>;
   health(): Promise<InternalHealth>;
   alerts(month: string): Promise<InternalAlertList>;
+  /** Códigos de indicação (F10c, RF01.R14); `accountCount` vem do servidor. */
+  referralCodes(): Promise<InternalReferralCodeList>;
+  createReferralCode(body: InternalReferralCodeBody): Promise<InternalReferralCode>;
+  updateReferralCode(id: string, body: InternalReferralCodePatch): Promise<InternalReferralCode>;
   /** Ações de suporte (F10b). Corpo e resposta passam pelo contrato `.strict()`. */
   setLimits(id: string, body: InternalLimitsBody): Promise<InternalLimits>;
   extendTrial(id: string, days: number): Promise<InternalExtendTrial>;
@@ -82,6 +92,15 @@ export function createInternalApi(api: ApiClient): InternalApi {
     health: () => api.get("/api/internal/health", internalHealthSchema),
     alerts: (month) =>
       api.get(`/api/internal/alerts?${new URLSearchParams({ month })}`, internalAlertListSchema),
+    referralCodes: () => api.get("/api/internal/referral-codes", internalReferralCodeListSchema),
+    createReferralCode: (body) =>
+      api.post("/api/internal/referral-codes", body, internalReferralCodeSchema),
+    updateReferralCode: (id, body) =>
+      api.patch(
+        `/api/internal/referral-codes/${encodeURIComponent(id)}`,
+        body,
+        internalReferralCodeSchema,
+      ),
     setLimits: (id, body) =>
       api.put(
         `/api/internal/accounts/${encodeURIComponent(id)}/limits`,
@@ -155,6 +174,7 @@ const ERROR_TEXTS: Record<InternalErrorCode, string> = {
   same_email: "O e-mail novo é igual ao atual.",
   staff_email:
     "Este e-mail ou este usuário é da equipe do produto e não pode ser alterado por aqui.",
+  referral_code_taken: "Este código de indicação já está cadastrado.",
 };
 
 /** Texto fixo por código: a mensagem da API nunca vai para a tela. */
