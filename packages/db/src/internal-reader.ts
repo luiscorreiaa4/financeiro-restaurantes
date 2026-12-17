@@ -2,9 +2,10 @@ import {
   averageCostPerMessage,
   businessMonthRange,
   currentBusinessMonth,
+  effectiveLimits,
+  NO_OVERRIDES,
   normalizeCnpj,
   ratioPermille,
-  WHATSAPP_QUERIES_PER_MONTH,
 } from "@app/core";
 import {
   ENTRY_CURSOR_MAX,
@@ -20,6 +21,7 @@ import {
 import { type SQL, sql } from "drizzle-orm";
 import type { Database } from "./client";
 import { InvalidCursorError, isCreatedAtText, toCents as toSafeInt } from "./entry-reader";
+import { isUuid } from "./uuid";
 
 // Leituras do painel interno (RF38) com o papel `app_internal`, que enxerga todas as empresas.
 // Só há GRANT em colunas de metadado: toda consulta nomeia as colunas e nenhuma lê `entries`
@@ -32,7 +34,6 @@ export const INTERNAL_HEALTH_FAILURES_MAX = 100;
 const TRANSCRIPTION_PROVIDER = "openai";
 /** Meta: status de mensagem enviada que não foi entregue. */
 const SEND_FAILED = "failed";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** O que se digita num celular; texto com letra é busca por nome. */
 const PHONE_TEXT = /^[\d\s()+.-]+$/;
 const PHONE_SUFFIX_MIN = 4;
@@ -64,7 +65,7 @@ function decodeCursor(text: string): Cursor {
   if (s !== "accounts" || typeof v !== "string" || typeof id !== "string") {
     throw new InvalidCursorError();
   }
-  if (!UUID.test(id) || !isCreatedAtText(v)) throw new InvalidCursorError();
+  if (!isUuid(id) || !isCreatedAtText(v)) throw new InvalidCursorError();
   return { v, id };
 }
 
@@ -137,6 +138,8 @@ interface RawUsage extends Record<string, unknown> {
   transcription: string;
   processed: number;
   queries: number;
+  /** Cota própria de consultas; nulo usa a padrão (C11). */
+  queries_quota: number | null;
 }
 
 type UsageSums = InternalUsage["totals"];
@@ -184,7 +187,7 @@ export function createInternalReader(db: Database, options: { now?: () => Date }
     },
 
     async getAccount(tenantId: string): Promise<InternalAccountDetail | null> {
-      if (!UUID.test(tenantId)) return null;
+      if (!isUuid(tenantId)) return null;
       const { rows } = await db.execute<RawAccount>(
         accountsQuery(currentBusinessMonth(now()), sql`t.id = ${tenantId}::uuid`, sql``),
       );
@@ -199,6 +202,25 @@ export function createInternalReader(db: Database, options: { now?: () => Date }
         where m.tenant_id = ${tenantId}::uuid
         order by (m.role = 'owner') desc, u.name, m.user_id
       `);
+      const overrides = await db.execute<{
+        monthly_limit: string | null;
+        per_message_ref: string | null;
+        queries: number | null;
+      }>(sql`
+        select ai_cost_limit_usd_micros::text as monthly_limit,
+          cost_per_message_ref_usd_micros::text as per_message_ref,
+          whatsapp_queries_per_month as queries
+        from tenant_limit_overrides where tenant_id = ${tenantId}::uuid
+      `);
+      const own = overrides.rows[0];
+      const stored = own
+        ? {
+            monthlyLimitUsdMicros: own.monthly_limit === null ? null : toSafeInt(own.monthly_limit),
+            perMessageRefUsdMicros:
+              own.per_message_ref === null ? null : toSafeInt(own.per_message_ref),
+            queriesPerMonth: own.queries,
+          }
+        : { ...NO_OVERRIDES };
       return {
         ...toAccountItem(account),
         cnpj: account.cnpj,
@@ -206,6 +228,7 @@ export function createInternalReader(db: Database, options: { now?: () => Date }
         trialEndsAt: account.trial_ends_at,
         units: units.rows,
         members: members.rows,
+        limits: { overrides: stored, effective: effectiveLimits(stored) },
       };
     },
 
@@ -219,8 +242,10 @@ export function createInternalReader(db: Database, options: { now?: () => Date }
           coalesce(c.total, 0)::text as total,
           coalesce(c.transcription, 0)::text as transcription,
           coalesce(p.n, 0)::int as processed,
-          coalesce(q.n, 0)::int as queries
+          coalesce(q.n, 0)::int as queries,
+          o.whatsapp_queries_per_month as queries_quota
         from tenants t
+        left join tenant_limit_overrides o on o.tenant_id = t.id
         left join (
           select tenant_id, sum(cost_usd_micros) as total,
             sum(cost_usd_micros) filter (where provider = ${TRANSCRIPTION_PROVIDER})
@@ -247,12 +272,13 @@ export function createInternalReader(db: Database, options: { now?: () => Date }
         total += BigInt(row.total);
         transcription += BigInt(row.transcription);
         processed += row.processed;
+        const quota = effectiveLimits({ queriesPerMonth: row.queries_quota }).queriesPerMonth;
         return {
           tenant: { id: row.id, name: row.name },
           ...usageSums(toSafeInt(row.total), toSafeInt(row.transcription), row.processed),
           queriesUsed: row.queries,
-          queriesQuota: WHATSAPP_QUERIES_PER_MONTH,
-          queriesRatioPermille: ratioPermille(row.queries, WHATSAPP_QUERIES_PER_MONTH),
+          queriesQuota: quota,
+          queriesRatioPermille: ratioPermille(row.queries, quota),
         };
       });
       return {
@@ -276,13 +302,14 @@ export function createInternalReader(db: Database, options: { now?: () => Date }
         where status in ('received', 'processing', 'processed')
       `);
       const failures = await db.execute<{
+        id: string;
         received_at: string;
         type: InternalHealth["failures"][number]["type"];
         tenant_id: string | null;
         tenant_name: string | null;
         error: string | null;
       }>(sql`
-        select ${utcText("i.received_at")} as received_at, i.type, i.tenant_id,
+        select i.id, ${utcText("i.received_at")} as received_at, i.type, i.tenant_id,
           t.name as tenant_name, i.error
         from inbound_messages i
         left join tenants t on t.id = i.tenant_id
@@ -312,6 +339,7 @@ export function createInternalReader(db: Database, options: { now?: () => Date }
         queuedCount: queued,
         averageProcessingMs: averageMs === null ? null : Number(averageMs),
         failures: failures.rows.map((row) => ({
+          id: row.id,
           receivedAt: row.received_at,
           type: row.type,
           tenant: ref(row.tenant_id, row.tenant_name),

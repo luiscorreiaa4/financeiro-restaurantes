@@ -24,10 +24,12 @@ import {
   cents,
   createdAt,
   currentTenant,
+  internalRole,
   oneOf,
   primaryId,
   tenantIsolation,
 } from "./_shared";
+import { supportGrantActive } from "./support";
 import { tenantId, tenants } from "./tenant-base";
 
 export const CATEGORY_KINDS = ["revenue", "expense", "investment", "deduction"] as const;
@@ -78,6 +80,15 @@ export const categories = pgTable(
     }),
     // Escrita só no próprio tenant: as categorias do sistema (tenant nulo) não são alteráveis.
     tenantIsolation("categories"),
+    // Acesso do suporte (C14): só o GRANT por coluna (id, tenant_id, name, is_sensitive). Categoria
+    // do sistema ou da empresa com autorização vigente, e nunca a sensível (RF06.R3).
+    pgPolicy("categories_internal_support_select", {
+      as: "permissive",
+      for: "select",
+      to: internalRole,
+      using: sql`categories.is_sensitive = false
+        and (categories.tenant_id is null or ${supportGrantActive("categories.tenant_id")})`,
+    }),
   ],
 );
 
@@ -152,6 +163,14 @@ export const paymentMethods = pgTable(
     check("payment_methods_fee_fixed_check", sql`${t.feeFixedCents} >= 0`),
     tenantIsolation("payment_methods"),
     authCanInsert("payment_methods"),
+    // Acesso do suporte (C14): só o nome da forma de pagamento (GRANT por coluna), com a mesma
+    // autorização vigente da empresa.
+    pgPolicy("payment_methods_internal_support_select", {
+      as: "permissive",
+      for: "select",
+      to: internalRole,
+      using: supportGrantActive("payment_methods.tenant_id"),
+    }),
   ],
 );
 
