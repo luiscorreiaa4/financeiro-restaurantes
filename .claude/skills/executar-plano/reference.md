@@ -1,41 +1,64 @@
-# Apoio da execução
+# Evidências e fechamento
 
-## Diff sem commit
+## Registro e retratos
 
-Não há commit por tarefa, então o diff de cada tarefa sai de dois retratos da árvore de trabalho, sem tocar no índice real:
+Somente em modo executar e após aprovação, use `.superpowers/sdd/<nome do plano sem .md>/` na raiz do mesmo checkout. Mantenha `progress.md` com plano e desenho exatos, versão dos requisitos, branch, HEAD, estado prévio, bases da etapa, testes iniciais, tabela aprovada, autorizações específicas e dependências. Por tarefa registre estado, arquivos e contratos, pares de hashes, comandos/resultados, caminhos dos diffs, brief, relatório, parecer, revisor efetivo, pendências e sugestão de commit. Nunca grave segredos.
 
-1. No início da etapa, copie `scripts/snap.sh` (desta pasta) para a pasta do ledger, `.superpowers/sdd/<plano>/snap.sh`, se ainda não existir.
-2. Antes de despachar a tarefa: `bash .superpowers/sdd/<plano>/snap.sh` imprime o hash da árvore. Anote no ledger como `base <tarefa>`.
-3. Depois: `bash .superpowers/sdd/<plano>/snap.sh diff <base> .superpowers/sdd/<plano>/<tarefa>.diff` grava o diff e imprime o hash novo.
-4. O revisor recebe o caminho do `.diff` (limite aos caminhos da tarefa se outra tarefa andou em paralelo).
+Antes da etapa e antes de cada tarefa, sem outro escritor no recorte, guarde os dois hashes retornados separadamente. Execute a partir da raiz.
 
-Não use `scripts/review-package` do subagent-driven-development com esses hashes: ele espera commits. Não use `HEAD~1`.
+```text
+node scripts/agentes/snapshot.mjs
+node scripts/agentes/snapshot.mjs index
+```
 
-Guarde também o retrato inicial da etapa (`base etapa`) para a revisão final.
+O primeiro representa a pasta com arquivos novos não ignorados. O segundo representa o índice preparado para commit. Compare com o estado prévio e `git status --short --untracked-files=all`. Preserve edições anteriores, inclusive no mesmo arquivo. Se não for possível separar a autoria, pare e delimite os trechos antes de alterar. Os retratos usam índice temporário, excluem arquivos de ambiente e a pasta de revisão. Não use `HEAD~1` nem ferramentas que exijam commits.
 
-## Briefs
+Depois da tarefa, substitua os marcadores e registre os dois hashes de saída como versões revisadas. A pasta deve existir. Use caminhos relativos à raiz, incluindo os dois lados de renomeações, remoções e arquivos novos.
 
-O `scripts/task-brief` do subagent-driven-development só acha títulos `### Task N`. Se o plano usar outro formato (`### Tarefa A1:`), extraia cada tarefa para `.superpowers/sdd/<plano>/task-<id>-brief.md`, com as Global Constraints coladas no fim. Regras que valem para todo implementador vão num arquivo `implementer-rules.md` na mesma pasta; o despacho só aponta para ele e para o brief, mais as notas "Para <tarefa>" do ledger.
+```text
+node scripts/agentes/snapshot.mjs diff <base-pasta> .superpowers/sdd/<plano>/<id>-r1.diff <caminhos...>
+node scripts/agentes/snapshot.mjs diff-index <base-indice> .superpowers/sdd/<plano>/<id>-r1-index.diff <caminhos...>
+```
 
-`implementer-rules.md` mínimo: não commitar; não ler `.env`; TDD; verificação pela skill `testes-direcionados` (nível 2 ao concluir); Biome só nos arquivos tocados; não adicionar dependência; parar e perguntar em desvio.
+Confira a lista completa de mudanças entre as bases e os hashes de saída para não esquecer arquivos. Identifique separadamente alterações concorrentes. Recorte os caminhos da tarefa para a revisão. Na conjunta, parta das bases da etapa, inclua as críticas e integrações, e use `final-r1`. Use nomes novos a cada rodada. Não sobrescreva evidências. Se o script ou Git falhar, proponha outro meio que prove os dois estados e a inclusão de arquivos novos. Não use um diff vazio como prova suficiente.
 
-## Dependência ou biblioteca ⚠️
+## Briefs e pedidos separados
 
-Confira a API instalada (`node_modules/<pacote>/package.json` e `dist/*.d.ts`, mais a documentação que vem no pacote), não só a faixa de versão aceita. Na F3a a versão instalada tinha outra API.
+Use `task-brief` do Superpowers para `### Task N` ou extraia à mão, inclusive `Task A1`. Grave `task-<id>-brief.md` com as restrições globais e `implementer-rules.md` com limites, TDD, critérios e testes direcionados, Biome só nos arquivos tocados, nenhum segredo, dependência nova, commit, push, deploy ou migração. Passe as notas relevantes do registro e o recorte exclusivo ao escritor. Para premissas ⚠️ confira a API instalada e os tipos, além da faixa de versão.
 
-## Limite de uso
+O orquestrador salva a resposta do implementador em `<id>-r1-relatorio.md`. Mantenha os resultados dos testes separados do pedido. Para cada revisão gere `revisao-independente-<id ou final>-r1.md`. Use a estrutura abaixo preenchida, sem conclusões do autor ou de outro revisor.
 
-Se um subagente parar por limite de uso ("You've hit your … limit"), anote no ledger e, quando o limite renovar, retome o **mesmo** agente com SendMessage ("continue de onde parou, não repita o que já leu"). Não abra agente novo para a mesma tarefa. Se o Luís pedir para concluir antes, faça você a parte que faltou e diga no resumo que saiu sem revisor independente.
+```text
+TIPO = por tarefa ou conjunta
+ESCOPO = IDs, caminhos, restrições, integrações e dependências
+REVISOR = cliente, modelo padrão desse cliente e eventual exceção aprovada para este escopo
+PLANO E DESENHO = caminhos exatos, origem, versão, RF/CA
+BRIEFS = caminhos e restrições globais
+PASTA = hash inicial → hash revisado, caminho do diff
+ÍNDICE = hash inicial → hash revisado, caminho do diff
+COBERTURA = novos, removidos, renomeados e alterações anteriores excluídas
+SEGUNDA LEITURA = caminhos dos relatórios e resultados, abrir só após avaliação própria
+```
 
-## Verificação final (`superpowers:verification-before-completion`)
+### Revisão pelo ID da etapa
 
-Nível 3 da skill `testes-direcionados`: `pnpm typecheck && pnpm lint && pnpm test`, mais `pnpm test:int` se tocou banco e o E2E com `CI=true` se mudou o painel. Rode de novo se uma correção entrar depois. Se algo falhar, ache a causa real e diga qual era; não enfraqueça teste. Confira o "Pronto quando" da etapa, item por item.
+1. Confira os arquivos e hashes. Antes de despachar, registre o pedido em `.superpowers/sdd/pendentes/<ID>.md`. Use o ID exato em maiúsculas, por exemplo `F11.md` ou `F11A.md`. Crie a pasta se necessário. Um único orquestrador atualiza esse índice. Preserve as linhas das outras tarefas e planos.
+2. Cada linha contém apenas `plano | branch | tarefa ou final | rodada | caminho relativo à raiz do pedido`. Mantenha só pedidos pendentes, sem relatórios, conclusões ou comentários. Ao substituir uma rodada, retire a anterior do índice e preserve o arquivo original.
+3. Entregue ao revisor apenas o pedido e a skill. Se precisar de outro chat, forneça o comando com o ID real, por exemplo `/revisao-independente F11` no Claude Code ou Antigravity e `$revisao-independente F11` no Codex. Havendo várias pendências, inclua a tarefa ou `final`. O caminho exato do pedido também funciona. O revisor não escreve no índice.
+4. Receba o parecer no chat de execução. Verifique tipo, hashes, modelo efetivo, exceções e veredictos. Se o recorte mudou durante a espera, invalide o pedido e gere nova rodada. Registre o resultado no progresso. Remova a linha após receber um parecer conclusivo e válido. Se houver correções, abra novo pedido depois dos testes. Um parecer inconclusivo mantém a pendência.
+
+## Interrupções
+
+Registre o que foi feito, a causa da interrupção e o próximo passo. Retome o mesmo escritor se possível ou envie o brief e as evidências a outro, sem concorrência. Para um revisor use contexto limpo. Se faltar a capacidade de revisar, aguarde parecer em outra sessão. Não substitua revisão por autoavaliação.
+
+## Verificação final
+
+Use `verification-before-completion` e nível 3 de `testes-direcionados` no fechamento de etapa. Rode `pnpm typecheck`, `pnpm lint`, `pnpm test` e, quando aplicáveis, integração e E2E. Em pendência isolada use o nível pertinente. Registre bloqueios. Compare com os testes iniciais. Confira “Pronto quando” item por item e repita as verificações afetadas por correções, sem enfraquecer as asserções.
 
 ## Fechamento
 
-1. Tabela de progresso do plano de origem (`canal-whatsapp.md` ou `painel.md`): etapa "Feita (DD/MM/AAAA)", observação curta e caminhos do desenho e do plano; "Atualizado em" no topo. Pode ir para Haiku com o texto exato.
-2. `docs/planos/andamento.md`: baixar com `[x]` e data o que a etapa fechou; abrir pendências novas com ID `<etapa>-n` (inclui os "Menores deferred" do ledger). Em `docs/planos/pendencias.md`, tirar as linhas fechadas e acrescentar as novas (só links).
-3. Não registre estado de etapa no `CLAUDE.md` da raiz nem no do módulo: a situação mora em `andamento.md` e nas tabelas de progresso. Atualize o `CLAUDE.md` só se nasceu uma regra ou armadilha que vale em toda sessão.
-4. Roteiro à mão em `docs/planos/<etapa>-roteiro.md`: comando, URL ou mensagem, contas do seed e o que cada papel deve e não deve ver. É do Luís, para depois; não bloqueia a etapa.
-5. Revisão do contexto do Claude: o que repetiu ou deu errado e vale virar regra (`.claude/rules`), skill, hook, `CLAUDE.md` de módulo ou subagente. Critério: erro repetido duas vezes vira regra ou `CLAUDE.md`; procedimento colado pela terceira vez vira skill; o que precisa acontecer sempre vira hook. **Propor e esperar aprovação; não criar.**
-6. Lista de commits sugeridos, na ordem, a partir do ledger. Não commitar.
+1. Só marque a etapa Feita após cumprir os critérios de desenvolvimento, verificações exigidas e revisões aplicáveis. Atualize data, observação, caminhos e tabela de origem. Para pendência isolada atualize a fonte e o índice sem encerrar a etapa inteira.
+2. Registre em `docs/planos/andamento.md` as conclusões e pendências técnicas com ID. Ajuste os links de `docs/planos/pendencias.md`. Separe bloqueios do desenvolvimento, itens do piloto e auditoria final.
+3. Entregue `docs/planos/<id>-roteiro.md` com passos, comandos, URLs ou mensagens, contas sintéticas, permissões esperadas e cenário no celular se aplicável. Auditoria e teste humano ficam para depois. Indique validação manual pendente sem bloquear etapa ou PR.
+4. Proponha melhorias recorrentes de regras, skills, agentes, hooks e guias de módulo, incluindo espelhos. Não as crie durante o fechamento. Mantenha o estado da etapa fora de `AGENTS.md`.
+5. Entregue o resumo da skill e a lista ordenada de commits sugeridos. Não faça commit.

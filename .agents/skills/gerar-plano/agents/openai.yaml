@@ -1,0 +1,3 @@
+# Codex: só por pedido explícito ($gerar-plano), como o disable-model-invocation do Claude Code.
+policy:
+  allow_implicit_invocation: false

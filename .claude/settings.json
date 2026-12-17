@@ -49,11 +49,11 @@
       "Bash(git log *)"
     ],
     "deny": [
-      "Read(./.env)",
-      "Read(./.env.*)",
+      "Read(.env)",
+      "Read(.env.*)",
       "Read(!.env.example)",
-      "Edit(./.env)",
-      "Edit(./.env.*)",
+      "Edit(.env)",
+      "Edit(.env.*)",
       "Edit(!.env.example)",
       "Bash(git push --force *)",
       "Bash(git push -f *)",
@@ -72,23 +72,28 @@
     ]
   },
   "hooks": {
-    "PostToolUse": [
+    "PreToolUse": [
       {
-        "matcher": "Edit|Write",
+        "matcher": "^(Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|Bash|PowerShell)$",
         "hooks": [
           {
             "type": "command",
-            "command": "& \"$env:CLAUDE_PROJECT_DIR\\.claude\\hooks\\biome-format.ps1\"",
-            "shell": "powershell",
-            "timeout": 30,
-            "statusMessage": "Formatando com Biome..."
-          },
+            "command": "node -e \"const root=require('node:child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim();require(root+'/scripts/agentes/proteger.mjs')\"",
+            "timeout": 10,
+            "shell": "powershell"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(Edit|Write|MultiEdit|Bash|PowerShell)$",
+        "hooks": [
           {
             "type": "command",
-            "command": "& \"$env:CLAUDE_PROJECT_DIR\\.claude\\hooks\\migration-checklist.ps1\"",
-            "shell": "powershell",
-            "timeout": 10,
-            "statusMessage": "Conferindo migration..."
+            "command": "node -e \"const root=require('node:child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim();require(root+'/scripts/agentes/pos-edicao.mjs')\"",
+            "timeout": 30,
+            "shell": "powershell"
           }
         ]
       }

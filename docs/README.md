@@ -18,6 +18,7 @@ Em conflito, vale a ordem da tabela (do mais forte para o mais fraco).
 | [`produto.md`](produto.md) | Visão de produto e de negócio: problema, público, custos, validação, riscos | Os dois (mais o Matheus) |
 | [`custos-e-precificacao.md`](custos-e-precificacao.md) | Custo por restaurante (IA e WhatsApp), custo fixo, margem por preço, ponto de equilíbrio e propostas de preço (P03) | Os dois |
 | [`escopo-por-fase.md`](escopo-por-fase.md) | O que entra no MVP, na v1.1 e na Fase 2, por RF, com o que já está feito | Os dois |
+| [`agentes-ia.md`](agentes-ia.md) | Planejamento, classificação, execução e revisão independente nas três IAs, com comandos, instalação, modelos e espelhos | Luís |
 | [`politica-meta-whatsapp.md`](politica-meta-whatsapp.md) | O que a política da Meta exige de um bot no WhatsApp e como nos enquadramos. Local, fora do git | Os dois |
 
 ## Trabalho em andamento (`docs/planos/`)

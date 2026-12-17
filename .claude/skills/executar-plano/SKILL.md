@@ -1,78 +1,41 @@
 ---
 name: executar-plano
-description: Executa o plano já aprovado de uma etapa (E# ou F#) em docs/superpowers/plans/, com Sonnet como orquestrador, tarefas classificadas em HAIKU, NATIVA ou CRÍTICA, revisor por tarefa crítica, revisão final em Opus, sem commit até o Luís pedir, e o fechamento de etapa. Retoma pelo ledger se a execução já começou. Invocada pelo Luís com /executar-plano <etapa>, /executar-plano próxima ou /executar-plano <etapa> classificar.
-argument-hint: "[F13b | E14c | próxima] [classificar]"
+description: Classifica por padrão um plano aprovado por caminho ou ID. Só por pedido do Luís. Executa apenas em modo executar após aprovação da tabela.
+argument-hint: "[caminho | ID | próxima] [classificar | executar]"
 disable-model-invocation: true
 ---
 
-# Executar o plano de uma etapa
+# Classificar ou executar um plano aprovado
 
-Argumento recebido: `$ARGUMENTS`. Responda sempre em português do Brasil. Use AskUserQuestion (opções clicáveis, recomendada primeiro) sempre que precisar perguntar ou pedir aprovação.
+Entrada em `$ARGUMENTS`. Prefira Sonnet como orquestrador.
 
-Você é o orquestrador. A execução foi pensada para Sonnet: se o modelo desta sessão for Opus, avise uma vez no início (custo) e siga se o Luís confirmar. Material de apoio nesta pasta:
+Trabalhe em pt-BR. Aceite caminho exato ou ID, inclusive pendência, e os campos `PLANO OU ETAPA` e `MODO`. **Sem modo, use `classificar`.** Só o modo explícito `executar` permite escrever após aprovação da tabela. Resolva o modo pelo argumento isolado ou campo MODO, nunca por uma palavra no nome do plano ou da skill. Se houver conflito de modos, só leia e esclareça. Se faltar a ferramenta de pergunta, use o chat. Preserve alterações de terceiros. Não leia segredos ou arquivos de ambiente. Não faça commit, push, deploy, acesso a produção nem migração no banco de desenvolvimento.
 
-- `classes-e-modelos.md`: as três classes, quando chamar o Opus e a revisão final. Leia antes de classificar.
-- `reference.md`: diff sem commit, briefs, limite de uso, verificação final e fechamento.
-- `scripts/snap.sh`: retrato da árvore de trabalho sem commit.
+## 1. Identificar e conferir em leitura
 
-## 1. Resolver o plano
+- Leia `AGENTS.md`, `CLAUDE.md` da raiz e dos módulos envolvidos, regras por área e os arquivos `classes-e-modelos.md` e `reference.md` desta pasta. Leia o plano e o desenho referenciado em Spec. Localize Superpowers conforme `docs/agentes-ia.md` se necessário.
+- Prefira o caminho fornecido. Para ID, confira a linha da etapa ou a fonte vinculada em `docs/planos/pendencias.md` e os planos em `docs/superpowers/plans/`. Para `próxima` ofereça planos aprovados ainda pendentes com pré-requisitos atendidos. Não escolha entre revisões pelo nome mais recente. Sem plano, indique `gerar-plano`. Peça esclarecimento se a identificação ou aprovação for incerta.
+- Compare a versão dos requisitos e os RF/CA pertinentes, dependências e contratos atuais com o plano. Identifique qualquer divergência material e pare antes de executar. Em conflito, prevalecem os requisitos. Não leia `docs/requisitos.md` inteiro.
+- Confira branch, HEAD, `git status --short --branch --untracked-files=all`, mudanças preparadas e fora do índice. Consulte `.superpowers/sdd/<nome do plano sem .md>/progress.md` se existir. Confira o plano, versão, hashes, arquivos, testes e pareceres registrados antes de aceitar uma conclusão anterior. Não refaça automaticamente tarefas concluídas. Se faltarem evidências, identifique o que falta revalidar.
 
-- `E<n>[letra]` ou `F<n>[letra]`: Glob `docs/superpowers/plans/*-<id em minúsculas>-*.md`. Mais de um (revisões): pergunte qual. Nenhum: pare e sugira `/gerar-plano <etapa>`.
-- `próxima` ou vazio: entre os planos de `docs/superpowers/plans/`, os de etapa ainda não "Feita" nas tabelas de `docs/planos/canal-whatsapp.md` e `docs/planos/painel.md`, mais recentes primeiro. Confirme pelo AskUserQuestion antes de seguir.
-- O desenho é o arquivo citado na linha "Spec" do cabeçalho do plano; se faltar, Glob `docs/superpowers/specs/*-<família>*-design.md` (a F13b usa o desenho da F13).
-- Ledger: `.superpowers/sdd/<nome do plano sem .md>/progress.md`. Se existir, é **retomada**: leia o ledger e `git status`, diga ao Luís de onde vai continuar e não refaça tarefa marcada "complete".
-- Palavra `classificar` no argumento: faça só as seções 2 e 3 (leitura e tabela de classes) e pare. Não crie branch nem edite arquivo.
+## 2. Tabela e autorização
 
-## 2. Leitura inicial (obrigatória)
+Mostre `tarefa | risco | classe | executor | revisor | evidência de conclusão`. Identifique executor efetivo ou proposto e justifique reclassificações pelo maior risco. Inclua linha de revisão conjunta quando houver críticas. Marque Opus no Claude Code. Destaque substituições propostas por tarefa e para a conjunta, com modelo, motivo e escopo. Não presuma capacidade de delegação.
 
-`CLAUDE.md` da raiz; o `CLAUDE.md` do módulo que o plano toca; as regras de `.claude/rules/` que o plano citar, mais `testes-integracao-ambiente.md` e `sensivel-falha-fechado.md` se ele tocar banco, rotas ou dado sensível; o desenho e o plano inteiros.
+**Modo classificar termina aqui.** Apenas leia e mostre a tabela, divergências e pendências. Nenhum teste, snapshot, branch, criação de arquivo, escrita de registro ou despacho de implementação. Encerre o turno. Para prosseguir, aceite no mesmo chat “Aprovo a tabela, executar” como pedido explícito de execução e aprovação da tabela exibida. Só “aprovo” não inicia execução. Reconfira plano, Git e tabela antes de retomar.
 
-Nunca leia, mostre ou edite o `.env`. Em conflito entre o plano e `docs/requisitos.md`, vale `requisitos.md`: pare e avise.
+**Modo executar.** Peça aprovação da tabela antes de editar, salvo se ela já foi aprovada com o pedido de execução e continua válida. Uma aprovação geral mantém o revisor padrão da ferramenta. Obtenha autorização específica para cada substituição ou conjunto de linhas identificado, inclusive a conjunta. Aceite pelo chat. Se o contexto mudar, reapresente as linhas afetadas. Não trate aprovação do plano como autorização para executar.
 
-Antes da primeira tarefa: `docker info` (a integração usa Testcontainers; se o Docker estiver desligado, peça ao Luís para abrir) e um branch para a etapa (`feat/<etapa>-<assunto>`, a partir do branch atual; nunca trabalhe em `main`).
+## 3. Execução autorizada
 
-## 3. Classificação (o Luís aprova)
+1. Confirme uma branch de trabalho. Reutilize a da retomada ou crie a branch da etapa a partir da base conferida, respeitando a convenção do cliente. Nunca implemente em `main`. Em conflito com trabalho existente, preserve-o e resolva o recorte antes de prosseguir. Confira Docker se houver integração.
+2. **Antes da primeira alteração**, registre no chat os comandos e resultados das verificações iniciais pertinentes na versão encontrada. Diferencie falhas prévias de falhas de ambiente. Registre as duas bases da etapa, depois abra ou atualize o registro local conforme `reference.md`. Não substitua as bases originais em retomadas.
+3. Tire as duas bases de cada tarefa. Delegue explicitamente HAIKU e CRÍTICA conforme a tabela. NATIVA fica com o orquestrador. Use `executing-plans` e `subagent-driven-development` conforme a classe. Forneça escopo, arquivos, contratos, dependências, critérios e limites, com os caminhos do brief e das regras do implementador. Se a ferramenta não puder delegar, apresente a limitação e o pedido para uma sessão separada. **Um escritor por vez por conjunto de arquivos e contratos relacionados.** Só paralelize trabalho independente com recorte verificável. Aguarde a revisão de cada crítica antes de iniciar a próxima.
+4. Para mudanças funcionais use `test-driven-development`. Registre o teste vermelho pelo motivo esperado, a implementação e o verde. Para movimentação compare casos, asserções e contagem. Para documentação confira conteúdo, links e referências. Use `testes-direcionados`. Ambiente indisponível não demonstra defeito. Separe testes executados, pulados e bloqueados.
+5. Confira pessoalmente os diffs e as verificações, incluindo resultados brutos. Não repita um comando já comprovado sem edição. Solicite evidência faltante ou faça a verificação pertinente. Registre comandos, resultados, hashes, decisões, pendências, revisor efetivo e mensagem sugerida em Conventional Commits. Requisitos de uma tarefa que afetem outra entram também no brief seguinte.
+6. Submeta cada CRÍTICA e depois o conjunto ao procedimento `revisao-independente`. Mantenha o índice de revisões pendentes por etapa conforme `reference.md`, para permitir a chamada só com o ID. Parecer ausente ou inconclusivo mantém a revisão pendente. Corrija defeitos e repita verificações e revisões afetadas sobre novos hashes. Não marque concluída uma tarefa com verificação obrigatória bloqueada.
+7. Não improvise em desvio material, dependência nova ou alteração de produto. Consulte o sênior nos casos previstos. Alterou prompt/schema de extração, peça autorização antes de `pnpm --filter @app/ai eval`. Entregue `pnpm db:migrate` ao Luís se necessário.
 
-Monte a tabela `tarefa | classe | modelo do implementador | revisor (Opus nas críticas)` pelo critério de `classes-e-modelos.md`, partindo da classe que o plano sugere. Discorde do plano só com motivo em uma linha. Mostre a tabela e peça aprovação pelo AskUserQuestion. Registre a tabela aprovada no topo do ledger.
+## 4. Fechamento
 
-## 4. Execução
-
-TDD sempre (`superpowers:test-driven-development`): teste falhando, implementação, teste passando. Verificação de cada tarefa pela skill `testes-direcionados` (nível 1 no ciclo, nível 2 ao concluir).
-
-- **NATIVA**: você mesmo, seguindo `superpowers:executing-plans`.
-- **CRÍTICA**: `superpowers:subagent-driven-development`, com estes ajustes do projeto: implementador `model: "sonnet"`; revisor `model: "opus"` (somente leitura); o implementador **não commita** (diga isso no despacho) e o revisor recebe o diff entre dois retratos (`reference.md`, "Diff sem commit"). Críticas que tocam arquivos diferentes podem andar em paralelo; nunca duas no mesmo arquivo.
-- **HAIKU**: subagente `model: "haiku"`, uma tarefa por vez, com o brief da tarefa no prompt. Depois, você mesmo roda os testes e o typecheck da tarefa, lê o diff e confere o arquivo inteiro contra o desenho. Em tarefa de mover código, a contagem de testes tem que ser igual à de antes. Falhou uma vez: a tarefa sobe para Sonnet.
-
-Entre tarefas:
-
-- Requisito que nasce da revisão de uma tarefa e vale para a próxima vai escrito no despacho da próxima e no ledger ("Para A6: …").
-- Achado "Menor" que protege a tarefa seguinte (contrato, recorte) pode ser corrigido antes de seguir; registre. Os outros "Menores" vão para o ledger como "deferred" e entram em `andamento.md` no fechamento.
-- Não confie em relatório de subagente: confira testes e diff você mesmo antes de marcar "complete".
-- Ao fim de cada tarefa, registre no ledger a mensagem de commit sugerida (Conventional Commits) e siga.
-
-## 5. Quando parar e perguntar
-
-- Desvio do plano descoberto na execução: pare e pergunte; não improvise.
-- Dependência que o plano não nomeia: não adicione.
-- Decisão que o plano não cobre e muda comportamento, conflito com `requisitos.md`, subagente que falha duas vezes na mesma tarefa, teste de segurança que falha sem explicação, ⚠️ com comportamento de biblioteca em dúvida: consulte o Opus como sênior (`classes-e-modelos.md`) e registre a decisão em uma linha no ledger; se mudar comportamento de produto, leve ao Luís.
-- Prompt ou schema de extração em `packages/ai` mudou: peça ao Luís antes de rodar `pnpm --filter @app/ai eval` (gasta crédito).
-
-## 6. Regras fixas
-
-- Regras inegociáveis do `CLAUDE.md` valem sempre. Itens do "Review Focus" do plano precisam de teste e têm que passar.
-- **Sem commit e sem push** até o Luís pedir. Quando ele pedir: um commit por tarefa, juntando as que dividem arquivo, com a mensagem do ledger e as linhas de atribuição do ambiente; antes, `git diff --stat` e `git diff --ignore-cr-at-eol --stat` com o mesmo conjunto (`.claude/rules/biome-escopo.md`).
-- Não apague arquivo que você não criou. Biome só nos arquivos tocados.
-- Erro de shell no Windows: use Write/Edit e caminhos absolutos; não trave.
-- Migration nova: não rode `pnpm db:migrate`; entregue o comando ao Luís.
-
-## 7. Fim da etapa
-
-Siga `reference.md`, seções "Verificação final" e "Fechamento". Resposta final, curta:
-
-1. O que foi feito, tarefa a tarefa, com a classe.
-2. Decisões tomadas na sessão e as que você tomou por padrão e o Luís precisa conferir.
-3. Pendências que ficaram (com o ID novo em `andamento.md`), separando "bloqueia desenvolvimento" de "auditoria final".
-4. Contagem por classe e quantas vezes o Opus foi chamado, e por quê.
-5. Propostas do fechamento (regra, skill, hook, `CLAUDE.md` de módulo), sem criar.
-6. Comandos para o Luís: `pnpm db:migrate` se houve migration, evals se houver, e onde está o roteiro à mão (é dele, para depois; não bloqueia).
-7. A lista de commits sugeridos, na ordem.
+Siga `reference.md`. Separe **implementado**, **testado automaticamente**, **revisado**, **validado à mão** e **bloqueado**, com evidências de cada situação. Não atribua testes humanos sem registro. Informe classes, desvios, decisões, consultas ao sênior, revisores e substituições autorizadas, riscos, o que falta para o piloto, bloqueios de desenvolvimento, auditoria final, comandos pendentes, roteiro e sugestões de commits. Não declare sucesso se uma verificação exigida foi pulada.

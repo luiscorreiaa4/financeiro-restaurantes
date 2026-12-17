@@ -1,0 +1,35 @@
+{
+  "projeto": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node -e \"const root=require('node:child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim();require(root+'/scripts/agentes/modelo-antigravity.mjs')\"",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(read_file|edit_file|write_file|run_command)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const root=require('node:child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim();require(root+'/scripts/agentes/proteger.mjs')\" antigravity",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(edit_file|write_file|run_command)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const root=require('node:child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim();require(root+'/scripts/agentes/pos-edicao.mjs')\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
