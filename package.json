@@ -22,6 +22,7 @@
     "db:realign-categories": "pnpm --filter @app/db db:realign-categories",
     "dev:chat": "pnpm --filter @app/api dev:chat",
     "internal:invite": "pnpm --filter @app/api internal:invite",
+    "internal:reset-2fa": "pnpm --filter @app/api internal:reset-2fa",
     "test:e2e": "turbo run test:e2e"
   },
   "devDependencies": {

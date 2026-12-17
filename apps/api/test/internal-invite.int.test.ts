@@ -20,6 +20,8 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await h.reset();
+  // A trilha do convite aponta para o usuário: sem limpar, os testes que apagam usuários falham.
+  await h.db.admin.query("delete from internal_audit");
   h.internalStaff.clear();
   mailDir = await mkdtemp(join(tmpdir(), "convite-"));
   return () => rm(mailDir, { recursive: true, force: true });
@@ -34,6 +36,7 @@ const source = (overrides: Record<string, string | undefined> = {}) => ({
   DATABASE_URL: h.db.urls.app,
   DATABASE_ADMIN_URL: h.db.urls.admin,
   DATABASE_AUTH_URL: h.db.urls.auth,
+  DATABASE_INTERNAL_URL: h.db.urls.internal,
   AUTH_SECRET: "segredo-de-teste-com-mais-de-32-caracteres",
   INTERNAL_STAFF_EMAILS: STAFF.join(","),
   DEV_MAIL_DIR: mailDir,
@@ -101,6 +104,57 @@ describe("convite da equipe interna", () => {
     expect(login.statusCode, login.body).toBe(200);
     const me = await h.me(h.sessionCookie(login));
     expect(me.json()).toMatchObject({ access: "internal", internalStaff: true });
+  });
+
+  it("o convite entra na trilha interna só com ids, antes do envio do link", async () => {
+    const email = "trilha@produto.com.br";
+    h.internalStaff.add(email);
+    const first = await cli([email, "Trilha"], { INTERNAL_STAFF_EMAILS: email });
+    expect(first.code, first.text).toBe(0);
+    const [user] = await usersWith(email);
+    h.clock.advance(2 * MINUTE);
+    await cli([email, "Trilha"], { INTERNAL_STAFF_EMAILS: email });
+
+    const rows = (
+      await h.db.admin.query(
+        "select actor_user_id, action, tenant_id, target, metadata from internal_audit order by created_at",
+      )
+    ).rows;
+    expect(rows).toEqual([
+      {
+        actor_user_id: user.id,
+        action: "staff.invite",
+        tenant_id: null,
+        target: user.id,
+        metadata: { existing: false },
+      },
+      {
+        actor_user_id: user.id,
+        action: "staff.invite",
+        tenant_id: null,
+        target: user.id,
+        metadata: { existing: true },
+      },
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(email);
+  });
+
+  it("sem a trilha o convite não cria o link: a trilha vem antes do envio", async () => {
+    const email = "semtrilha@produto.com.br";
+    await h.db.admin.query(
+      "create or replace function bloqueia_trilha() returns trigger language plpgsql as $$ begin raise exception 'sem trilha'; end $$",
+    );
+    await h.db.admin.query(
+      "create trigger bloqueia_trilha before insert on internal_audit for each row execute function bloqueia_trilha()",
+    );
+    try {
+      const run = await cli([email, "Sem Trilha"], { INTERNAL_STAFF_EMAILS: email });
+      expect(run.code).toBe(1);
+      expect(run.text).toContain("Falha no convite");
+    } finally {
+      await h.db.admin.query("drop trigger bloqueia_trilha on internal_audit");
+    }
+    expect(await mails()).toEqual([]);
   });
 
   it("e-mail que já tem usuário: `existing`, sem duplicar, com link novo", async () => {
