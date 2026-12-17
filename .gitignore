@@ -32,6 +32,11 @@ next-env.d.ts
 # Claude Code: configuracao pessoal, fora do git
 .claude/settings.local.json
 CLAUDE.local.md
+# Arquivo pessoal opcional. Na raiz ele substitui o guia compartilhado no Codex.
+/AGENTS.override.md
+
+# Relatórios, retratos e progresso local das etapas
+/.superpowers/sdd/
 
 # Resultado da última rodada de evals (local)
 packages/ai/src/evals/last-run.json

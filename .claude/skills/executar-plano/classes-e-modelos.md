@@ -1,56 +1,25 @@
-# Classes de tarefa e política de modelos
+# Classificação e revisão
 
-Fonte única para `/gerar-plano` (que sugere a classe) e `/executar-plano` (que confirma e executa). Em dúvida entre duas classes, suba.
+Aplique o **maior risco** da tarefa inteira. Em dúvida, suba a classe. Reavalie quando mudar o escopo. O nome do modelo não define a classe.
 
-## Classes
-
-| Classe | Quem faz | Quando |
+| Classe | Critério | Responsável |
 |---|---|---|
-| **HAIKU** | subagente `model: "haiku"`, uma tarefa por vez, com o brief no prompt | Só quando **todas** valem: a tarefa é mecânica (documento com texto exato, mover código sem mudar comportamento, implementar interface já definida, rotas de API falsa, tabelas de progresso, varredura); o plano fixa nomes, assinaturas e comportamento; o erro apareceria num teste ou no typecheck. |
-| **NATIVA** | o orquestrador (Sonnet), sem subagente | Tamanho médio, sem risco de segurança: lógica pura no core, telas e formulários, migration sem RLS nova, specs E2E, verificação final. |
-| **CRÍTICA** | `superpowers:subagent-driven-development`: implementador Sonnet e revisor Opus por tarefa, antes da próxima | Tudo que toca autenticação, sessão, permissões, RLS ou políticas de banco, dinheiro, dado de cliente, ou interface consumida por várias tarefas seguintes. |
+| HAIKU | Transformação exata, sem decisão, nomes e resultado fixados e erro detectável por comparação, teste ou tipos | Delegação mecânica com brief fechado |
+| NATIVA | Mudança delimitada que exige julgamento, sem risco crítico | Orquestrador |
+| CRÍTICA | Dinheiro, dados de cliente, autenticação, sessão, autorização, RLS, GRANT, integridade ou contrato compartilhado de que outras tarefas dependem | Implementador delegado e revisor independente |
 
-### Regras do HAIKU
+Classifique migrations, mocks de permissão, caches, filas, fixtures e testes pelo que podem comprometer. Uma API falsa que replica permissões e um teste que comprova isolamento ou dinheiro são CRÍTICOS. Inclua a matriz de papéis e negativas no brief. Um movimento puramente mecânico não reduz o risco de quebrar um contrato sensível. O executor leve devolve dúvidas sem decidir. Se falhar, promova e reapresente a mudança. O orquestrador confere o arquivo e as evidências.
 
-- Haiku não decide nada: se faltar uma escolha, para e devolve a dúvida.
-- Falhou uma vez: a tarefa sobe para Sonnet. Não repita no Haiku.
-- Tarefa que repete regra de permissão (API falsa, fixtures, personas) leva no despacho a lista do que cada papel vê e não vê. Sem isso, o Haiku erra a regra (aconteceu na F3a: cinco desvios na API falsa).
-- Mesmo quando entrega, o orquestrador lê o arquivo inteiro e confere contra o desenho.
+## Papéis da sessão
 
-## Revisor da tarefa CRÍTICA
+No Claude Code use Haiku para levantamentos e transformação exata, Sonnet para conferir e executar, Opus para desenhar, revisar ou aconselhar. Delegue HAIKU a Haiku e CRÍTICA a Sonnet. Para cada revisão use `revisor` em Opus com o pedido delimitado e sem histórico. Se não puder garantir esse isolamento, use chat novo com `/revisao-independente`.
 
-**Todo revisor de tarefa crítica é Opus** (decisão do Luís em 14/12/2026): subagente `model: "opus"`, somente leitura, que recebe só o diff da tarefa, o brief, o relatório do implementador e as restrições globais. O implementador continua Sonnet. O revisor confere os dois veredictos (conformidade com o brief e qualidade) e, em RLS, `GRANT`/`REVOKE`, `withTenant`, login, sessão, convite, recuperação de senha e guarda de dado sensível, procura falha de segurança.
+Consulte o sênior só em dúvida técnica difícil, dependência ⚠️, falha de segurança sem explicação, duas falhas do agente, conflito com requisitos ou decisão não prevista que altere comportamento. Forneça a pergunta, o trecho mínimo e o erro sanitizado. Registre a decisão e o motivo. Leve ao Luís decisões de produto. Uma consulta não conta como revisão.
 
-Motivo: na F13a os revisores Sonnet aprovaram tudo e a revisão final em Opus achou um Critical (sessão e senha que sobreviviam à troca de e-mail). O Opus lê só um diff curto, então o custo por tarefa é pequeno perto de vazar dado entre empresas.
+## Revisões obrigatórias
 
-Tarefa NATIVA e HAIKU não têm revisor por tarefa; entram na revisão final.
+O padrão é **Opus independente em cada CRÍTICA e na revisão conjunta**. Cada revisão tem contexto novo, sem histórico do autor. O revisor nunca implementa a própria correção. Não troque Opus com base em custo, disponibilidade, aprovação genérica ou aprovação anterior de outro escopo.
 
-## Opus como sênior (consulta rara)
+Use o modelo efetivamente disponível. Se Opus estiver indisponível e não houver substituição expressa, gere o pedido descrito em `reference.md` para um chat separado com Opus. Aguarde o parecer antes de avançar nas dependências ou na próxima crítica. Se faltar delegação, proponha o equivalente em outro chat, sem simular segunda opinião. Um parecer de modelo diferente do autorizado é apenas consultivo.
 
-Não use Opus para escrever código, revisar tarefa simples nem acompanhar o trabalho. Consulte só quando:
-
-1. houver dúvida técnica real sobre biblioteca ou serviço marcado ⚠️ no plano;
-2. um teste de segurança falhar de um jeito que você não entende;
-3. um subagente falhar duas vezes na mesma tarefa;
-4. o plano conflitar com `docs/requisitos.md`;
-5. surgir decisão que o plano não cobre e que muda comportamento.
-
-Como: subagente `model: "opus"`, somente leitura, com a pergunta exata, o trecho de código ou o erro e no máximo 200 palavras de contexto. Peça uma decisão com o motivo, não código. Registre em uma linha no ledger. Se a decisão mudar comportamento de produto, leve ao Luís.
-
-## Revisão final (uma só, obrigatória se houve CRÍTICA)
-
-Um subagente `model: "opus"`, somente leitura, sobre o diff de **todas** as tarefas críticas juntas (a visão do conjunto: o que uma tarefa expõe e outra consome) (de `snap.sh diff` do retrato inicial da etapa até agora, limitado aos caminhos das críticas). Procura:
-
-- enumeração de usuário; oráculo de senha ou de código;
-- sessão ou permissão que sobrevive a revogação, troca de e-mail ou troca de papel;
-- vazamento entre empresas; RLS ou `GRANT` faltando ou largo demais;
-- segredo ou dado pessoal (CPF, salário, texto de mensagem) em log ou auditoria;
-- dinheiro fora de centavos inteiros; IA fazendo conta.
-
-Corrija o que ele achar com Sonnet (implementador e revisor como uma tarefa crítica). Sem tarefa crítica, não chame o Opus.
-
-## Outros papéis
-
-- Varredura e recon: `Explore` (Haiku). Regras: `buscador-requisitos` (Haiku).
-- Rodar testes e reportar: `verificador` (Haiku) ou você mesmo.
-- Em todo despacho de subagente, diga o `model` explicitamente; sem ele o subagente herda o modelo da sessão.
+Faça a conjunta se houve CRÍTICA, usando as bases originais da etapa, os caminhos de todas as críticas, os contratos e pontos de integração relevantes de outras classes. Sem críticas, mantenha as verificações de fechamento. Para aprovar, cada dimensão aplicável precisa estar aprovada na versão efetiva. Uma correção posterior invalida os pareceres afetados.

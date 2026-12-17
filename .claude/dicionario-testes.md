@@ -4,6 +4,13 @@ Lido pelo agente `verificador` antes de rodar qualquer coisa. Mapeia **assunto �
 
 Comandos sempre a partir da raiz do repo. Nunca `npx`, `vitest` ou `tsc` avulsos.
 
+## Agentes de desenvolvimento
+
+| Assunto | Arquivo | Comando |
+|---|---|---|
+| Proteção, bloqueio de Opus no Antigravity, Biome e aviso de migration | `scripts/agentes/hooks.test.mjs` | `node --test scripts/agentes/hooks.test.mjs` |
+| Retratos da pasta e do índice, diffs por tarefa e preservação do Git | `scripts/agentes/snapshot.test.mjs` | `node --test scripts/agentes/snapshot.test.mjs` |
+
 ## Comandos gerais
 
 | O que | Comando | Observação |
