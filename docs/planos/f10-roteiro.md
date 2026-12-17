@@ -1,6 +1,6 @@
 # F10: roteiro de teste à mão
 
-Roteiro para o Luís. A **parte A** é a F10a (acesso da equipe, contas, custo de IA, saúde e alertas). A **parte B** é a F10b (ações de suporte e acesso autorizado pelo dono). A parte C entra com a F10c. Critérios: RF38.Obs1, RF38.R1 e R2, RF38.CA01 e CA03, RF21.R4, RNF08.CA01 (DD-54).
+Roteiro para o Luís. A **parte A** é a F10a (acesso da equipe, contas, custo de IA, saúde e alertas). A **parte B** é a F10b (ações de suporte e acesso autorizado pelo dono). A **parte C** é a F10c (código de indicação no cadastro e aviso de 80% da cota de consultas). Critérios: RF38.Obs1, RF38.R1 e R2, RF38.CA01 e CA03, RF21.R4, RNF08.CA01 (DD-54).
 
 ## Preparação (parte A)
 
@@ -97,3 +97,32 @@ pnpm internal:reset-2fa voce@exemplo.com
     ```
 
 **"Pronto quando" da F10b:** a equipe só lê lançamentos de um restaurante com a autorização vigente do dono (passos 15 a 17) e nunca vê folha; limites, teste, reprocessar e troca de e-mail funcionam e deixam trilha (passos 12 a 14, 18 e 19).
+
+## Preparação (parte C)
+
+1. Aplique a migration 0035 (`referral_codes` e `tenants.referral_code_id`). O `db:migrate` não lê o `.env`:
+
+   ```powershell
+   $env:DATABASE_ADMIN_URL = "postgres://postgres:postgres@localhost:5434/app"
+   ```
+
+   ```powershell
+   pnpm db:migrate
+   ```
+
+2. Reinicie `pnpm dev` e `pnpm dev:worker`. Tenha a janela da **equipe** (senha e app autenticador, como na parte A) e uma janela anônima para o cadastro de um restaurante novo. Para a faixa de cota, use o dono de exemplo (`dono@demo.dev`) e um gerente do mesmo restaurante.
+
+## Roteiro (parte C)
+
+20. **Cadastrar um código.** Na equipe, abra **Indicações** (`/interno/indicacoes`). Em **Novo código**, digite ` contabilx ` (minúsculas e espaços), nome `Contabilidade X`, tipo **Contador**, e clique em **Cadastrar código**: aparece "Código cadastrado." e a lista mostra `CONTABILX`, **Ativo**, com **Contas que vieram: 0**. Cadastre o mesmo código de novo: "Este código de indicação já está cadastrado." Digite `ab`: o motivo aparece e nada é enviado.
+21. **Cadastro com código.** Na janela anônima, abra `/cadastro`, confirme o e-mail e preencha o formulário. No campo **Código de indicação (opcional)** digite `contabilx` e conclua. O restaurante nasce normalmente. Na equipe, atualize **Indicações**: `CONTABILX` mostra **1** conta. Para ver qual conta veio:
+
+    ```powershell
+    docker compose exec postgres psql -U postgres -d app -c "select t.name, r.code from tenants t join referral_codes r on r.id = t.referral_code_id;"
+    ```
+
+22. **Código que não existe, ou inativo.** Faça outro cadastro com o código `NAOEXISTE`: o campo fica marcado com "Código não encontrado. Confira ou apague o campo para continuar." e **nada é criado**. Apague o campo e envie de novo: o cadastro conclui (o e-mail não precisa ser confirmado outra vez). Na equipe, clique em **Desativar** em `CONTABILX` e repita o cadastro com ele: a **mesma** mensagem, sem dizer que o código existe mas está desligado. **Ativar** de novo o reabilita. As contas que já vieram continuam contadas.
+23. **Criar outra empresa não pergunta o código.** Com um usuário que já tem login, abra `/nova-empresa`: o campo de indicação não existe.
+24. **Aviso de 80% da cota.** Na equipe, abra a conta do restaurante de exemplo e, em **Limites > Consultas por mês**, digite `5` e salve. Como dono, faça 4 perguntas de relatório pelo `pnpm dev:chat` (por exemplo, "quanto vendi hoje?"). Abra o **Dashboard**: aparece a faixa "Você usou 4 de 5 consultas pelo WhatsApp neste mês. No painel não há limite." Com 3 consultas a faixa não aparece. Entre como **gerente** do mesmo restaurante: a faixa não aparece e a rota `/api/usage/queries` responde 403. Em **Limites**, clique em **Voltar ao padrão** para devolver a cota de 300.
+
+**"Pronto quando" da F10c:** a equipe cadastra códigos e vê quantas contas vieram por cada um (passos 20 e 21); o cadastro recusa código inexistente ou inativo sem criar nada e segue sem o campo (passo 22); só o dono vê o aviso de 80% da cota (passo 24).
