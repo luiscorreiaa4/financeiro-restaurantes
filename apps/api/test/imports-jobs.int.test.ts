@@ -663,7 +663,8 @@ describe("falhas do lote", () => {
       status: "failed",
       error_code: "job_failed",
     });
-    expect(lines.join("")).not.toMatch(/Segredo|999|planilha/);
+    // \b999\b: o importId (UUID v7) é aleatório e às vezes contém "999" no meio.
+    expect(lines.join("")).not.toMatch(/Segredo|\b999\b|planilha/);
     // Mapeamento e classificação, nas duas tentativas.
     const usage = await db.admin.query("select 1 from ai_usage where tenant_id = $1", [t.tenantId]);
     expect(usage.rows).toHaveLength(4);
