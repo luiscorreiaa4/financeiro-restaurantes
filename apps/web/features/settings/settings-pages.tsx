@@ -66,6 +66,12 @@ const CARDS = [
     action: "tax:configure",
   },
   {
+    href: "/configuracoes/acesso-do-suporte",
+    title: "Acesso do suporte",
+    text: "Autorize a equipe do produto a ler seus lançamentos por 24 horas (só o dono).",
+    action: "support:grant",
+  },
+  {
     href: "/configuracoes/primeiros-passos",
     title: "Primeiros passos",
     text: "Assistente de configuração inicial.",
