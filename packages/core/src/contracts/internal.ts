@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { COST_ALERT_KINDS } from "../internal/cost-limits";
+import { TRIAL_EXTENSION_MAX_DAYS, TRIAL_EXTENSION_MIN_DAYS } from "../internal/effective-limits";
+import { EMAIL_CHANGE, IDENTITY_METHODS } from "../internal/email-change";
 import { MEMBERSHIP_STATUSES, ROLES } from "../permissions/permissions";
 import type { InboundMessageType } from "../ports/ports";
+import { MEMBER_EMAIL_MAX } from "../registry/member";
 import { UNIT_STATUSES } from "../registry/unit";
 import { ACCOUNT_STATUSES } from "../signup/signup-defaults";
 import {
@@ -29,16 +32,35 @@ export const INBOUND_MESSAGE_TYPES = [
 const _inboundTypes: Exhaustive<InboundMessageType, (typeof INBOUND_MESSAGE_TYPES)[number]> = true;
 void _inboundTypes;
 
-/** `not_found` (404) e `invalid_request` (400) como nas demais rotas. */
+/**
+ * `not_found` (404) e `invalid_request` (400) como nas demais rotas. As ações de suporte da F10b
+ * acrescentam: `support_access_required` (403, sem autorização vigente do dono), `message_has_entries`
+ * `not_failed` e `reprocess_pending` (409, reprocessar; o último é job ainda pendente na fila), `not_owner` (422) e `email_in_use` (409) na troca do e-mail do
+ * dono, `invalid_code` (422, código errado), `too_many_attempts` (429), `expired` (410), `same_email` (422, e-mail novo igual ao atual)
+ * e `staff_email` (422, o e-mail novo ou o usuário-alvo é da equipe do produto).
+ */
 export const INTERNAL_ERROR_CODES = [
   "forbidden",
   "internal_second_factor_required",
   "not_found",
   "invalid_request",
+  "support_access_required",
+  "message_has_entries",
+  "not_failed",
+  "reprocess_pending",
+  "not_owner",
+  "email_in_use",
+  "invalid_code",
+  "too_many_attempts",
+  "expired",
+  "same_email",
+  "staff_email",
 ] as const;
 export const internalErrorCodeSchema = z.enum(INTERNAL_ERROR_CODES);
 
 export const SEND_ERROR_TITLE_MAX = 200;
+/** Nota livre de como a equipe confirmou a identidade do dono (C12). */
+export const IDENTITY_NOTE_MAX = 500;
 
 const count = z.int().min(0);
 const usdMicros = z.int().min(0);
@@ -87,6 +109,35 @@ export const internalAccountListSchema = z
   .object({ items: z.array(internalAccountItemSchema), nextCursor: z.string().nullable() })
   .strict();
 
+/** Tetos das colunas de `tenant_limit_overrides`: `integer` (32 bits) e `bigint` (US$ 1 milhão). */
+export const QUERIES_PER_MONTH_MAX = 2_147_483_647;
+export const USD_MICROS_LIMIT_MAX = 1_000_000_000_000;
+
+/** Valores próprios da empresa para os limites; nulo usa o padrão (C11). */
+const limitOverridesShape = {
+  monthlyLimitUsdMicros: usdMicros.max(USD_MICROS_LIMIT_MAX).nullable(),
+  perMessageRefUsdMicros: usdMicros.max(USD_MICROS_LIMIT_MAX).nullable(),
+  queriesPerMonth: count.max(QUERIES_PER_MONTH_MAX).nullable(),
+};
+
+/** `PUT /accounts/:id/limits`: substitui as três sobreposições; nulo volta ao padrão. */
+export const internalLimitsBodySchema = z.object(limitOverridesShape).strict();
+
+/** O que foi gravado e o valor que vale de fato (padrão onde a sobreposição é nula). */
+export const internalLimitsSchema = z
+  .object({
+    overrides: internalLimitsBodySchema,
+    effective: z
+      .object({
+        monthlyLimitUsdMicros: usdMicros,
+        perMessageRefUsdMicros: usdMicros,
+        perMessageMinMessages: count,
+        queriesPerMonth: count,
+      })
+      .strict(),
+  })
+  .strict();
+
 export const internalAccountDetailSchema = internalAccountItemSchema.extend({
   cnpj: z.string().nullable(),
   trialStartedAt: timestampSchema.nullable(),
@@ -105,6 +156,8 @@ export const internalAccountDetailSchema = internalAccountItemSchema.extend({
       })
       .strict(),
   ),
+  /** Sobreposição atual e o valor que vale de fato, já resolvido no servidor (C11). */
+  limits: internalLimitsSchema,
 });
 
 const usageTotalsShape = {
@@ -137,6 +190,8 @@ export const internalUsageSchema = z
 
 export const internalHealthFailureSchema = z
   .object({
+    /** Id da mensagem: é o que o "Reprocessar" envia (C13). Não revela conteúdo. */
+    id: idSchema,
     receivedAt: timestampSchema,
     type: z.enum(INBOUND_MESSAGE_TYPES),
     /** Nulo quando o remetente não chegou a ser identificado. */
@@ -184,6 +239,48 @@ export const internalAlertListSchema = z
   .object({ month: monthSchema, items: z.array(internalAlertSchema) })
   .strict();
 
+/** `POST /accounts/:id/extend-trial`: de 1 a 90 dias inteiros (C10). */
+export const internalExtendTrialBodySchema = z
+  .object({ days: z.int().min(TRIAL_EXTENSION_MIN_DAYS).max(TRIAL_EXTENSION_MAX_DAYS) })
+  .strict();
+
+export const internalExtendTrialSchema = z.object({ trialEndsAt: timestampSchema }).strict();
+
+/** Corpo do reprocessamento: ausente ou `{}`; qualquer chave é recusada (422). */
+export const internalReprocessBodySchema = z.object({}).strict();
+
+/** `POST /messages/:id/reprocess` (sem corpo): só o estado, nunca o conteúdo da mensagem (RF38.R2). */
+export const internalReprocessSchema = z.object({ status: z.literal("requeued") }).strict();
+
+/** `POST /accounts/:id/owner-email`: `userId` é o dono-alvo (vínculo `owner` ativo, C19). */
+export const internalOwnerEmailBodySchema = z
+  .object({
+    userId: idSchema,
+    /** Aparado e em minúsculas antes de validar: o e-mail é o login. */
+    newEmail: z.string().trim().toLowerCase().pipe(z.email().max(MEMBER_EMAIL_MAX)),
+    identityMethod: z.enum(IDENTITY_METHODS),
+    identityNote: z.string().trim().min(1).max(IDENTITY_NOTE_MAX),
+  })
+  .strict();
+
+/** O código nunca volta na resposta: vai só ao e-mail novo (RF03.Obs3). */
+export const internalOwnerEmailRequestSchema = z
+  .object({ changeId: idSchema, expiresAt: timestampSchema })
+  .strict();
+
+/** `POST /accounts/:id/owner-email/confirm`: o dono dita o código recebido. */
+export const internalOwnerEmailConfirmBodySchema = z
+  .object({
+    changeId: idSchema,
+    code: z
+      .string()
+      .trim()
+      .regex(new RegExp(`^\\d{${EMAIL_CHANGE.codeLength}}$`)),
+  })
+  .strict();
+
+export const internalOwnerEmailConfirmSchema = z.object({ confirmedAt: timestampSchema }).strict();
+
 export type InternalErrorCode = z.infer<typeof internalErrorCodeSchema>;
 export type InternalAccountListQuery = z.infer<typeof internalAccountListQuerySchema>;
 export type InternalMonthQuery = z.infer<typeof internalMonthQuerySchema>;
@@ -198,3 +295,13 @@ export type InternalSendFailure = z.infer<typeof internalSendFailureSchema>;
 export type InternalHealth = z.infer<typeof internalHealthSchema>;
 export type InternalAlert = z.infer<typeof internalAlertSchema>;
 export type InternalAlertList = z.infer<typeof internalAlertListSchema>;
+export type InternalLimitsBody = z.infer<typeof internalLimitsBodySchema>;
+export type InternalLimits = z.infer<typeof internalLimitsSchema>;
+export type InternalExtendTrialBody = z.infer<typeof internalExtendTrialBodySchema>;
+export type InternalExtendTrial = z.infer<typeof internalExtendTrialSchema>;
+export type InternalReprocessBody = z.infer<typeof internalReprocessBodySchema>;
+export type InternalReprocess = z.infer<typeof internalReprocessSchema>;
+export type InternalOwnerEmailBody = z.infer<typeof internalOwnerEmailBodySchema>;
+export type InternalOwnerEmailRequest = z.infer<typeof internalOwnerEmailRequestSchema>;
+export type InternalOwnerEmailConfirmBody = z.infer<typeof internalOwnerEmailConfirmBodySchema>;
+export type InternalOwnerEmailConfirm = z.infer<typeof internalOwnerEmailConfirmSchema>;

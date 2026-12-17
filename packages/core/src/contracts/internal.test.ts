@@ -5,10 +5,21 @@ import {
   internalAccountListSchema,
   internalAlertListSchema,
   internalErrorCodeSchema,
+  internalExtendTrialBodySchema,
+  internalExtendTrialSchema,
   internalHealthSchema,
+  internalLimitsBodySchema,
+  internalLimitsSchema,
   internalMeSchema,
   internalMonthQuerySchema,
+  internalOwnerEmailBodySchema,
+  internalOwnerEmailConfirmBodySchema,
+  internalOwnerEmailConfirmSchema,
+  internalOwnerEmailRequestSchema,
+  internalReprocessSchema,
   internalUsageSchema,
+  QUERIES_PER_MONTH_MAX,
+  USD_MICROS_LIMIT_MAX,
 } from "./internal";
 
 const ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
@@ -28,6 +39,15 @@ const account = {
 };
 const unit = { id: ID, name: "Centro", status: "active" };
 const member = { userId: ID, name: "Ana", email: null, role: "owner", status: "active" };
+const limits = {
+  overrides: { monthlyLimitUsdMicros: null, perMessageRefUsdMicros: null, queriesPerMonth: 10 },
+  effective: {
+    monthlyLimitUsdMicros: 5_000_000,
+    perMessageRefUsdMicros: 15_000,
+    perMessageMinMessages: 30,
+    queriesPerMonth: 10,
+  },
+};
 const detail = {
   ...account,
   cnpj: null,
@@ -35,6 +55,7 @@ const detail = {
   trialEndsAt: AT,
   units: [unit],
   members: [member],
+  limits,
 };
 const usageItem = {
   tenant,
@@ -55,7 +76,13 @@ const totals = {
   averageCostPerMessageUsdMicros: null,
 };
 const usage = { month: "2026-12", items: [usageItem], totals };
-const failure = { receivedAt: AT, type: "audio", tenant: null, errorCode: "Error:ETIMEDOUT" };
+const failure = {
+  id: ID,
+  receivedAt: AT,
+  type: "audio",
+  tenant: null,
+  errorCode: "Error:ETIMEDOUT",
+};
 const sendFailure = {
   occurredAt: AT,
   tenant: null,
@@ -85,6 +112,7 @@ describe("contrato do painel interno (RF38)", () => {
     expect(accepts(internalMeSchema, { email: "luis@x.com" })).toBe(true);
     expect(accepts(internalAccountListSchema, { items: [account], nextCursor: null })).toBe(true);
     expect(accepts(internalAccountDetailSchema, detail)).toBe(true);
+    expect(accepts(internalAccountDetailSchema, { ...detail, limits: undefined })).toBe(false);
     expect(accepts(internalUsageSchema, usage)).toBe(true);
     expect(accepts(internalHealthSchema, health)).toBe(true);
     expect(accepts(internalAlertListSchema, { month: "2026-12", items: [alert] })).toBe(true);
@@ -97,6 +125,11 @@ describe("contrato do painel interno (RF38)", () => {
       [internalAccountListSchema, { items: [], nextCursor: null, ...extra }],
       [internalAccountListSchema, { items: [{ ...account, ...extra }], nextCursor: null }],
       [internalAccountDetailSchema, { ...detail, ...extra }],
+      [internalAccountDetailSchema, { ...detail, limits: { ...limits, ...extra } }],
+      [
+        internalAccountDetailSchema,
+        { ...detail, limits: { ...limits, overrides: { ...limits.overrides, ...extra } } },
+      ],
       [internalAccountDetailSchema, { ...detail, units: [{ ...unit, ...extra }] }],
       [internalAccountDetailSchema, { ...detail, members: [{ ...member, ...extra }] }],
       [internalUsageSchema, { ...usage, items: [{ ...usageItem, ...extra }] }],
@@ -153,6 +186,17 @@ describe("contrato do painel interno (RF38)", () => {
       "internal_second_factor_required",
       "not_found",
       "invalid_request",
+      "support_access_required",
+      "message_has_entries",
+      "not_failed",
+      "reprocess_pending",
+      "not_owner",
+      "email_in_use",
+      "invalid_code",
+      "too_many_attempts",
+      "expired",
+      "same_email",
+      "staff_email",
     ]);
   });
 
@@ -209,5 +253,166 @@ describe("contrato do painel interno (RF38)", () => {
     });
     expect(accepts(internalHealthSchema, withTitle("x".repeat(200)))).toBe(true);
     expect(accepts(internalHealthSchema, withTitle("x".repeat(201)))).toBe(false);
+  });
+});
+
+describe("falha de mensagem carrega o id para reprocessar (herdado da F10a, B4)", () => {
+  it("exige o id e recusa id que não é UUID", () => {
+    const { id: _id, ...withoutId } = failure;
+    expect(accepts(internalHealthSchema, { ...health, failures: [withoutId] })).toBe(false);
+    expect(
+      accepts(internalHealthSchema, { ...health, failures: [{ ...failure, id: "123" }] }),
+    ).toBe(false);
+  });
+});
+
+describe("ajustar limites (C11)", () => {
+  const body = {
+    monthlyLimitUsdMicros: 2_000_000,
+    perMessageRefUsdMicros: null,
+    queriesPerMonth: 10,
+  };
+
+  it("aceita inteiros não negativos e nulo (usa o padrão)", () => {
+    expect(accepts(internalLimitsBodySchema, body)).toBe(true);
+    expect(
+      accepts(internalLimitsBodySchema, {
+        monthlyLimitUsdMicros: null,
+        perMessageRefUsdMicros: null,
+        queriesPerMonth: null,
+      }),
+    ).toBe(true);
+    expect(accepts(internalLimitsBodySchema, { ...body, queriesPerMonth: 0 })).toBe(true);
+  });
+
+  it("recusa negativo, fracionado, texto, campo ausente e campo extra", () => {
+    for (const field of ["monthlyLimitUsdMicros", "perMessageRefUsdMicros", "queriesPerMonth"]) {
+      for (const bad of [-1, 0.5, "10", Number.NaN]) {
+        expect(
+          accepts(internalLimitsBodySchema, { ...body, [field]: bad }),
+          `${field}=${bad}`,
+        ).toBe(false);
+      }
+      const { [field]: _omitted, ...missing } = body as Record<string, unknown>;
+      expect(accepts(internalLimitsBodySchema, missing), `sem ${field}`).toBe(false);
+    }
+    expect(accepts(internalLimitsBodySchema, { ...body, extra: 1 })).toBe(false);
+  });
+
+  it("teto: aceita o máximo e recusa o máximo mais um (colunas int32 e bigint)", () => {
+    expect(QUERIES_PER_MONTH_MAX).toBe(2_147_483_647);
+    expect(USD_MICROS_LIMIT_MAX).toBe(1_000_000_000_000);
+    const limits = [
+      ["monthlyLimitUsdMicros", USD_MICROS_LIMIT_MAX],
+      ["perMessageRefUsdMicros", USD_MICROS_LIMIT_MAX],
+      ["queriesPerMonth", QUERIES_PER_MONTH_MAX],
+    ] as const;
+    for (const [field, max] of limits) {
+      expect(accepts(internalLimitsBodySchema, { ...body, [field]: max }), field).toBe(true);
+      expect(accepts(internalLimitsBodySchema, { ...body, [field]: max + 1 }), field).toBe(false);
+    }
+  });
+
+  it("resposta traz o que foi gravado e o valor efetivo", () => {
+    const response = {
+      overrides: body,
+      effective: {
+        monthlyLimitUsdMicros: 2_000_000,
+        perMessageRefUsdMicros: 15_000,
+        perMessageMinMessages: 30,
+        queriesPerMonth: 10,
+      },
+    };
+    expect(accepts(internalLimitsSchema, response)).toBe(true);
+    expect(accepts(internalLimitsSchema, { ...response, extra: 1 })).toBe(false);
+    expect(
+      accepts(internalLimitsSchema, {
+        ...response,
+        effective: { ...response.effective, queriesPerMonth: null },
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("estender o teste (C10)", () => {
+  it("aceita de 1 a 90 dias inteiros", () => {
+    for (const days of [1, 30, 90]) {
+      expect(accepts(internalExtendTrialBodySchema, { days }), String(days)).toBe(true);
+    }
+    for (const days of [0, 91, -1, 1.5, "30", undefined]) {
+      expect(accepts(internalExtendTrialBodySchema, { days }), String(days)).toBe(false);
+    }
+    expect(accepts(internalExtendTrialBodySchema, { days: 30, extra: 1 })).toBe(false);
+  });
+
+  it("resposta traz o novo fim do teste", () => {
+    expect(accepts(internalExtendTrialSchema, { trialEndsAt: AT })).toBe(true);
+    expect(accepts(internalExtendTrialSchema, { trialEndsAt: null })).toBe(false);
+  });
+});
+
+describe("reprocessar mensagem (C13)", () => {
+  it("resposta é só o estado, sem conteúdo", () => {
+    expect(accepts(internalReprocessSchema, { status: "requeued" })).toBe(true);
+    expect(accepts(internalReprocessSchema, { status: "received" })).toBe(false);
+    expect(accepts(internalReprocessSchema, { status: "requeued", text: "oi" })).toBe(false);
+  });
+});
+
+describe("troca do e-mail do dono (C12, C19)", () => {
+  const body = {
+    userId: ID,
+    newEmail: "novo@restaurante.com",
+    identityMethod: "video_call_document",
+    identityNote: "Chamada de vídeo com RG na mão",
+  };
+
+  it("aceita o pedido e normaliza o e-mail novo e a nota", () => {
+    expect(
+      internalOwnerEmailBodySchema.parse({
+        ...body,
+        newEmail: "  Novo@Restaurante.COM ",
+        identityNote: "  ok  ",
+      }),
+    ).toEqual({ ...body, newEmail: "novo@restaurante.com", identityNote: "ok" });
+  });
+
+  it("recusa método fora da lista, e-mail inválido, nota vazia ou longa, campo extra", () => {
+    const bad = (changes: Record<string, unknown>) =>
+      accepts(internalOwnerEmailBodySchema, { ...body, ...changes });
+    expect(bad({ identityMethod: "telepatia" })).toBe(false);
+    expect(bad({ newEmail: "sem-arroba" })).toBe(false);
+    expect(bad({ newEmail: "" })).toBe(false);
+    expect(bad({ identityNote: "   " })).toBe(false);
+    expect(bad({ identityNote: "x".repeat(501) })).toBe(false);
+    expect(bad({ userId: "123" })).toBe(false);
+    expect(bad({ extra: 1 })).toBe(false);
+    expect(bad({ identityNote: "x".repeat(500) })).toBe(true);
+  });
+
+  it("pedido devolve o id e o vencimento do código, nunca o código", () => {
+    expect(accepts(internalOwnerEmailRequestSchema, { changeId: ID, expiresAt: AT })).toBe(true);
+    expect(
+      accepts(internalOwnerEmailRequestSchema, { changeId: ID, expiresAt: AT, code: "123456" }),
+    ).toBe(false);
+  });
+
+  it("confirmação pede o id e o código de 6 dígitos", () => {
+    expect(accepts(internalOwnerEmailConfirmBodySchema, { changeId: ID, code: "123456" })).toBe(
+      true,
+    );
+    expect(internalOwnerEmailConfirmBodySchema.parse({ changeId: ID, code: " 123456 " }).code).toBe(
+      "123456",
+    );
+    for (const code of ["12345", "1234567", "12345a", "", undefined]) {
+      expect(
+        accepts(internalOwnerEmailConfirmBodySchema, { changeId: ID, code }),
+        String(code),
+      ).toBe(false);
+    }
+    expect(
+      accepts(internalOwnerEmailConfirmBodySchema, { changeId: ID, code: "123456", extra: 1 }),
+    ).toBe(false);
+    expect(accepts(internalOwnerEmailConfirmSchema, { confirmedAt: AT })).toBe(true);
   });
 });
