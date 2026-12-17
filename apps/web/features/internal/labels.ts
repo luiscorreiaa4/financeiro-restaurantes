@@ -1,3 +1,4 @@
+import type { IDENTITY_METHODS } from "@app/core";
 import type {
   InternalAccountDetail,
   InternalAccountItem,
@@ -29,6 +30,17 @@ export const MEMBER_STATUS_LABELS: Record<
   InternalAccountDetail["members"][number]["status"],
   string
 > = { invited: "Convidado", active: "Ativo", deactivated: "Desativado" };
+
+export const ENTRY_TYPE_LABELS: Record<"expense" | "revenue", string> = {
+  revenue: "Receita",
+  expense: "Despesa",
+};
+
+export const IDENTITY_METHOD_LABELS: Record<(typeof IDENTITY_METHODS)[number], string> = {
+  video_call_document: "Videochamada com documento",
+  company_data_and_phone: "Dados da empresa e telefone cadastrado",
+  other: "Outro método",
+};
 
 export const MESSAGE_TYPE_LABELS: Record<InternalHealthFailure["type"], string> = {
   text: "Texto",
