@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { answerEntries, resetEntries } from "./fake-entries.mjs";
 import { answerExports, resetExports } from "./fake-exports.mjs";
 import { answerImports, lastUploadBytes, resetImports } from "./fake-imports.mjs";
-import { answerInternal } from "./fake-internal.mjs";
+import { answerInternal, answerSupportAccess, resetInternal } from "./fake-internal.mjs";
 import { answerReports } from "./fake-reports.mjs";
 import { answerSettings, createdUnits, resetSettings, taxConfigFor } from "./fake-settings.mjs";
 
@@ -146,6 +146,7 @@ const ACTIONS_BY_ROLE = {
     "user:view",
     "user:manage",
     "tax:configure",
+    "support:grant",
     "panel:access",
   ],
   manager: [
@@ -471,7 +472,10 @@ createServer(async (req, res) => {
     if (req.headers["x-context"] !== `${company.tenantId}.${unitId}`) {
       return send(res, 409, { code: "context_changed" });
     }
-    const answer = answerSettings(method, url, body, company);
+    const answer =
+      pathname === "/api/settings/support-access"
+        ? answerSupportAccess(method, company)
+        : answerSettings(method, url, body, company);
     return send(res, answer.status, answer.body);
   }
 
@@ -493,6 +497,7 @@ createServer(async (req, res) => {
     resetExports();
     resetImports();
     resetSettings();
+    resetInternal();
     res.statusCode = 204;
     return res.end();
   }
@@ -561,7 +566,8 @@ createServer(async (req, res) => {
   }
 
   // Painel interno (F10a): `equipe-sem2fa` é da equipe mas entrou sem o código do app.
-  if (method === "GET" && url.startsWith("/api/internal/")) {
+  if (url.startsWith("/api/internal/")) {
+    const body = method === "GET" ? {} : await readJson(req);
     if (!hasSession(req)) return send(res, 401, UNAUTHORIZED);
     const staff = isPersona(req, "interno") || isPersona(req, "equipe");
     const actor = !staff
@@ -569,7 +575,7 @@ createServer(async (req, res) => {
       : isPersona(req, "equipe-sem2fa")
         ? "no_second_factor"
         : "staff";
-    const answer = answerInternal(url, actor);
+    const answer = answerInternal(url, actor, method, body);
     return send(res, answer.status, answer.body);
   }
 
