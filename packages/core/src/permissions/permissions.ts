@@ -55,6 +55,10 @@ export const ACTIONS = [
   /** Ligar e configurar o imposto estimado (RF39.R1): só o dono. */
   "tax:configure",
   "subscription:manage",
+  /** Autorizar a equipe a ler lançamentos por 24 h (RF38.R3, C15): só o dono. */
+  "support:grant",
+  /** Ver a cota de consultas do canal (RF21.Obs1, C17): só o dono. */
+  "usage:view",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -113,6 +117,8 @@ const GRANTS: Record<Role, readonly Action[]> = {
     "fiscal:configure",
     "tax:configure",
     "subscription:manage",
+    "support:grant",
+    "usage:view",
   ],
   manager: [
     ...ENTRY_ACTIONS,

@@ -2,7 +2,9 @@ import {
   internalAccountDetailSchema,
   internalAccountListSchema,
   internalAlertListSchema,
+  internalExtendTrialSchema,
   internalHealthSchema,
+  internalLimitsSchema,
   internalMeSchema,
   internalUsageSchema,
 } from "@app/core/contracts";
@@ -26,6 +28,7 @@ import { cookieJar, totp } from "./support/second-factor";
 const PASSWORD = "senhaForte1";
 const CNPJ = "11222333000181";
 const SECRET_TEXT = "almoço fiado do seu Zé";
+const FAILED_MESSAGE_ID = uuidv7();
 const SECRET_TRANSCRIPTION = "paguei o gás do restaurante";
 const SECRET_MEDIA = "media/nota-do-cliente.jpg";
 
@@ -61,7 +64,7 @@ beforeAll(async () => {
      values ($1, $2, 'wamid.falha', 'audio', $3, $4, $5, $6, 'failed', 'MediaUnavailable',
         '2026-11-09T10:00:00Z', '2026-11-09T10:00:05Z')`,
     [
-      uuidv7(),
+      FAILED_MESSAGE_ID,
       a.tenantId,
       SECRET_TEXT,
       SECRET_TRANSCRIPTION,
@@ -356,6 +359,7 @@ describe("leituras", () => {
 
     expect(health.failures).toEqual([
       {
+        id: FAILED_MESSAGE_ID,
         receivedAt: "2026-11-09T10:00:00.000000Z",
         type: "audio",
         tenant: { id: a.tenantId, name: "Cantina" },
@@ -390,6 +394,345 @@ describe("leituras", () => {
     expect(alerts.items.map((item) => [item.tenant.id, item.kind])).toEqual([
       [a.tenantId, "monthly_cost"],
     ]);
+  });
+});
+
+describe("limites e teste (F10b, RF21, C10, C11)", () => {
+  const DAY = 24 * HOUR;
+  let session: string;
+  let staffUserId: string;
+
+  beforeEach(async () => {
+    await run("truncate tenant_limit_overrides");
+    await run("update tenants set trial_started_at = null, trial_ends_at = null");
+    const staff = await staffWithSecondFactor();
+    session = staff.session;
+    staffUserId = staff.userId;
+  });
+
+  const send = (method: "PUT" | "POST", url: string, body: unknown, cookie?: string) =>
+    h.app.inject({
+      method,
+      url,
+      remoteAddress: nextIp(),
+      headers: {
+        "content-type": "application/json",
+        origin: ORIGIN,
+        ...(cookie ? { cookie } : {}),
+      },
+      payload: JSON.stringify(body),
+    });
+  /** `cookie` omitido usa a sessão da equipe; `null` envia sem sessão. */
+  const cookieOf = (cookie: string | null | undefined) =>
+    cookie === null ? undefined : (cookie ?? session);
+  const putLimits = (id: string, body: unknown, cookie?: string | null) =>
+    send("PUT", `/api/internal/accounts/${id}/limits`, body, cookieOf(cookie));
+  const extend = (id: string, body: unknown, cookie?: string | null) =>
+    send("POST", `/api/internal/accounts/${id}/extend-trial`, body, cookieOf(cookie));
+
+  const OWN = {
+    monthlyLimitUsdMicros: 2_000_000,
+    perMessageRefUsdMicros: null,
+    queriesPerMonth: 10,
+  };
+  const overrides = async () =>
+    (
+      await run(
+        "select tenant_id, ai_cost_limit_usd_micros, whatsapp_queries_per_month from tenant_limit_overrides",
+      )
+    ).length;
+  const audit = () => run("select actor_user_id, action, tenant_id, metadata from internal_audit");
+
+  it("sem sessão: 401; fora da lista: 403; sem segundo fator: 403; nada é gravado", async () => {
+    expect((await putLimits(a.tenantId, OWN, null)).statusCode).toBe(401);
+    expect((await extend(a.tenantId, { days: 5 }, null)).statusCode).toBe(401);
+
+    const owner = cookieJar(await passwordLogin(a.email));
+    for (const response of [
+      await putLimits(a.tenantId, OWN, owner),
+      await extend(a.tenantId, { days: 5 }, owner),
+    ]) {
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toEqual({ code: "forbidden" });
+    }
+
+    const lone = await createLoneStaff();
+    const noSecondFactor = cookieJar(await passwordLogin(lone.email));
+    for (const response of [
+      await putLimits(a.tenantId, OWN, noSecondFactor),
+      await extend(a.tenantId, { days: 5 }, noSecondFactor),
+    ]) {
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toEqual({ code: "internal_second_factor_required" });
+    }
+    expect(await overrides()).toBe(0);
+    expect(
+      (await run("select trial_ends_at from tenants where id = $1", [a.tenantId]))[0]
+        ?.trial_ends_at,
+    ).toBeNull();
+    expect(await audit()).toEqual([]);
+  });
+
+  describe("PUT /accounts/:id/limits", () => {
+    it("grava, devolve a sobreposição e o valor efetivo, e deixa a trilha com antes e depois", async () => {
+      const response = await putLimits(a.tenantId, OWN);
+
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(internalLimitsSchema.parse(response.json())).toEqual({
+        overrides: OWN,
+        effective: {
+          monthlyLimitUsdMicros: 2_000_000,
+          perMessageRefUsdMicros: 15_000,
+          perMessageMinMessages: 30,
+          queriesPerMonth: 10,
+        },
+      });
+      expect(await audit()).toEqual([
+        {
+          actor_user_id: staffUserId,
+          action: "tenant.limits.set",
+          tenant_id: a.tenantId,
+          metadata: {
+            before: {
+              monthlyLimitUsdMicros: null,
+              perMessageRefUsdMicros: null,
+              queriesPerMonth: null,
+            },
+            after: OWN,
+          },
+        },
+      ]);
+      const detail = internalAccountDetailSchema.parse(
+        (await get(`/api/internal/accounts/${a.tenantId}`, session)).json(),
+      );
+      expect(detail.limits.overrides).toEqual(OWN);
+    });
+
+    it("não afeta a outra empresa", async () => {
+      await putLimits(a.tenantId, OWN);
+      const other = internalAccountDetailSchema.parse(
+        (await get(`/api/internal/accounts/${b.tenantId}`, session)).json(),
+      );
+      expect(other.limits.overrides).toEqual({
+        monthlyLimitUsdMicros: null,
+        perMessageRefUsdMicros: null,
+        queriesPerMonth: null,
+      });
+    });
+
+    it("duas vezes o mesmo corpo deixam uma linha só", async () => {
+      expect((await putLimits(a.tenantId, OWN)).statusCode).toBe(200);
+      expect((await putLimits(a.tenantId, OWN)).statusCode).toBe(200);
+      expect(await overrides()).toBe(1);
+    });
+
+    it("`null` nas três chaves volta ao padrão", async () => {
+      await putLimits(a.tenantId, OWN);
+      const response = await putLimits(a.tenantId, {
+        monthlyLimitUsdMicros: null,
+        perMessageRefUsdMicros: null,
+        queriesPerMonth: null,
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().effective).toMatchObject({
+        monthlyLimitUsdMicros: 5_000_000,
+        queriesPerMonth: 300,
+      });
+    });
+
+    it("corpo inválido: 422 `invalid_request`, sem escrita nem trilha", async () => {
+      const valid = {
+        monthlyLimitUsdMicros: null,
+        perMessageRefUsdMicros: null,
+        queriesPerMonth: null,
+      };
+      for (const body of [
+        { ...valid, queriesPerMonth: -1 },
+        { ...valid, monthlyLimitUsdMicros: -5 },
+        { ...valid, perMessageRefUsdMicros: 1.5 },
+        { ...valid, queriesPerMonth: "10" },
+        { ...valid, queriesPerMonth: 2_147_483_648 },
+        { monthlyLimitUsdMicros: null },
+        { ...valid, extra: 1 },
+        [],
+        null,
+      ]) {
+        const response = await putLimits(a.tenantId, body);
+        expect(response.statusCode, JSON.stringify(body)).toBe(422);
+        expect(response.json(), JSON.stringify(body)).toEqual({ code: "invalid_request" });
+      }
+      expect(await overrides()).toBe(0);
+      expect(await audit()).toEqual([]);
+    });
+
+    it("empresa que não existe ou id malformado: 404 `not_found`", async () => {
+      for (const id of [uuidv7(), "abc"]) {
+        const response = await putLimits(id, OWN);
+        expect(response.statusCode, id).toBe(404);
+        expect(response.json(), id).toEqual({ code: "not_found" });
+      }
+      expect(await audit()).toEqual([]);
+    });
+
+    it("sem conseguir gravar a trilha, o limite também não fica", async () => {
+      await run("revoke insert on internal_audit from app_internal");
+      try {
+        const response = await putLimits(a.tenantId, OWN);
+        expect(response.statusCode).toBe(500);
+        expect(response.json()).toEqual({ code: "internal" });
+      } finally {
+        await run("grant insert on internal_audit to app_internal");
+      }
+      expect(await overrides()).toBe(0);
+    });
+  });
+
+  describe("POST /accounts/:id/extend-trial", () => {
+    const status = async (id: string) =>
+      (
+        await run("select status, trial_started_at, trial_ends_at from tenants where id = $1", [id])
+      )[0];
+
+    it("estender 30 dias move `trial_ends_at` e não muda o status", async () => {
+      const end = new Date(Date.now() + 2 * DAY);
+      await run("update tenants set trial_ends_at = $2 where id = $1", [a.tenantId, end]);
+      const before = await status(a.tenantId);
+
+      const response = await extend(a.tenantId, { days: 30 });
+
+      expect(response.statusCode, response.body).toBe(200);
+      const body = internalExtendTrialSchema.parse(response.json());
+      const expected = new Date(end.getTime() + 30 * DAY);
+      expect(new Date(body.trialEndsAt)).toEqual(expected);
+      expect(await status(a.tenantId)).toEqual({ ...before, trial_ends_at: expected });
+      expect(await audit()).toEqual([
+        {
+          actor_user_id: staffUserId,
+          action: "tenant.trial.extend",
+          tenant_id: a.tenantId,
+          metadata: { before: end.toISOString(), after: expected.toISOString(), days: 30 },
+        },
+      ]);
+    });
+
+    it("não afeta a outra empresa", async () => {
+      await extend(a.tenantId, { days: 5 });
+      expect((await status(b.tenantId))?.trial_ends_at).toBeNull();
+    });
+
+    it("dias fora de 1 a 90, não inteiros ou campo extra: 422, sem escrita nem trilha", async () => {
+      for (const body of [
+        { days: 0 },
+        { days: -3 },
+        { days: 91 },
+        { days: 1.5 },
+        { days: "5" },
+        {},
+        { days: 5, x: 1 },
+        null,
+      ]) {
+        const response = await extend(a.tenantId, body);
+        expect(response.statusCode, JSON.stringify(body)).toBe(422);
+        expect(response.json(), JSON.stringify(body)).toEqual({ code: "invalid_request" });
+      }
+      expect((await status(a.tenantId))?.trial_ends_at).toBeNull();
+      expect(await audit()).toEqual([]);
+    });
+
+    it("empresa que não existe ou id malformado: 404 `not_found`", async () => {
+      for (const id of [uuidv7(), "abc"]) {
+        const response = await extend(id, { days: 5 });
+        expect(response.statusCode, id).toBe(404);
+        expect(response.json(), id).toEqual({ code: "not_found" });
+      }
+      expect(await audit()).toEqual([]);
+    });
+
+    it("sem conseguir gravar a trilha, o prazo não muda", async () => {
+      await run("revoke insert on internal_audit from app_internal");
+      try {
+        expect((await extend(a.tenantId, { days: 5 })).statusCode).toBe(500);
+      } finally {
+        await run("grant insert on internal_audit to app_internal");
+      }
+      expect((await status(a.tenantId))?.trial_ends_at).toBeNull();
+    });
+  });
+
+  describe("corpo ilegível: a guarda vem antes de ler o corpo", () => {
+    const LIMITS = () => `/api/internal/accounts/${a.tenantId}/limits`;
+    const TRIAL = () => `/api/internal/accounts/${a.tenantId}/extend-trial`;
+    const raw = (method: "PUT" | "POST", url: string, payload: string, cookie?: string) =>
+      h.app.inject({
+        method,
+        url,
+        remoteAddress: nextIp(),
+        headers: {
+          "content-type": "application/json",
+          origin: ORIGIN,
+          ...(cookie ? { cookie } : {}),
+        },
+        payload,
+      });
+    const cases = () =>
+      [
+        ["PUT", LIMITS()],
+        ["POST", TRIAL()],
+      ] as const;
+
+    it("com a sessão da equipe: JSON malformado ou corpo vazio dão 422 `invalid_request`", async () => {
+      for (const [method, url] of cases()) {
+        for (const payload of ["{", ""]) {
+          const response = await raw(method, url, payload, session);
+          expect(response.statusCode, `${method} ${JSON.stringify(payload)}`).toBe(422);
+          expect(response.json()).toEqual({ code: "invalid_request" });
+        }
+      }
+      expect(await audit()).toEqual([]);
+    });
+
+    it("sem sessão: 401, mesmo com corpo ilegível", async () => {
+      for (const [method, url] of cases()) {
+        for (const payload of ["{", ""]) {
+          expect((await raw(method, url, payload)).statusCode, `${method} ${payload}`).toBe(401);
+        }
+      }
+    });
+
+    it("fora da lista e sem segundo fator: 403, mesmo com corpo ilegível", async () => {
+      const owner = cookieJar(await passwordLogin(a.email));
+      const lone = await createLoneStaff();
+      const noSecondFactor = cookieJar(await passwordLogin(lone.email));
+      for (const [method, url] of cases()) {
+        for (const payload of ["{", ""]) {
+          const outside = await raw(method, url, payload, owner);
+          expect(outside.statusCode, `${method} fora da lista`).toBe(403);
+          expect(outside.json()).toEqual({ code: "forbidden" });
+          const noFactor = await raw(method, url, payload, noSecondFactor);
+          expect(noFactor.statusCode, `${method} sem 2FA`).toBe(403);
+          expect(noFactor.json()).toEqual({ code: "internal_second_factor_required" });
+        }
+      }
+    });
+
+    it("o corpo enviado não vai para o log", async () => {
+      h.logLines.length = 0;
+      await raw("PUT", LIMITS(), '{"queriesPerMonth": "segredo-ilegivel"', session);
+      await raw("PUT", LIMITS(), '{"queriesPerMonth": "segredo-sem-sessao"', undefined);
+      const log = h.logLines.join("");
+      expect(log).not.toContain("segredo-ilegivel");
+      expect(log).not.toContain("segredo-sem-sessao");
+    });
+  });
+
+  it("o corpo da requisição não vai para o log", async () => {
+    h.logLines.length = 0;
+    await putLimits(a.tenantId, { ...OWN, queriesPerMonth: 123_456_789 });
+    await putLimits(a.tenantId, { queriesPerMonth: "segredo-no-corpo" });
+    const log = h.logLines.join("");
+    expect(log).not.toContain("123456789");
+    expect(log).not.toContain("segredo-no-corpo");
   });
 });
 

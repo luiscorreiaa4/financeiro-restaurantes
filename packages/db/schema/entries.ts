@@ -7,6 +7,7 @@ import {
   jsonb,
   numeric,
   date as pgDate,
+  pgPolicy,
   pgTable,
   text,
   timestamp,
@@ -14,10 +15,19 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { appendOnly, cents, createdAt, oneOf, primaryId, tenantIsolation } from "./_shared";
+import {
+  appendOnly,
+  cents,
+  createdAt,
+  internalRole,
+  oneOf,
+  primaryId,
+  tenantIsolation,
+} from "./_shared";
 import { categories, paymentMethods, salesChannels, suppliers } from "./catalog";
 import { imports } from "./imports";
 import { inboundMessages } from "./messages";
+import { supportGrantActive } from "./support";
 import { tenantId, units, users } from "./tenants";
 
 export const ENTRY_TYPES = ["expense", "revenue"] as const;
@@ -171,6 +181,26 @@ export const entries = pgTable(
       sql`${t.aiConfidence} is null or ${t.aiConfidence} between 0 and 1`,
     ),
     tenantIsolation("entries"),
+    // Acesso do suporte (C14, C25): a ÚNICA política de `app_internal` aqui (políticas do mesmo
+    // papel se somam com OU). Exige autorização vigente do dono para a MESMA empresa e falha
+    // fechado na categoria: sem categoria não é sensível; com categoria, ela precisa ser lida
+    // (a política de `categories` já esconde sensível e categoria de outra empresa) e ser não
+    // sensível e do sistema ou da mesma empresa; o pai da categoria (se houver) também precisa ser
+    // legível. Categoria ilegível ou sensível some o lançamento. Lixeira não aparece.
+    pgPolicy("entries_internal_support_select", {
+      as: "permissive",
+      for: "select",
+      to: internalRole,
+      using: sql`${supportGrantActive("entries.tenant_id")}
+        and entries.deleted_at is null
+        and (entries.category_id is null or exists (
+          select 1 from categories c
+           where c.id = entries.category_id
+             and c.is_sensitive = false
+             and (c.tenant_id is null or c.tenant_id = entries.tenant_id)
+             and (c.parent_id is null or exists (select 1 from categories p where p.id = c.parent_id))
+        ))`,
+    }),
   ],
 );
 

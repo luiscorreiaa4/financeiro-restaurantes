@@ -4,16 +4,32 @@ import {
   type InternalAccountListQuery,
   type InternalAlertList,
   type InternalErrorCode,
+  type InternalExtendTrial,
   type InternalHealth,
+  type InternalLimits,
+  type InternalLimitsBody,
   type InternalMe,
+  type InternalOwnerEmailBody,
+  type InternalOwnerEmailConfirm,
+  type InternalOwnerEmailConfirmBody,
+  type InternalOwnerEmailRequest,
+  type InternalReprocess,
   type InternalUsage,
   internalAccountDetailSchema,
   internalAccountListSchema,
   internalAlertListSchema,
   internalErrorCodeSchema,
+  internalExtendTrialSchema,
   internalHealthSchema,
+  internalLimitsSchema,
   internalMeSchema,
+  internalOwnerEmailConfirmSchema,
+  internalOwnerEmailRequestSchema,
+  internalReprocessSchema,
   internalUsageSchema,
+  type SupportEntries,
+  type SupportEntriesBody,
+  supportEntriesSchema,
 } from "@app/core/contracts";
 import { z } from "zod";
 import { type ApiClient, ApiError } from "@/lib/api/client";
@@ -28,6 +44,21 @@ export type InternalApi = {
   usage(month: string): Promise<InternalUsage>;
   health(): Promise<InternalHealth>;
   alerts(month: string): Promise<InternalAlertList>;
+  /** Ações de suporte (F10b). Corpo e resposta passam pelo contrato `.strict()`. */
+  setLimits(id: string, body: InternalLimitsBody): Promise<InternalLimits>;
+  extendTrial(id: string, days: number): Promise<InternalExtendTrial>;
+  /** Sem corpo útil: o servidor recusa `content-type: json` vazio, então vai `{}`. */
+  reprocess(messageId: string): Promise<InternalReprocess>;
+  requestOwnerEmail(id: string, body: InternalOwnerEmailBody): Promise<InternalOwnerEmailRequest>;
+  confirmOwnerEmail(
+    id: string,
+    body: InternalOwnerEmailConfirmBody,
+  ): Promise<InternalOwnerEmailConfirm>;
+  /** Cada página lida grava uma visualização para o dono (C14): nunca é repetida sozinha. */
+  supportEntries(
+    id: string,
+    query: Omit<SupportEntriesBody, "limit"> & { limit?: number },
+  ): Promise<SupportEntries>;
 };
 
 /** Painel interno (`/api/internal/*`, RF38): só leitura, sem `X-Context` (não é dado de um tenant). */
@@ -51,6 +82,50 @@ export function createInternalApi(api: ApiClient): InternalApi {
     health: () => api.get("/api/internal/health", internalHealthSchema),
     alerts: (month) =>
       api.get(`/api/internal/alerts?${new URLSearchParams({ month })}`, internalAlertListSchema),
+    setLimits: (id, body) =>
+      api.put(
+        `/api/internal/accounts/${encodeURIComponent(id)}/limits`,
+        body,
+        internalLimitsSchema,
+      ),
+    extendTrial: (id, days) =>
+      api.post(
+        `/api/internal/accounts/${encodeURIComponent(id)}/extend-trial`,
+        { days },
+        internalExtendTrialSchema,
+      ),
+    reprocess: (messageId) =>
+      api.post(
+        `/api/internal/messages/${encodeURIComponent(messageId)}/reprocess`,
+        {},
+        internalReprocessSchema,
+      ),
+    requestOwnerEmail: (id, body) =>
+      api.post(
+        `/api/internal/accounts/${encodeURIComponent(id)}/owner-email`,
+        body,
+        internalOwnerEmailRequestSchema,
+      ),
+    confirmOwnerEmail: (id, body) =>
+      api.post(
+        `/api/internal/accounts/${encodeURIComponent(id)}/owner-email/confirm`,
+        body,
+        internalOwnerEmailConfirmSchema,
+      ),
+    supportEntries: (id, query) => {
+      // POST com o pedido no corpo: ler grava a visualização do dono, e o motivo nunca vai à URL.
+      const body = {
+        month: query.month,
+        reason: query.reason,
+        ...(query.cursor ? { cursor: query.cursor } : {}),
+        ...(query.limit !== undefined ? { limit: query.limit } : {}),
+      };
+      return api.post(
+        `/api/internal/accounts/${encodeURIComponent(id)}/entries`,
+        body,
+        supportEntriesSchema,
+      );
+    },
   };
 }
 
@@ -68,6 +143,18 @@ const ERROR_TEXTS: Record<InternalErrorCode, string> = {
     "Sua verificação em duas etapas venceu. Saia e entre de novo com senha e app autenticador.",
   not_found: "Registro não encontrado.",
   invalid_request: "Não entendemos o pedido. Confira a busca ou o mês.",
+  support_access_required: "O dono não autorizou o acesso ou a autorização venceu.",
+  message_has_entries: "Esta mensagem já gerou lançamentos e não pode ser reprocessada.",
+  not_failed: "Só mensagens com falha podem ser reprocessadas.",
+  reprocess_pending: "A mensagem ainda está sendo finalizada. Tente de novo em instantes.",
+  not_owner: "Este usuário não é o dono desta empresa.",
+  email_in_use: "Este e-mail já está em uso.",
+  invalid_code: "Código incorreto.",
+  too_many_attempts: "Muitas tentativas. Peça um novo código.",
+  expired: "O código venceu. Peça um novo.",
+  same_email: "O e-mail novo é igual ao atual.",
+  staff_email:
+    "Este e-mail ou este usuário é da equipe do produto e não pode ser alterado por aqui.",
 };
 
 /** Texto fixo por código: a mensagem da API nunca vai para a tela. */

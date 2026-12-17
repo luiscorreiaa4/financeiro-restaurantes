@@ -19,6 +19,7 @@ import {
   currentTenant,
   ingestCanRead,
   internalCanRead,
+  internalRole,
   oneOf,
   primaryId,
 } from "./_shared";
@@ -124,6 +125,14 @@ export const tenants = pgTable(
     }),
     ingestCanRead("tenants"),
     internalCanRead("tenants"),
+    // Estender o teste (C24): o GRANT de UPDATE é só da coluna `trial_ends_at`.
+    pgPolicy("tenants_internal_update", {
+      as: "permissive",
+      for: "update",
+      to: internalRole,
+      using: sql`true`,
+      withCheck: sql`true`,
+    }),
     authCanInsert("tenants"),
     // Contexto do painel (DD-31): lê nome e situação da empresa; o GRANT só de colunas esconde o resto.
     pgPolicy("tenants_auth_select", { for: "select", to: authRole, using: sql`true` }),

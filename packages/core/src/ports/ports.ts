@@ -92,7 +92,12 @@ export type AccessCodeMessage =
   | { to: string; code: string; purpose: Exclude<AccessCodePurpose, "account-exists"> }
   | { to: string; purpose: "account-exists"; loginUrl: string };
 
-export type SecurityNoticeKind = "password-changed";
+export type SecurityNoticeKind =
+  | "password-changed"
+  /** Troca do e-mail do dono pelo suporte (RF03.Obs3): aviso ao endereço que deixou a conta. */
+  | "email-changed-old"
+  /** O mesmo, ao endereço que passou a ser o da conta. */
+  | "email-changed-new";
 
 export interface SecurityNoticeMessage {
   to: string;

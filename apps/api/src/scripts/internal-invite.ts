@@ -11,6 +11,7 @@ import { type EmailSender, isInternalStaff, normalizeEmail, parseStaffEmails } f
 import {
   createAuthStore,
   createDatabase,
+  createInternalAuditStore,
   createMemberDirectory,
   createPool,
   type MemberDirectory,
@@ -47,6 +48,8 @@ export interface InviteInternalStaffDeps {
     MemberDirectory,
     "findUserIdByEmail" | "createEmailUser" | "hasMembershipElsewhere"
   >;
+  /** Trilha interna do convite (RF38.Obs2): gravada antes do envio do link. */
+  readonly recordInvite: (userId: string, existing: boolean) => Promise<void>;
   /** Pede o link de definir senha; `false` se o e-mail não saiu. */
   readonly sendLink: (email: string) => Promise<boolean>;
   readonly warn: (message: string) => void;
@@ -71,12 +74,17 @@ export async function inviteInternalStaff(
   if (!isInternalStaff(email, deps.internalStaff)) throw new InviteError("not_staff");
 
   const existing = await deps.directory.findUserIdByEmail(email);
+  let userId: string;
   if (existing === null) {
-    await deps.directory.createEmailUser({ name, email });
-  } else if (await deps.directory.hasMembershipElsewhere(existing, NO_TENANT)) {
-    // Permitido (C21), mas quem convida precisa saber.
-    deps.warn("Atenção: este e-mail já está ligado a uma empresa. É o mesmo usuário e senha.");
+    userId = await deps.directory.createEmailUser({ name, email });
+  } else {
+    userId = existing;
+    if (await deps.directory.hasMembershipElsewhere(existing, NO_TENANT)) {
+      // Permitido (C21), mas quem convida precisa saber.
+      deps.warn("Atenção: este e-mail já está ligado a uma empresa. É o mesmo usuário e senha.");
+    }
   }
+  await deps.recordInvite(userId, existing !== null);
   if (!(await deps.sendLink(email))) throw new InviteError("link_not_sent");
   return existing === null ? "created" : "existing";
 }
@@ -92,6 +100,9 @@ export function composeInvite(
   if (env.AUTH_SECRET === undefined) {
     throw new Error("AUTH_SECRET é obrigatória para o convite");
   }
+  if (env.DATABASE_INTERNAL_URL === undefined) {
+    throw new Error("DATABASE_INTERNAL_URL é obrigatória para o convite (trilha interna)");
+  }
   // Antes de qualquer escrita: em produção, sem serviço de e-mail, recusa aqui.
   const email = createAuthEmailSender(env);
   let sent = false;
@@ -103,6 +114,8 @@ export function composeInvite(
     },
   };
   const pool = createPool(env.DATABASE_AUTH_URL);
+  const internalPool = createPool(env.DATABASE_INTERNAL_URL);
+  const audit = createInternalAuditStore(createDatabase(internalPool));
   const db = createDatabase(pool);
   const clock = createSystemClock();
   const store = createAuthStore(db, clock);
@@ -131,6 +144,15 @@ export function composeInvite(
     deps: {
       internalStaff,
       directory: createMemberDirectory(db),
+      // Quem roda o script é o operador do servidor, sem identidade no sistema: o ator da trilha é a
+      // própria pessoa convidada. Só o id, nunca o e-mail.
+      recordInvite: (userId, existing) =>
+        audit.record({
+          actorUserId: userId,
+          action: "staff.invite",
+          target: userId,
+          metadata: { existing },
+        }),
       async sendLink(address) {
         sent = false;
         await requestLink({ email: address });
@@ -142,7 +164,7 @@ export function composeInvite(
     },
     async close() {
       await background.drain();
-      await pool.end();
+      await Promise.all([pool.end(), internalPool.end()]);
     },
   };
 }

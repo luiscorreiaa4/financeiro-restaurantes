@@ -111,7 +111,8 @@ export type DomainError =
   | { readonly code: "ExtractionInvalid"; readonly detail: string }
   | { readonly code: "LlmRefused" }
   | { readonly code: "MediaUnavailable"; readonly detail: string }
-  | { readonly code: "SendFailed"; readonly detail: string };
+  | { readonly code: "SendFailed"; readonly detail: string }
+  | { readonly code: "InvalidTrialExtension"; readonly days: number };
 
 export type DomainErrorCode = DomainError["code"];
 

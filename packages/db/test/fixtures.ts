@@ -38,14 +38,18 @@ export const TABLES = [
   "membership_units",
   "memberships",
   "outbound_messages",
+  "owner_email_changes",
   "payment_methods",
   "pending_questions",
   "sales_channels",
   "sessions",
   "signup_verifications",
   "suppliers",
+  "support_access_grants",
+  "support_access_views",
   "tax_rules",
   "tax_settings",
+  "tenant_limit_overrides",
   "tenants",
   "two_factors",
   "units",
@@ -77,9 +81,14 @@ export const AUTH_TABLES = [
 
 /**
  * Tabelas do painel interno (RF38): o papel `app` não as lê (no máximo insere o alerta da própria
- * empresa). Ficam fora do meta-teste de leitura por tenant; `internal-grants.int.test.ts` as cobre.
+ * empresa). Ficam fora do meta-teste de leitura por tenant; `internal-grants.int.test.ts` e
+ * `support-access.int.test.ts` as cobrem.
  */
-export const INTERNAL_TABLES = ["internal_alerts", "internal_audit"] as const;
+export const INTERNAL_TABLES = [
+  "internal_alerts",
+  "internal_audit",
+  "owner_email_changes",
+] as const;
 
 let phoneCounter = 0;
 
@@ -268,6 +277,30 @@ export async function createTenant(admin: pg.Pool, name = "Restaurante"): Promis
     "insert into internal_audit (id, actor_user_id, action, tenant_id) values ($1, $2, 'teste', $3)",
     [uuidv7(), f.userId, f.tenantId],
   );
+  // Acesso do suporte (F10b): a autorização da fixture já venceu, para não abrir lançamentos
+  // sem que o teste peça (`support-access.int.test.ts` cria as suas).
+  const grantId = uuidv7();
+  await run(
+    `insert into support_access_grants (id, tenant_id, granted_by, created_at, expires_at)
+     values ($1, $2, $3, now() - interval '2 days', now() - interval '1 day')`,
+    [grantId, f.tenantId, f.userId],
+  );
+  await run(
+    `insert into support_access_views (id, tenant_id, grant_id, staff_user_id, staff_name, reason, month)
+     values ($1, $2, $3, $4, 'Equipe', 'teste', '2020-01-01')`,
+    [uuidv7(), f.tenantId, grantId, f.userId],
+  );
+  await run("insert into tenant_limit_overrides (id, tenant_id, updated_by) values ($1, $2, $3)", [
+    uuidv7(),
+    f.tenantId,
+    f.userId,
+  ]);
+  await run(
+    `insert into owner_email_changes (id, tenant_id, user_id, new_email, code_hash, identity_method,
+       identity_note, expires_at, requested_by)
+     values ($1, $2, $3, $4, 'hash', 'other', 'teste', now() + interval '15 minutes', $3)`,
+    [uuidv7(), f.tenantId, f.userId, `novo.${uuidv7()}@exemplo.com`],
+  );
   // `tax_rules` é global e vem da migration 0032 (regras provisórias, P16): a fixture não insere.
   return f;
 }
@@ -396,6 +429,26 @@ export function insertsFor(f: TenantFixture): Record<string, { sql: string; para
     internal_audit: {
       sql: "insert into internal_audit (id, actor_user_id, action, tenant_id) values ($1, $2, 'intruso', $3)",
       params: [id(), f.userId, f.tenantId],
+    },
+    support_access_grants: {
+      sql: `insert into support_access_grants (id, tenant_id, granted_by, expires_at)
+            values ($1, $2, $3, now() + interval '24 hours')`,
+      params: [id(), f.tenantId, f.userId],
+    },
+    support_access_views: {
+      sql: `insert into support_access_views (id, tenant_id, grant_id, staff_user_id, staff_name, reason, month)
+            values ($1, $2, (select id from support_access_grants where tenant_id = $2 limit 1), $3, 'Intruso', 'x', '2031-01-01')`,
+      params: [id(), f.tenantId, f.userId],
+    },
+    tenant_limit_overrides: {
+      sql: "insert into tenant_limit_overrides (id, tenant_id, updated_by) values ($1, $2, $3)",
+      params: [id(), f.tenantId, f.userId],
+    },
+    owner_email_changes: {
+      sql: `insert into owner_email_changes (id, tenant_id, user_id, new_email, code_hash, identity_method,
+              identity_note, expires_at, requested_by)
+            values ($1, $2, $3, 'intruso@exemplo.com', 'h', 'other', 'x', now(), $3)`,
+      params: [id(), f.tenantId, f.userId],
     },
     tax_rules: {
       sql: `insert into tax_rules (id, regime, valid_from, components)

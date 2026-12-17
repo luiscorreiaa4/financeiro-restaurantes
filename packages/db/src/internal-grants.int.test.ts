@@ -12,6 +12,33 @@ import { uuidv7 } from "./uuid";
  */
 const NO_PRIVILEGE = "42501";
 
+/**
+ * Tabelas em que `app_internal` só vê linha com autorização vigente do dono (C14): o teste dessa
+ * política está em `support-access.int.test.ts`; aqui só conta o GRANT por coluna.
+ */
+const CONDITIONAL = ["categories", "entries", "payment_methods"];
+
+/** Onde `app_internal` insere (o resto das tabelas recusa INSERT). */
+const INSERTABLE = [
+  "internal_audit",
+  "owner_email_changes",
+  "support_access_views",
+  "tenant_limit_overrides",
+];
+
+/** Colunas que `app_internal` altera, por tabela (as demais recusam UPDATE). */
+const UPDATABLE: Record<string, string[]> = {
+  owner_email_changes: ["attempts", "confirmed_at", "expires_at"],
+  tenant_limit_overrides: [
+    "ai_cost_limit_usd_micros",
+    "cost_per_message_ref_usd_micros",
+    "updated_at",
+    "updated_by",
+    "whatsapp_queries_per_month",
+  ],
+  tenants: ["trial_ends_at"],
+};
+
 /** Tudo o que `app_internal` lê. Coluna fora desta lista é recusada pelo banco. */
 const READABLE: Record<string, string[]> = {
   ai_usage: [
@@ -27,6 +54,19 @@ const READABLE: Record<string, string[]> = {
     "output_tokens",
     "provider",
     "tenant_id",
+  ],
+  categories: ["id", "is_sensitive", "name", "parent_id", "tenant_id"],
+  entries: [
+    "amount_cents",
+    "category_id",
+    "deleted_at",
+    "description",
+    "id",
+    "occurred_on",
+    "payment_method_id",
+    "tenant_id",
+    "type",
+    "unit_id",
   ],
   inbound_messages: ["error", "id", "received_at", "status", "tenant_id", "type", "updated_at"],
   internal_alerts: [
@@ -48,6 +88,39 @@ const READABLE: Record<string, string[]> = {
     "tenant_id",
   ],
   memberships: ["role", "status", "tenant_id", "user_id"],
+  owner_email_changes: [
+    "attempts",
+    "code_hash",
+    "confirmed_at",
+    "created_at",
+    "expires_at",
+    "id",
+    "identity_method",
+    "identity_note",
+    "new_email",
+    "requested_by",
+    "tenant_id",
+    "user_id",
+  ],
+  payment_methods: ["id", "name", "tenant_id"],
+  support_access_grants: [
+    "created_at",
+    "expires_at",
+    "granted_by",
+    "id",
+    "revoked_at",
+    "revoked_by",
+    "tenant_id",
+  ],
+  tenant_limit_overrides: [
+    "ai_cost_limit_usd_micros",
+    "cost_per_message_ref_usd_micros",
+    "id",
+    "tenant_id",
+    "updated_at",
+    "updated_by",
+    "whatsapp_queries_per_month",
+  ],
   tenants: [
     "cnpj",
     "created_at",
@@ -134,7 +207,7 @@ describe("privilégios efetivos do app_internal", () => {
     expect(readable).toEqual(READABLE);
   });
 
-  it("só escreve em internal_audit, e só por INSERT", async () => {
+  it("escreve só onde o painel precisa, e só pelos privilégios previstos", async () => {
     const { rows } = await db.admin.query<{ table: string; privilege: string }>(
       `select c.relname as "table", p.privilege
          from pg_class c
@@ -143,9 +216,18 @@ describe("privilégios efetivos do app_internal", () => {
         where n.nspname = 'public' and c.relkind = 'r'
           and (has_table_privilege('app_internal', c.oid, p.privilege)
                or (p.privilege in ('INSERT','UPDATE','REFERENCES')
-                   and has_any_column_privilege('app_internal', c.oid, p.privilege)))`,
+                   and has_any_column_privilege('app_internal', c.oid, p.privilege)))
+        order by c.relname, p.privilege`,
     );
-    expect(rows).toEqual([{ table: "internal_audit", privilege: "INSERT" }]);
+    expect(rows).toEqual([
+      { table: "internal_audit", privilege: "INSERT" },
+      { table: "owner_email_changes", privilege: "INSERT" },
+      { table: "owner_email_changes", privilege: "UPDATE" },
+      { table: "support_access_views", privilege: "INSERT" },
+      { table: "tenant_limit_overrides", privilege: "INSERT" },
+      { table: "tenant_limit_overrides", privilege: "UPDATE" },
+      { table: "tenants", privilege: "UPDATE" },
+    ]);
   });
 
   it("toda coluna fora da lista é recusada ao ser lida", async () => {
@@ -163,16 +245,17 @@ describe("privilégios efetivos do app_internal", () => {
     });
   });
 
-  it("não insere, altera nem apaga em nenhuma tabela", async () => {
+  it("não apaga em nenhuma tabela e só insere e altera onde o painel precisa", async () => {
     await rolledBack(db.internal, async (client) => {
       for (const table of TABLES) {
         const statements = [`delete from ${table}`, `truncate ${table}`];
-        if (table !== "internal_audit") statements.push(`insert into ${table} default values`);
+        if (!INSERTABLE.includes(table)) statements.push(`insert into ${table} default values`);
         for (const statement of statements) {
           expect(await attempt(client, statement), statement).toEqual({ error: NO_PRIVILEGE });
         }
       }
       for (const { table, column } of await publicColumns()) {
+        if (UPDATABLE[table]?.includes(column)) continue;
         expect(
           await attempt(client, `update "${table}" set "${column}" = default`),
           `update ${table}.${column}`,
@@ -191,22 +274,25 @@ describe("privilégios efetivos do app_internal", () => {
 });
 
 describe("leitura de metadado pelo app_internal (sem tenant)", () => {
-  it.each(Object.keys(READABLE))("%s: vê as linhas das duas empresas", async (table) => {
-    if (table === "users") {
-      const { rows } = await db.internal.query<{ id: string }>(
-        "select id from users where id = any($1)",
-        [[a.userId, b.userId]],
+  it.each(Object.keys(READABLE).filter((table) => !CONDITIONAL.includes(table)))(
+    "%s: vê as linhas das duas empresas",
+    async (table) => {
+      if (table === "users") {
+        const { rows } = await db.internal.query<{ id: string }>(
+          "select id from users where id = any($1)",
+          [[a.userId, b.userId]],
+        );
+        expect(rows.map((row) => row.id).sort()).toEqual([a.userId, b.userId].sort());
+        return;
+      }
+      const column = table === "tenants" ? "id" : "tenant_id";
+      const { rows } = await db.internal.query<{ tenant: string }>(
+        `select distinct ${column} as tenant from ${table} where ${column} = any($1)`,
+        [[a.tenantId, b.tenantId]],
       );
-      expect(rows.map((row) => row.id).sort()).toEqual([a.userId, b.userId].sort());
-      return;
-    }
-    const column = table === "tenants" ? "id" : "tenant_id";
-    const { rows } = await db.internal.query<{ tenant: string }>(
-      `select distinct ${column} as tenant from ${table} where ${column} = any($1)`,
-      [[a.tenantId, b.tenantId]],
-    );
-    expect(rows.map((row) => row.tenant).sort()).toEqual([a.tenantId, b.tenantId].sort());
-  });
+      expect(rows.map((row) => row.tenant).sort()).toEqual([a.tenantId, b.tenantId].sort());
+    },
+  );
 
   it.each(["text", "transcription", "media_key", "raw", "wa_id", "wa_user_id", "*"])(
     "não lê o conteúdo nem o remetente das mensagens: %s (RF38.R2)",
@@ -219,9 +305,10 @@ describe("leitura de metadado pelo app_internal (sem tenant)", () => {
 
   it("não lê lançamentos, categorias nem as tabelas de autenticação", async () => {
     for (const statement of [
-      "select tenant_id from entries",
-      "select count(*) from entries",
-      "select name from categories",
+      "select supplier_id from entries",
+      "select created_by from entries",
+      "select kind from categories",
+      "select fee_percent_bp from payment_methods",
       "select text from outbound_messages",
       "select draft from pending_questions",
       "select password from accounts",
@@ -236,7 +323,7 @@ describe("leitura de metadado pelo app_internal (sem tenant)", () => {
     }
   });
 
-  it("as políticas do app_internal não alcançam entries nem categories", async () => {
+  it("as políticas do app_internal são as previstas, e entries, categories e payment_methods têm uma só", async () => {
     const { rows } = await db.admin.query<{ tablename: string; cmd: string }>(
       `select tablename, cmd from pg_policies
        where schemaname = 'public' and ('app_internal' = any(roles) or 'public' = any(roles))
@@ -244,7 +331,8 @@ describe("leitura de metadado pelo app_internal (sem tenant)", () => {
     );
     const expected = [
       ...Object.keys(READABLE).map((tablename) => ({ tablename, cmd: "SELECT" })),
-      { tablename: "internal_audit", cmd: "INSERT" },
+      ...INSERTABLE.map((tablename) => ({ tablename, cmd: "INSERT" })),
+      ...Object.keys(UPDATABLE).map((tablename) => ({ tablename, cmd: "UPDATE" })),
     ].sort((x, y) => x.tablename.localeCompare(y.tablename) || x.cmd.localeCompare(y.cmd));
     expect(rows).toEqual(expected);
   });

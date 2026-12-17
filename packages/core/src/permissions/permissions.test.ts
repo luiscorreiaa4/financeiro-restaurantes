@@ -6,6 +6,7 @@ import {
   type AdditionalPermission,
   authorize,
   can,
+  PERMISSIONS_BY_ROLE,
   type PermissionContext,
   ROLES,
   type Role,
@@ -306,6 +307,22 @@ const MATRIX: readonly Row[] = [
     staff: false,
     accountant: false,
   },
+  {
+    name: "autorizar o acesso do suporte (RF38.R3, C15)",
+    action: "support:grant",
+    owner: true,
+    manager: false,
+    staff: false,
+    accountant: false,
+  },
+  {
+    name: "ver a cota de consultas (RF21.Obs1, C17)",
+    action: "usage:view",
+    owner: true,
+    manager: false,
+    staff: false,
+    accountant: false,
+  },
 ];
 
 describe("matriz de permissões (seção 2.3, RF06.CA06)", () => {
@@ -323,6 +340,17 @@ describe("matriz de permissões (seção 2.3, RF06.CA06)", () => {
 });
 
 describe("permissões adicionais", () => {
+  it("nenhuma permissão adicional libera autorizar o suporte nem ver a cota", () => {
+    for (const role of ["manager", "staff"] as const) {
+      const holder = actor(role, {
+        permissions: [...PERMISSIONS_BY_ROLE[role]],
+        panelAccess: true,
+      });
+      expect(can(holder, "support:grant")).toBe(false);
+      expect(can(holder, "usage:view")).toBe(false);
+    }
+  });
+
   it("gerente com VER_FOLHA lança, vê, edita e exclui categoria sensível (RF06.CA02)", () => {
     const manager = actor("manager", { permissions: ["VER_FOLHA"] });
     for (const action of ["entry:create", "entry:view", "entry:edit", "entry:delete"] as const) {

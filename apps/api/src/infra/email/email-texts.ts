@@ -41,6 +41,18 @@ export function passwordChangedText(at: Date): string {
   return `A senha da sua conta foi alterada em ${formatSaoPaulo(at)} (horário de Brasília). Se não foi você, fale com o suporte o quanto antes.`;
 }
 
+/**
+ * Aviso da troca do e-mail do dono pelo suporte (RF03.Obs3, C12). Um texto para cada endereço;
+ * nenhum leva o outro endereço nem código.
+ */
+export function ownerEmailChangedText(kind: "email-changed-old" | "email-changed-new", at: Date) {
+  const when = formatSaoPaulo(at);
+  if (kind === "email-changed-old") {
+    return `O e-mail de acesso da sua conta foi trocado em ${when} (horário de Brasília), a pedido seu junto ao suporte. Este endereço não entra mais na conta e todas as sessões foram encerradas. Se não foi você, fale com o suporte o quanto antes.`;
+  }
+  return `Este endereço passou a ser o e-mail de acesso da sua conta em ${when} (horário de Brasília), a pedido do titular junto ao suporte. Todas as sessões foram encerradas: entre de novo com este e-mail. Se não foi você, fale com o suporte o quanto antes.`;
+}
+
 /** Convite do colaborador com acesso ao painel (RF05.Obs2). O link vem da configuração (`APP_URL`). */
 export function memberInviteText(tenantName: string, loginUrl: string): string {
   return `Você foi convidado(a) para acessar o painel financeiro de ${tenantName}. Entre em ${loginUrl} com este e-mail: o código de acesso chega por aqui. Se não esperava este convite, ignore a mensagem.`;

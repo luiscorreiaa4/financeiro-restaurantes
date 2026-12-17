@@ -7,6 +7,7 @@ export const APP_ROUTES = [
   "/",
   "/bem-vindo",
   "/configuracoes",
+  "/configuracoes/acesso-do-suporte",
   "/configuracoes/canais-de-venda",
   "/configuracoes/categorias",
   "/configuracoes/colaboradores",

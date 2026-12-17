@@ -1,12 +1,13 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { AccessCodeMessage, EmailSender } from "@app/core";
+import type { AccessCodeMessage, EmailSender, SecurityNoticeMessage } from "@app/core";
 import { uuidv7 } from "@app/db";
 import {
   accountantInviteText,
   accountExistsText,
   internalCostAlertText,
   memberInviteText,
+  ownerEmailChangedText,
   passwordChangedText,
   passwordResetLinkText,
 } from "./email-texts";
@@ -21,6 +22,12 @@ function bodyOf(message: AccessCodeMessage) {
     };
   }
   return { to: message.to, code: message.code, purpose: message.purpose };
+}
+
+function securityNoticeText(message: SecurityNoticeMessage): string {
+  return message.kind === "password-changed"
+    ? passwordChangedText(message.at)
+    : ownerEmailChangedText(message.kind, message.at);
 }
 
 /**
@@ -85,7 +92,7 @@ export function createFileEmailSender(dir: string): EmailSender {
       await writeFile(
         join(dir, `${Date.now()}-${uuidv7()}.json`),
         JSON.stringify(
-          { to: message.to, kind: message.kind, text: passwordChangedText(message.at) },
+          { to: message.to, kind: message.kind, text: securityNoticeText(message) },
           null,
           2,
         ),

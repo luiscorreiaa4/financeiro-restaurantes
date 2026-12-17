@@ -132,8 +132,17 @@ const resetTokensOf = (userId: string) =>
  * recuperação pendentes (DD-51 i). Sempre dentro da transação de quem decidiu revogar.
  */
 export async function revokeUserAccess(tx: Transaction, userId: string): Promise<void> {
-  await tx.delete(sessions).where(eq(sessions.userId, userId));
   await tx.delete(accounts).where(eq(accounts.userId, userId));
+  await revokeSessionsAndResetLinks(tx, userId);
+}
+
+/**
+ * Apaga as sessões e os links de recuperação pendentes do usuário, mantendo a senha. É o que a
+ * troca do e-mail do dono pelo suporte pede (RF03.Obs3, C12): a senha continua valendo, mas nada
+ * aberto ou enviado ao e-mail antigo vale depois da troca.
+ */
+export async function revokeSessionsAndResetLinks(tx: Transaction, userId: string): Promise<void> {
+  await tx.delete(sessions).where(eq(sessions.userId, userId));
   await tx.delete(verifications).where(resetTokensOf(userId));
 }
 

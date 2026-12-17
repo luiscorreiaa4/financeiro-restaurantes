@@ -199,6 +199,24 @@ describe("getAccount", () => {
     expect(JSON.stringify(detail)).not.toContain("999991234");
   });
 
+  it("sem linha de limites: sobreposição vazia e limites efetivos no padrão (C11)", async () => {
+    const detail = internalAccountDetailSchema.parse(await reader.getAccount(a.tenantId));
+
+    expect(detail.limits).toEqual({
+      overrides: {
+        monthlyLimitUsdMicros: null,
+        perMessageRefUsdMicros: null,
+        queriesPerMonth: null,
+      },
+      effective: {
+        monthlyLimitUsdMicros: 5_000_000,
+        perMessageRefUsdMicros: 15_000,
+        perMessageMinMessages: 30,
+        queriesPerMonth: 300,
+      },
+    });
+  });
+
   it("devolve nulo para empresa que não existe ou id malformado", async () => {
     expect(await reader.getAccount(uuidv7())).toBeNull();
     expect(await reader.getAccount("abc")).toBeNull();
@@ -291,6 +309,7 @@ describe("listAlerts", () => {
 
 describe("health", () => {
   const now = new Date("2026-06-15T12:00:00Z");
+  const failedIds: string[] = [];
 
   beforeAll(async () => {
     // As linhas das fixtures e dos outros blocos são anteriores ou posteriores à janela.
@@ -313,18 +332,20 @@ describe("health", () => {
       receivedAt: "2026-06-13T10:00:00Z",
       updatedAt: "2026-06-13T11:00:00Z",
     });
-    await addMessage(a, {
-      status: "failed",
-      type: "audio",
-      receivedAt: "2026-06-15T09:00:00Z",
-      error: "DrizzleQueryError:23505",
-    });
-    await addMessage(null, {
-      status: "failed",
-      receivedAt: "2026-06-15T08:00:00Z",
-      error: "gastei 100 no mercado do seu Zé",
-    });
-    await addMessage(a, { status: "failed", receivedAt: "2026-06-15T07:00:00Z" });
+    failedIds.push(
+      await addMessage(a, {
+        status: "failed",
+        type: "audio",
+        receivedAt: "2026-06-15T09:00:00Z",
+        error: "DrizzleQueryError:23505",
+      }),
+      await addMessage(null, {
+        status: "failed",
+        receivedAt: "2026-06-15T08:00:00Z",
+        error: "gastei 100 no mercado do seu Zé",
+      }),
+      await addMessage(a, { status: "failed", receivedAt: "2026-06-15T07:00:00Z" }),
+    );
     const status = (
       tenantId: string | null,
       value: string,
@@ -364,18 +385,21 @@ describe("health", () => {
 
     expect(report.failures).toEqual([
       {
+        id: failedIds[0],
         receivedAt: "2026-06-15T09:00:00.000000Z",
         type: "audio",
         tenant: { id: a.tenantId, name: "Cantina da Praça" },
         errorCode: "DrizzleQueryError:23505",
       },
       {
+        id: failedIds[1],
         receivedAt: "2026-06-15T08:00:00.000000Z",
         type: "text",
         tenant: null,
         errorCode: "UnknownError",
       },
       {
+        id: failedIds[2],
         receivedAt: "2026-06-15T07:00:00.000000Z",
         type: "text",
         tenant: { id: a.tenantId, name: "Cantina da Praça" },
@@ -453,5 +477,49 @@ describe("trilha interna (RF38.Obs2)", () => {
         metadata: { reason: "teste" },
       },
     ]);
+  });
+});
+
+describe("limites próprios nas leituras", () => {
+  beforeAll(async () => {
+    await run(
+      `insert into tenant_limit_overrides
+         (id, tenant_id, ai_cost_limit_usd_micros, cost_per_message_ref_usd_micros,
+          whatsapp_queries_per_month, updated_by)
+       values ($1, $2, 2000000, null, 10, $3)`,
+      [uuidv7(), emptyId, a.userId],
+    );
+  });
+
+  afterAll(async () => {
+    await run("delete from tenant_limit_overrides where tenant_id = $1", [emptyId]);
+  });
+
+  it("o detalhe mostra a sobreposição e o valor efetivo, com o padrão onde ela é nula", async () => {
+    const detail = internalAccountDetailSchema.parse(await reader.getAccount(emptyId));
+
+    expect(detail.limits).toEqual({
+      overrides: {
+        monthlyLimitUsdMicros: 2_000_000,
+        perMessageRefUsdMicros: null,
+        queriesPerMonth: 10,
+      },
+      effective: {
+        monthlyLimitUsdMicros: 2_000_000,
+        perMessageRefUsdMicros: 15_000,
+        perMessageMinMessages: 30,
+        queriesPerMonth: 10,
+      },
+    });
+  });
+
+  it("o uso do mês mostra a cota efetiva da empresa", async () => {
+    const report = internalUsageSchema.parse(await reader.usageByMonth("2026-03"));
+
+    expect(report.items.find((item) => item.tenant.id === emptyId)).toMatchObject({
+      queriesQuota: 10,
+      queriesRatioPermille: 0,
+    });
+    expect(report.items.find((item) => item.tenant.id === a.tenantId)?.queriesQuota).toBe(300);
   });
 });

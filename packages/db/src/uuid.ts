@@ -29,3 +29,10 @@ export function uuidv7(options: UuidV7Options = {}): string {
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Texto no formato de UUID (qualquer versão): valor malformado derrubaria a consulta no banco. */
+export function isUuid(value: string): boolean {
+  return UUID_TEXT.test(value);
+}

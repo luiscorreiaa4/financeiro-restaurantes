@@ -7,3 +7,4 @@ export * from "./internal";
 export * from "./period";
 export * from "./reports";
 export * from "./settings";
+export * from "./support-access";

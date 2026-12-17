@@ -1,6 +1,6 @@
 import { isUuidV7 } from "@app/core";
 import { describe, expect, it } from "vitest";
-import { uuidv7 } from "./uuid";
+import { isUuid, uuidv7 } from "./uuid";
 
 describe("uuidv7", () => {
   it("gera um UUID v7 válido para o domínio", () => {
@@ -35,5 +35,21 @@ describe("uuidv7", () => {
 
   it("rejeita entropia insuficiente", () => {
     expect(() => uuidv7({ random: new Uint8Array(9) })).toThrow(RangeError);
+  });
+});
+
+describe("isUuid", () => {
+  it("aceita UUID em qualquer caixa e recusa texto malformado", () => {
+    expect(isUuid(uuidv7())).toBe(true);
+    expect(isUuid(uuidv7().toUpperCase())).toBe(true);
+    for (const value of [
+      "",
+      "abc",
+      "0190a000-0000-7000-8000-00000000000",
+      `${uuidv7()}x`,
+      ` ${uuidv7()}`,
+    ]) {
+      expect(isUuid(value), value).toBe(false);
+    }
   });
 });

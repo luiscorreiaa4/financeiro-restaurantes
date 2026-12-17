@@ -6,7 +6,16 @@ import { expectNoHorizontalScroll, smallTouchTargets } from "./helpers/layout";
 // Painel interno (F10a, RF38) contra a API falsa. A autorização e o conteúdo proibido são provados
 // nos testes da API e do banco.
 const BASE = "http://localhost:3100";
+const FAKE_API = "http://localhost:4010";
 const ACCOUNT_ID = "0190a100-0000-7000-8000-000000000001";
+
+// As ações de suporte guardam estado na API falsa: cada teste começa e termina limpo.
+test.beforeEach(async ({ request }) => {
+  await request.post(`${FAKE_API}/__reset`);
+});
+test.afterEach(async ({ request }) => {
+  await request.post(`${FAKE_API}/__reset`);
+});
 
 async function signIn(page: Page, persona: "interno" | "equipe-sem2fa") {
   await page.context().addCookies([
@@ -97,9 +106,68 @@ test("sem o segundo fator: orienta a entrar de novo, sem menu nem dados", async 
   );
 });
 
+test("detalhe: salva limites em dólar, volta ao padrão e estende o teste", async ({ page }) => {
+  await signIn(page, "interno");
+  await page.goto(`/interno/contas/${ACCOUNT_ID}`);
+  await expect(heading(page, "Cantina da Praça")).toBeVisible();
+
+  await page.getByLabel(/Limite mensal/).fill("2,50");
+  await page.getByLabel("Consultas por mês").fill("10");
+  await page.getByRole("button", { name: "Salvar limites" }).click();
+  await expect(page.getByText("Limites salvos.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel(/Limite mensal/)).toHaveValue("2,5");
+  await expect(page.getByLabel("Consultas por mês")).toHaveValue("10");
+
+  await page.getByRole("button", { name: "Voltar ao padrão" }).click();
+  await expect(page.getByLabel(/Limite mensal/)).toHaveValue("");
+
+  await page.getByLabel(/Limite mensal/).fill("-1");
+  await page.getByRole("button", { name: "Salvar limites" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Limite mensal" })).toBeVisible();
+
+  await page.getByLabel("Dias a acrescentar").fill("30");
+  await page.getByRole("button", { name: "Estender teste" }).click();
+  await expect(page.getByText(/Teste até/)).toBeVisible();
+});
+
+test("detalhe: troca do e-mail do dono com o código que o dono dita", async ({ page }) => {
+  await signIn(page, "interno");
+  await page.goto(`/interno/contas/${ACCOUNT_ID}`);
+  await expect(heading(page, "Cantina da Praça")).toBeVisible();
+
+  await page.getByLabel("E-mail novo").fill("ocupado@exemplo.com");
+  await page.getByLabel("Anotação da confirmação").fill("Videochamada com documento");
+  await page.getByRole("button", { name: "Enviar código ao e-mail novo" }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Este e-mail já está em uso." }),
+  ).toBeVisible();
+
+  await page.getByLabel("E-mail novo").fill("novo@exemplo.com");
+  await page.getByRole("button", { name: "Enviar código ao e-mail novo" }).click();
+  await page.getByLabel("Código").fill("000000");
+  await page.getByRole("button", { name: "Confirmar a troca" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Código incorreto." })).toBeVisible();
+
+  await page.getByLabel("Código").fill("123456");
+  await page.getByRole("button", { name: "Confirmar a troca" }).click();
+  await expect(page.getByText(/E-mail trocado/)).toBeVisible();
+  await expect(page.getByText("novo@exemplo.com")).toBeVisible();
+});
+
+test("saúde: reprocessar uma mensagem com falha tira a falha da lista", async ({ page }) => {
+  await signIn(page, "interno");
+  await page.goto("/interno/saude");
+  const failures = page.getByLabel("Mensagens com falha").filter({ visible: true });
+  await expect(failures).toContainText("Error:ETIMEDOUT");
+  await failures.getByRole("button", { name: "Reprocessar" }).click();
+  await expect(page.getByText("Nenhuma mensagem com falha.")).toBeVisible();
+});
+
 const PAGES = [
   ["/interno", "Contas"],
   [`/interno/contas/${ACCOUNT_ID}`, "Cantina da Praça"],
+  [`/interno/contas/${ACCOUNT_ID}/lancamentos`, "Lançamentos da conta"],
   ["/interno/custos", "Custos"],
   ["/interno/saude", "Saúde"],
   ["/interno/alertas", "Alertas"],

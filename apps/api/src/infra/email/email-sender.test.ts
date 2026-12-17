@@ -2,7 +2,12 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { internalCostAlertText, passwordChangedText, passwordResetLinkText } from "./email-texts";
+import {
+  internalCostAlertText,
+  ownerEmailChangedText,
+  passwordChangedText,
+  passwordResetLinkText,
+} from "./email-texts";
 import { createFileEmailSender } from "./file-email-sender";
 import { createMemoryEmailSender } from "./memory-email-sender";
 
@@ -164,6 +169,37 @@ describe("aviso de troca de senha (RF03.Obs1)", () => {
     expect(text).not.toMatch(/\d{6}/);
     expect(text).not.toContain("código:");
     expect(text).not.toContain("senha:");
+  });
+});
+
+describe("aviso de troca do e-mail do dono pelo suporte (RF03.Obs3)", () => {
+  const at = new Date("2026-11-09T15:30:00.000Z");
+
+  it("file: cada endereço recebe o seu texto, com data de São Paulo e sem o outro e-mail", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mail-"));
+    dirs.push(dir);
+    const sender = createFileEmailSender(dir);
+    await sender.sendSecurityNotice({ to: "velho@b.com", kind: "email-changed-old", at });
+    await sender.sendSecurityNotice({ to: "novo@b.com", kind: "email-changed-new", at });
+    const bodies = await Promise.all(
+      (await readdir(dir)).map(async (f) => JSON.parse(await readFile(join(dir, f), "utf8"))),
+    );
+    const byTo = new Map(bodies.map((b) => [b.to, b]));
+    expect(byTo.get("velho@b.com")).toEqual({
+      to: "velho@b.com",
+      kind: "email-changed-old",
+      text: ownerEmailChangedText("email-changed-old", at),
+    });
+    expect(byTo.get("novo@b.com")?.text).toBe(ownerEmailChangedText("email-changed-new", at));
+    expect(ownerEmailChangedText("email-changed-old", at)).not.toBe(
+      ownerEmailChangedText("email-changed-new", at),
+    );
+    for (const kind of ["email-changed-old", "email-changed-new"] as const) {
+      const text = ownerEmailChangedText(kind, at);
+      expect(text).toContain("09/11/2026 12:30");
+      expect(text).toContain("suporte");
+      expect(text).not.toMatch(/@|\d{6}/);
+    }
   });
 });
 

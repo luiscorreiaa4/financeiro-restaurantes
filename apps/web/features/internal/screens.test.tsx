@@ -48,6 +48,15 @@ const detail: InternalAccountDetail = {
   trialEndsAt: AT,
   units: [{ id: ID, name: "Centro", status: "inactive" }],
   members: [{ userId: ID, name: "Ana", email: "ana@exemplo.com", role: "owner", status: "active" }],
+  limits: {
+    overrides: { monthlyLimitUsdMicros: null, perMessageRefUsdMicros: null, queriesPerMonth: null },
+    effective: {
+      monthlyLimitUsdMicros: 5_000_000,
+      perMessageRefUsdMicros: 15_000,
+      perMessageMinMessages: 30,
+      queriesPerMonth: 300,
+    },
+  },
 };
 
 // O total (9.000.000) é de propósito diferente da soma das linhas (30.000).
@@ -80,12 +89,19 @@ const health: InternalHealth = {
   averageProcessingMs: 1_500,
   failures: [
     {
+      id: ID,
       receivedAt: AT,
       type: "audio",
       tenant: { id: ID, name: "Cantina do Centro" },
       errorCode: "Error:ETIMEDOUT",
     },
-    { receivedAt: AT, type: "text", tenant: null, errorCode: null },
+    {
+      id: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+      receivedAt: AT,
+      type: "text",
+      tenant: null,
+      errorCode: null,
+    },
   ],
   sendFailures: [
     { occurredAt: AT, tenant: null, errorCode: 131047, errorTitle: "Re-engagement message" },
@@ -160,7 +176,7 @@ describe("detalhe da conta", () => {
     expect(screen.getByText("11.222.333/0001-81")).toBeTruthy();
     expect(screen.getByText("Inativa")).toBeTruthy();
     expect(screen.getByText("ana@exemplo.com")).toBeTruthy();
-    expect(screen.getByText(/Dono/)).toBeTruthy();
+    expect(screen.getByText("Dono · Ativo")).toBeTruthy();
   });
 });
 

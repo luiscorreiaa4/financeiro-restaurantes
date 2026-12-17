@@ -1,6 +1,6 @@
 import { type Clock, hasFreshSecondFactor, isInternalStaff } from "@app/core";
 import type { InternalErrorCode } from "@app/core/contracts";
-import type { preHandlerAsyncHookHandler } from "fastify";
+import type { onRequestAsyncHookHandler } from "fastify";
 import type { AuthGateway } from "../../modules/auth/check-session";
 import { authError } from "../auth/auth-messages";
 import { toWebHeaders } from "../auth/require-session";
@@ -24,9 +24,11 @@ const refused = (code: InternalErrorCode) => ({ code });
 /**
  * A porta do painel interno (RF38.Obs1): sessão válida, e-mail na lista e segundo fator nesta
  * sessão há menos de 12 h. Não olha vínculo nem `fr_ctx`: a equipe não age dentro de uma empresa.
- * A lista vem antes do segundo fator, para quem é de fora não saber que ela existe.
+ * A lista vem antes do segundo fator, para quem é de fora não saber que ela existe. Roda em
+ * `onRequest`, antes de o corpo ser lido: só olha cabeçalhos, e quem não passou nunca recebe erro
+ * de corpo (nem tem o corpo processado).
  */
-export function requireInternalStaff(deps: InternalGuardDeps): preHandlerAsyncHookHandler {
+export function requireInternalStaff(deps: InternalGuardDeps): onRequestAsyncHookHandler {
   return async (request, reply) => {
     const session = await deps.gateway.readSession(toWebHeaders(request));
     if (session === null) return reply.code(401).send(authError(401));
