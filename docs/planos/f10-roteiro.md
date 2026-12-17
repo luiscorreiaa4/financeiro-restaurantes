@@ -1,6 +1,6 @@
 # F10: roteiro de teste à mão
 
-Roteiro para o Luís. A **parte A** é a F10a (acesso da equipe, contas, custo de IA, saúde e alertas). As partes B e C entram com a F10b e a F10c. Critérios: RF38.Obs1, RF38.R1 e R2, RF38.CA01 e CA03, RF21.R4, RNF08.CA01 (DD-54).
+Roteiro para o Luís. A **parte A** é a F10a (acesso da equipe, contas, custo de IA, saúde e alertas). A **parte B** é a F10b (ações de suporte e acesso autorizado pelo dono). A parte C entra com a F10c. Critérios: RF38.Obs1, RF38.R1 e R2, RF38.CA01 e CA03, RF21.R4, RNF08.CA01 (DD-54).
 
 ## Preparação (parte A)
 
@@ -58,6 +58,42 @@ Use um e-mail de equipe que **não** seja de nenhum restaurante. Se o e-mail já
     Confira o alerta em **Alertas**, a marca na lista de contas e o e-mail em `apps/api/.dev-mail/`. Uma segunda mensagem no mesmo mês não repete o alerta.
 11. **Equipe com restaurante** (opcional). Coloque o e-mail de um dono na lista: ele segue no painel normal e o menu ganha **Painel interno**.
 
-**Perdeu o app autenticador?** Ainda não há script. No banco de desenvolvimento, é preciso apagar a linha em `two_factors`, pôr `users.two_factor_enabled = false` e apagar as sessões do usuário; só apagar a linha deixa a ativação recusada.
+**Perdeu o app autenticador?** Rode o script (F10b); ele apaga o segredo e os códigos de reserva, desliga a marca, encerra todas as sessões da pessoa e grava a trilha interna. A senha não muda: a pessoa entra com ela e ativa de novo em `/interno/ativar`.
+
+```powershell
+pnpm internal:reset-2fa voce@exemplo.com
+```
 
 **"Pronto quando" do `painel.md`:** o custo de IA por restaurante no mês e o motivo de cada mensagem que falhou aparecem sem o conteúdo (passos 8 e 9).
+
+## Preparação (parte B)
+
+1. Aplique a migration 0034. O `db:migrate` não lê o `.env`:
+
+   ```powershell
+   $env:DATABASE_ADMIN_URL = "postgres://postgres:postgres@localhost:5434/app"
+   ```
+
+   ```powershell
+   pnpm db:migrate
+   ```
+
+2. O convite e o script de zerar o segundo fator agora gravam a trilha interna e precisam de `DATABASE_INTERNAL_URL` no `.env` (já é a mesma da parte A).
+3. Reinicie `pnpm dev` e `pnpm dev:worker`. Tenha duas janelas do navegador (ou uma normal e uma anônima): uma entra como **dono** de um restaurante de exemplo (`dono@demo.dev`) e a outra como **equipe** (senha e app autenticador, como na parte A).
+
+## Roteiro (parte B)
+
+12. **Limites.** Na equipe, abra uma conta em `/interno` e, em **Limites**, digite `0,01` no limite mensal e salve ("Limites salvos."). Mande uma mensagem pelo `pnpm dev:chat` para essa empresa: o alerta de custo do mês sai (e **não** bloqueia nada: a mensagem continua sendo registrada). Clique em **Voltar ao padrão** e confira que os campos voltam a mostrar "Padrão: US$ 5,00". Digite `-1` ou texto: aparece o motivo e nada é enviado. Em **Consultas por mês**, digite `2`: a 3ª consulta pelo WhatsApp do mês é recusada com o aviso de cota.
+13. **Estender o teste.** Em **Estender o teste**, acrescente 30 dias: o "Fim do teste" da conta anda 30 dias (a situação da conta não muda). Fora de 1 a 90 é recusado.
+14. **Reprocessar.** Provoque uma falha (por exemplo, pare o worker no meio de um áudio, ou rode uma mensagem com a IA indisponível) até a mensagem aparecer em **Saúde**. Clique em **Reprocessar**: a mensagem volta para a fila e some da lista de falhas quando processa. Se ela já tiver gerado lançamentos, o botão responde "Esta mensagem já gerou lançamentos e não pode ser reprocessada." e nada muda.
+15. **Acesso do suporte, pelo dono.** Na janela do dono, abra **Configurações > Acesso do suporte**. Sem autorização, o texto explica o que a equipe vê (lançamentos e totais, nunca folha, nunca o texto, o áudio ou a foto das mensagens), por quanto tempo (24 horas) e que dá para revogar. Clique em **Autorizar por 24 horas**: aparece "Autorizado até …". Um gerente do mesmo restaurante **não** vê o cartão no índice.
+16. **Leitura pela equipe, com motivo.** Na janela da equipe, abra a conta do restaurante e clique em **Ver lançamentos**. Sem motivo a tela pede o motivo. Escreva um motivo e veja os lançamentos do mês com os **totais do servidor** (receitas e despesas do mês inteiro). Lançamentos de **folha de pagamento** (categoria sensível) e da **lixeira** não aparecem, nem nos totais. Se houver mais de uma página, **Carregar mais** registra mais um acesso.
+17. **O dono vê o acesso.** De volta à janela do dono, atualize **Acesso do suporte**: a lista mostra o nome da pessoa da equipe, o mês e o motivo de cada leitura. Clique em **Revogar**: a lista de autorização some. Na equipe, **Ver lançamentos** agora responde "O dono não autorizou o acesso ou a autorização venceu." e nada é lido.
+18. **Troca do e-mail do dono.** Na conta, em **Trocar o e-mail do dono**, escolha o dono, digite o e-mail novo, escolha como a identidade foi confirmada e anote. **Enviar código ao e-mail novo**: o código (6 números) aparece como arquivo em `apps/api/.dev-mail/`. Digite um código errado: "Código incorreto." (3 erros e o pedido morre). Digite o certo: o dono é desconectado em todos os aparelhos (a senha continua valendo), e os **dois** endereços recebem um aviso (arquivos em `.dev-mail`). Um e-mail que já é de outro usuário é recusado sem dizer de quem.
+19. **Trilha interna.** Cada ação acima (limites, estender, reprocessar, troca de e-mail, leitura de lançamentos, convite, zerar o segundo fator) aparece na tabela `internal_audit`, sem o motivo, sem e-mail e sem código:
+
+    ```powershell
+    docker compose exec postgres psql -U postgres -d app -c "select action, tenant_id, target, metadata, created_at from internal_audit order by created_at desc limit 20;"
+    ```
+
+**"Pronto quando" da F10b:** a equipe só lê lançamentos de um restaurante com a autorização vigente do dono (passos 15 a 17) e nunca vê folha; limites, teste, reprocessar e troca de e-mail funcionam e deixam trilha (passos 12 a 14, 18 e 19).
