@@ -53,6 +53,10 @@ test("Antigravity interrompe Opus antes da chamada e permite os modelos Gemini",
     "gemini-4-carbon-high",
     "Gemini 4 Neon",
     "gemini-4-hydrogen-low",
+    "gemini-helium-low",
+    "gemini-helium-medium",
+    "gemini-helium-high",
+    "gemini-helium-xhigh",
   ]) {
     const result = spawnSync(command, {
       cwd: path.join(root, ".agents"),
@@ -72,6 +76,8 @@ test("Antigravity interrompe Opus antes da chamada e permite os modelos Gemini",
     else {
       assert.equal(out.terminationBehavior, "terminate");
       assert.match(out.injectSteps[0].errorMessage.userMessage, /Gemini/);
+      if (/opus/i.test(modelName))
+        assert.match(out.injectSteps[0].errorMessage.userMessage, /Helium/);
     }
   }
 });

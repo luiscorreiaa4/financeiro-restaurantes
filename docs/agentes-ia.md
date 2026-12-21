@@ -66,13 +66,19 @@ Em `.superpowers/sdd/<plano>/` ficam briefs, relatórios, diffs por rodada e arq
 |---|---|---|---|
 | Desenho | Opus | Astra | Carbon |
 | Conferência de viabilidade | Sonnet | Sol | Neon |
-| Buscas delimitadas | Haiku | Luna | Hydrogen |
-| HAIKU | Haiku | Luna para transformação exata sem código, Sol para editar código | Hydrogen |
-| NATIVA e orquestração | Sonnet | Sol | Neon |
+| Buscas delimitadas e execução de testes | Haiku | Luna | Helium Low |
+| Exploração do código | Haiku | Luna | Helium Medium |
+| HAIKU | Haiku | Luna para transformação exata sem código, Sol para editar código | Helium Medium |
+| NATIVA | Sonnet | Sol | Helium High por padrão, Helium XHigh ou Neon para trabalho difícil sem risco crítico |
+| Coordenação de etapa complexa | Sonnet | Sol | Neon |
 | CRÍTICA | Sonnet | Sol ou Astra | Neon ou Carbon |
 | Revisão por tarefa e conjunta | Opus | Astra | Gemini Carbon |
 
-A política é do cliente em uso, mesmo para planos antigos ou escritos em outro cliente. Os revisores da tabela já são os padrões aprovados. O Antigravity usa apenas Gemini. **Nunca selecione Opus no Antigravity**, inclusive para subagentes ou alternativas. Em uma execução com Neon, abra um chat separado com Carbon para revisar. O agente `revisor` do Antigravity herda a sessão e só deve ser despachado em Carbon confirmado. Os níveis `flash` e `pro` não garantem um nome de modelo. Prefira seleção explícita se houver dúvida.
+A política é do cliente em uso, mesmo para planos antigos ou escritos em outro cliente. Os revisores da tabela já são os padrões aprovados. O Antigravity usa apenas Gemini. **Nunca selecione Opus no Antigravity**, inclusive para subagentes ou alternativas. Para consulta sênior, prefira Carbon. Sem Helium, use Hydrogen nas buscas, exploração, execução de testes e HAIKU, e Neon em NATIVA. Ao escrever testes, classifique pelo risco do que eles protegem.
+
+**Seleção no Antigravity.** Para execução normal, selecione Gemini Helium High no aplicativo ou inicie o CLI na raiz com `agy --model gemini-helium-high`. Confira os nomes disponíveis com `agy models`. A tabela orienta a escolha e não muda uma sessão já aberta. Os [níveis dos subagentes](https://antigravity.google/docs/subagents/?tab=cli) `flash` e `pro` não confirmam o nome nem o esforço do modelo. Informe apenas o que o cliente confirmar.
+
+Se a etapa misturar NATIVA e CRÍTICA, prefira iniciar a coordenação com Neon. NATIVA fica com o orquestrador. Como `implementador` herda a sessão, em Helium repasse a CRÍTICA para Neon ou Carbon antes de delegar. O agente `revisor` também herda a sessão. Despache-o apenas em Carbon confirmado e contexto novo ou use outro chat Carbon. Veja [classes e modelos](../.agents/skills/executar-plano/classes-e-modelos.md).
 
 No Codex, `implementador` usa Sol, `implementador-senior` usa Astra e `implementador-leve` usa Luna. No Antigravity o implementador herda a sessão e o agente leve usa `flash`. O agente `senior` é um consultor distinto do implementador. Revisor e escritor são independentes mesmo quando usam o mesmo modelo.
 

@@ -5,7 +5,7 @@ description: Classifica por padrão um plano aprovado por caminho ou ID. Só por
 
 # Classificar ou executar um plano aprovado
 
-Leia os argumentos no pedido do Luís. No Codex use `$executar-plano` e no Antigravity `/executar-plano`. Prefira Sol no Codex e Neon no Antigravity. Informe o modelo real se conhecido.
+Leia os argumentos no pedido do Luís. No Codex use `$executar-plano` e no Antigravity `/executar-plano`. Prefira Sol no Codex. No Antigravity, use Helium High para execução normal e Neon para coordenar etapas complexas. Aplique `classes-e-modelos.md` por tarefa antes de delegar, inclusive quando o agente herdar a sessão. Diferencie o modelo proposto do confirmado.
 
 Trabalhe em pt-BR. Aceite caminho exato ou ID, inclusive pendência, e os campos `PLANO OU ETAPA` e `MODO`. **Sem modo, use `classificar`.** Só o modo explícito `executar` permite escrever após aprovação da tabela. Resolva o modo pelo argumento isolado ou campo MODO, nunca por uma palavra no nome do plano ou da skill. Se houver conflito de modos, só leia e esclareça. Se faltar a ferramenta de pergunta, use o chat. Preserve alterações de terceiros. Não leia segredos ou arquivos de ambiente. Não faça commit, push, deploy, acesso a produção nem migração no banco de desenvolvimento.
 

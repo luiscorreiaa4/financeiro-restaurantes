@@ -14,13 +14,18 @@ Classifique migrations, mocks de permissão, caches, filas, fixtures e testes pe
 
 | Trabalho | Codex | Antigravity |
 |---|---|---|
-| Planejar, conferir, buscar | Astra, Sol, Luna | Carbon, Neon, Hydrogen |
-| HAIKU | Luna para busca ou transformação exata sem edição de código. Para editar código delegue a `implementador` em Sol | Hydrogen quando disponível |
-| NATIVA | Sol | Neon |
+| Desenho e conferência | Astra e Sol | Carbon e Neon |
+| Busca rápida e execução de testes | Luna | Helium Low |
+| Exploração do código | Luna | Helium Medium |
+| HAIKU | Luna para busca ou transformação exata sem edição de código. Para editar código delegue a `implementador` em Sol | Helium Medium |
+| NATIVA | Sol | Helium High por padrão. Helium XHigh ou Neon para investigação ou implementação difícil sem risco crítico |
+| Coordenação de etapa complexa | Sol | Neon |
 | CRÍTICA | `implementador` em Sol ou `implementador-senior` em Astra conforme a complexidade | Neon ou Carbon conforme a complexidade |
 | Revisão por tarefa e conjunta | Astra em contexto novo | Gemini Carbon em contexto novo |
 
-No Codex, `implementador-leve` usa Luna e `revisor` usa Astra. No Antigravity, use Gemini em todas as fases, inclusive consultas e alternativas. **Nunca use Opus no Antigravity.** O implementador e o revisor herdam a sessão. Despache o revisor somente a partir de Carbon confirmado e em contexto limpo. Quando o escritor usar Neon, solicite a revisão em outro chat com Carbon. Os níveis `flash` e `pro` não comprovam um modelo nominal. Se não for possível confirmar Gemini para um papel, use um chat Gemini explícito. Registre a limitação.
+No Codex, `implementador-leve` usa Luna e `revisor` usa Astra. No Antigravity, use Gemini em todas as fases, inclusive consultas e alternativas. **Nunca use Opus no Antigravity.** Prefira Carbon para a consulta sênior. Se Helium estiver indisponível, Hydrogen é alternativa para buscas, exploração, execução de testes e HAIKU. Use Neon para NATIVA nesse caso. A classificação continua pelo maior risco, inclusive ao escrever testes.
+
+No Antigravity, NATIVA fica com o orquestrador da sessão. `implementador` e `revisor` herdam o modelo. Para uma CRÍTICA em sessão Helium, prepare o repasse a uma sessão Neon ou Carbon antes de delegar. Para revisar, use Carbon confirmado em contexto novo. Se a sessão atual não permitir isso, peça a revisão em outro chat Carbon. Os níveis `flash` e `pro` não comprovam um modelo nominal. Se não puder confirmar Gemini para um papel, use um chat Gemini explícito. Registre a limitação.
 
 Consulte o sênior só em dúvida técnica difícil, dependência ⚠️, falha de segurança sem explicação, duas falhas do agente, conflito com requisitos ou decisão não prevista que altere comportamento. Forneça a pergunta, o trecho mínimo e o erro sanitizado. Registre a decisão e o motivo. Leve ao Luís decisões de produto. Uma consulta não conta como revisão.
 

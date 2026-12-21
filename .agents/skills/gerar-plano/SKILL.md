@@ -5,7 +5,7 @@ description: Planeja uma etapa ou pendência pelo ID ou fonte. Só por pedido do
 
 # Planejar uma etapa ou pendência
 
-Leia os argumentos no pedido do Luís. No Codex use `$gerar-plano` e no Antigravity `/gerar-plano`. Prefira Astra, Sol e Luna para desenho, conferência e buscas no Codex. No Antigravity prefira Carbon, Neon e Hydrogen respectivamente. Os níveis `pro` e `flash` não confirmam modelos específicos.
+Leia os argumentos no pedido do Luís. No Codex use `$gerar-plano` e no Antigravity `/gerar-plano`. Prefira Astra, Sol e Luna para desenho, conferência e buscas no Codex. No Antigravity prefira Carbon para o desenho, Neon para a conferência e Helium para buscas (Low) e exploração (Medium). Os níveis `pro` e `flash` não confirmam modelos específicos.
 
 Trabalhe em pt-BR. Só planeje. Não faça alterações de código, branch, commit, push, deploy, migração ou acesso a produção. Nunca abra, copie ou exponha segredos e arquivos de ambiente. Até a aprovação expressa do desenho e do plano, mantenha tudo no chat ou artefato de plano da ferramenta, sem gravar no checkout. Isso vale também ao usar Superpowers.
 
