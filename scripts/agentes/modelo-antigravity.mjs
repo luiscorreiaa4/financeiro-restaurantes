@@ -13,7 +13,7 @@ if (model && !/opus/i.test(model)) {
   process.stdout.write("{}");
 } else {
   const userMessage = model
-    ? "Opus está bloqueado no Antigravity. Selecione Gemini Carbon, Neon ou Hydrogen."
+    ? "Opus está bloqueado no Antigravity. Selecione Gemini Helium, Neon, Carbon ou Hydrogen."
     : "O Antigravity não identificou o modelo. Confira a seleção de Gemini antes de continuar.";
   process.stdout.write(
     JSON.stringify({
