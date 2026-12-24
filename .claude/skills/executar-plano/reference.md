@@ -24,7 +24,7 @@ Confira a lista completa de mudanças entre as bases e os hashes de saída para 
 
 ## Briefs e pedidos separados
 
-Use `task-brief` do Superpowers para `### Task N` ou extraia à mão, inclusive `Task A1`. Grave `task-<id>-brief.md` com as restrições globais e `implementer-rules.md` com limites, TDD, critérios e testes direcionados, Biome só nos arquivos tocados, nenhum segredo, dependência nova, commit, push, deploy ou migração. Passe as notas relevantes do registro e o recorte exclusivo ao escritor. Para premissas ⚠️ confira a API instalada e os tipos, além da faixa de versão.
+Use `task-brief` do Superpowers para `### Task N` ou extraia à mão, inclusive `Task A1`. Grave `task-<id>-brief.md` com as restrições globais e `implementer-rules.md` com limites, TDD, critérios e filtros de `testes-direcionados` para o risco da tarefa, evidências válidas anteriores e provas pendentes, registro de vermelho/verde e conclusão quando aplicável, Biome só nos arquivos tocados e suportados, nenhum segredo, dependência nova, commit, push, deploy ou migração. Passe as notas relevantes do registro e o recorte exclusivo ao escritor. Para premissas ⚠️ confira a API instalada e os tipos, além da faixa de versão.
 
 O orquestrador salva a resposta do implementador em `<id>-r1-relatorio.md`. Mantenha os resultados dos testes separados do pedido. Para cada revisão gere `revisao-independente-<id ou final>-r1.md`. Use a estrutura abaixo preenchida, sem conclusões do autor ou de outro revisor.
 
@@ -53,7 +53,7 @@ Registre o que foi feito, a causa da interrupção e o próximo passo. Retome o 
 
 ## Verificação final
 
-Use `verification-before-completion` e nível 3 de `testes-direcionados` no fechamento de etapa. Rode `pnpm typecheck`, `pnpm lint`, `pnpm test` e, quando aplicáveis, integração e E2E. Em pendência isolada use o nível pertinente. Registre bloqueios. Compare com os testes iniciais. Confira “Pronto quando” item por item e repita as verificações afetadas por correções, sem enfraquecer as asserções.
+Use `verification-before-completion` e nível 3 de `testes-direcionados` no fechamento de etapa. Confira a cobertura acumulada da etapa e complete as provas obrigatórias ainda sem evidência válida na árvore final. Em pendência isolada use o nível pertinente. Registre bloqueios. Compare com os testes iniciais. Confira “Pronto quando” item por item e repita as verificações afetadas por correções, sem enfraquecer as asserções.
 
 ## Fechamento
 
