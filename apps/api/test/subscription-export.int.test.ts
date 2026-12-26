@@ -406,7 +406,8 @@ describe("pedido do dono (RF37.CA03)", () => {
     const expected = new Set(await versionsInSql(c.tenantId));
     expect(all.filter((v) => !expected.delete(v))).toEqual([]);
     expect(expected.size).toBe(0);
-  }, 120_000);
+    // Sozinho leva cerca de 50 s; junto da suíte inteira da API, mais de 2 minutos.
+  }, 300_000);
 
   it("alteração depois do pedido não entra: valores, datas, lixeira, versões e lançamento novo", async () => {
     const c = await company();
