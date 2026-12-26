@@ -134,6 +134,7 @@ import { createVerifySignupCode } from "./modules/signup/verify-signup-code";
 import { createCloseAccount } from "./modules/subscription/close-account";
 import { createFullExport, createProcessAccount } from "./modules/subscription/full-export";
 import { createPurgeFiles } from "./modules/subscription/purge-files";
+import { createWakeBilling } from "./modules/subscription/queues";
 import { createBillingService } from "./modules/subscription/reconcile";
 
 /** Sem provedor selecionado, nenhuma venda ou comunicação externa em produção. */
@@ -304,6 +305,7 @@ function composeAuth(
       },
       notify: async () => undefined,
     }).registerCommandIn,
+    wakeBilling: createWakeBilling({ queue, logger }),
     queries: createWhatsappQueryStore(appDb),
     quotaFor: createQueriesQuotaFor(createTenantLimitsStore(appDb)),
     newId: uuidv7,

@@ -60,6 +60,7 @@ import {
   createRequestRecoveryLink,
 } from "../../src/modules/recovery/recover-password";
 import { createFullExport } from "../../src/modules/subscription/full-export";
+import { createWakeBilling } from "../../src/modules/subscription/queues";
 import { createBillingService } from "../../src/modules/subscription/reconcile";
 
 export const ORIGIN = "http://localhost:3000";
@@ -256,6 +257,7 @@ export async function startAuthHarness(
       },
       notify: async () => undefined,
     }).registerCommandIn,
+    wakeBilling: createWakeBilling({ queue: fakeQueue, logger: jobLogger }),
     queries: createWhatsappQueryStore(panel.appDb),
     quotaFor: createQueriesQuotaFor(createTenantLimitsStore(panel.appDb)),
     newId: uuidv7,

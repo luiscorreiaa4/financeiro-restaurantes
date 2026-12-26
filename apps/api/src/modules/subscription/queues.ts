@@ -1,3 +1,4 @@
+import type { JobQueue } from "@app/core";
 import { z } from "zod";
 import type { JobLogger } from "../../infra/logger";
 
@@ -28,6 +29,25 @@ export const packageJobSchema = z.strictObject({
 
 /** O manifesto do encerramento: só ids. */
 export const purgeJobSchema = z.strictObject({ tenantId: z.uuid(), generation: z.uuid() });
+
+/**
+ * Leva ao worker o comando que o dono acabou de gravar. A chave é o comando, não a empresa: a fila
+ * descarta a chave de um job em andamento, e ele pode ter lido a conta antes deste comando. Dois
+ * jobs da mesma empresa são seguros, porque tudo relê sob a trava. Se a fila falhar, a varredura
+ * diária retoma.
+ */
+export function createWakeBilling(deps: { queue: JobQueue; logger: JobLogger }) {
+  return async (tenantId: string, commandId: string): Promise<void> => {
+    try {
+      await deps.queue.enqueue(SUBSCRIPTION_QUEUE, { tenantId }, { singletonKey: commandId });
+    } catch {
+      deps.logger.warn(
+        { code: "subscription_wake_failed", tenantId },
+        "Comando da assinatura espera a varredura",
+      );
+    }
+  };
+}
 
 export async function runSubscriptionJob(
   input: unknown,

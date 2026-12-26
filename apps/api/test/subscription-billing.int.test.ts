@@ -28,6 +28,7 @@ import { createLogger } from "../src/infra/logger";
 import { createPgBossQueue } from "../src/infra/pg-boss-queue";
 import { createQueriesQuotaFor } from "../src/modules/internal/effective-limits-for";
 import type { BillingEvent, BillingGateway } from "../src/modules/subscription/billing-gateway";
+import { createWakeBilling } from "../src/modules/subscription/queues";
 import { createBillingService } from "../src/modules/subscription/reconcile";
 import { seedTrial } from "./support/auth-harness";
 
@@ -1573,4 +1574,71 @@ it("quem perde a elegibilidade de fundador depois de contratar continua sendo co
   expect(await service.applyBillingEvent(c.contract(1))).toBe("applied");
   await q("update subscriptions set founder_eligible=false where tenant_id=$1", a.tenantId);
   expect(await service.applyBillingEvent(c.invoice(2))).toBe("applied");
+});
+
+it("o comando do dono acorda a fila depois do commit, mesmo com a empresa em processamento", async () => {
+  const { startSubscriptionWorker } = await import("../src/infra/subscription-worker");
+  const a = await scenario();
+  // Vencida no relógio do teste, para a varredura da partida alcançar a empresa.
+  await q("update subscriptions set reconcile_at='2026-01-02' where tenant_id=$1", a.tenantId);
+  const onError = (error: Error) => {
+    throw error;
+  };
+  const logger = createLogger("silent");
+  const queue = await createPgBossQueue(db.urls.admin, onError);
+  const wake = createWakeBilling({ queue, logger });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const runs: string[] = [];
+  const submitted: string[] = [];
+  const service = a.service({
+    ...a.gateway,
+    submit: async (command) => {
+      submitted.push(command.commandId);
+      return a.gateway.submit(command);
+    },
+  });
+  const worker = await startSubscriptionWorker({
+    connectionString: db.urls.admin,
+    logger,
+    clock: a.clock,
+    onError,
+    pollingIntervalSeconds: 0.5,
+    ...idlePackages,
+    processAccount: async (id) => {
+      if (id !== a.tenantId) return;
+      runs.push(id);
+      // A varredura da partida pega a empresa antes do comando e ainda não terminou.
+      if (runs.length === 1) return held;
+      await service.reconcileAccount(id);
+      await service.dispatchEffects(id);
+    },
+  });
+  try {
+    await expect.poll(() => runs.length, { timeout: 15000 }).toBe(1);
+    const c = await a.change();
+    await wake(a.tenantId, c.commandId);
+    release();
+    await expect.poll(() => submitted, { timeout: 15000 }).toEqual([c.commandId]);
+  } finally {
+    release();
+    await worker.stop();
+    await queue.stop();
+  }
+});
+it("fila fora do ar não derruba o comando já gravado: avisa, e a varredura retoma", async () => {
+  const lines: string[] = [];
+  const wake = createWakeBilling({
+    queue: {
+      enqueue: async () => {
+        throw new Error("conteúdo-privado");
+      },
+    },
+    logger: createLogger("warn", { write: (line) => lines.push(line) }),
+  });
+  await expect(wake(uuidv7(), uuidv7())).resolves.toBeUndefined();
+  expect(lines.join("")).toContain("subscription_wake_failed");
+  expect(lines.join("")).not.toContain("conteúdo-privado");
 });

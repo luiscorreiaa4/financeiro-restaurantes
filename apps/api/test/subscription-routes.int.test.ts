@@ -59,6 +59,10 @@ const catalog: PlanCatalog = {
 let h: AuthHarness;
 let app: ReturnType<typeof buildApp>;
 let incomplete: ReturnType<typeof buildApp>;
+/** Avisos ao worker, com a prova de que o comando já estava gravado (fora da transação). */
+const woken: { tenantId: string; commandId: string; stored: boolean }[] = [];
+const commandStored = async (id: string) =>
+  (await q("select 1 from subscription_commands where id=$1", id)).rows.length === 1;
 
 beforeAll(async () => {
   h = await startAuthHarness(catalog);
@@ -94,6 +98,9 @@ beforeAll(async () => {
             },
             notify: async () => undefined,
           }).registerCommandIn,
+          wakeBilling: async (tenantId, commandId) => {
+            woken.push({ tenantId, commandId, stored: await commandStored(commandId) });
+          },
           queries: createWhatsappQueryStore(appDb),
           quotaFor: createQueriesQuotaFor(createTenantLimitsStore(appDb)),
           newId: uuidv7,
@@ -111,6 +118,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  woken.length = 0;
   await h.reset();
 });
 
@@ -491,6 +499,9 @@ describe("cotação e troca de plano", () => {
 
     const body = changeBody(quoted);
     const first = await result(await patch(who, body), 202);
+    // O worker é avisado já com o comando gravado, sem esperar a varredura da meia-noite.
+    const wake = { tenantId: who.tenantId, commandId: first.commandId, stored: true };
+    expect(woken).toEqual([wake]);
     expect(first).toMatchObject({ status: "pending", nextAction: null });
     expect(first.subscription).toMatchObject({
       mode: "full",
@@ -514,6 +525,11 @@ describe("cotação e troca de plano", () => {
     const next = await quoteFor(who);
     failure(await patch(who, changeBody(next)), 409, "command_pending");
     expect(await counts(who.tenantId)).toEqual({ commands: 1, submits: 1 });
+    // O reenvio pendente avisa de novo (o primeiro aviso pode ter falhado); a recusa, não.
+    expect(woken).toEqual([wake, wake, wake, wake]);
+    await q("update subscription_commands set status='applied' where id=$1", first.commandId);
+    await result(await patch(who, body), 200);
+    expect(woken).toHaveLength(4);
   });
 
   it("a mesma chave de outro autor ou de outra empresa não alcança o comando", async () => {

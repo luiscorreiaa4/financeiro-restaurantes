@@ -102,6 +102,8 @@ export type SubscriptionServiceDeps = OwnerAccessDeps & {
   readonly planCatalog?: PlanCatalog;
   /** Efeito comercial local e fila de cobrança, na transação do comando (B2). */
   readonly registerCommandIn: ReturnType<typeof createBillingService>["registerCommandIn"];
+  /** Depois do commit, entrega o comando ao worker sem esperar a varredura. Nunca lança. */
+  readonly wakeBilling: (tenantId: string, commandId: string) => Promise<void>;
   readonly queries: Pick<WhatsappQueryStore, "countCharged">;
   readonly quotaFor: (tenantId: string) => Promise<number>;
   readonly newId: () => string;
@@ -516,11 +518,15 @@ export function createSubscriptionService(deps: SubscriptionServiceDeps) {
       const consumption = await consumptionOf(caller.tenantId);
       const attempt = () => asOwner(caller, (tx) => runCommand(tx, caller, body, consumption));
       // Quem perde a corrida pela chave relê o comando vencedor, fora da transação desfeita.
-      return attempt().catch((error: unknown) => {
+      const outcome = await attempt().catch((error: unknown) => {
         const pg = pgError(error);
         if (pg?.code !== "23505" || pg.constraint !== REQUEST_KEY_INDEX) throw error;
         return attempt();
       });
+      // O reenvio da mesma tentativa também acorda a fila: o primeiro aviso pode ter falhado.
+      if (outcome.result.status === "pending")
+        await deps.wakeBilling(caller.tenantId, outcome.result.commandId);
+      return outcome;
     },
 
     quote(caller: SubscriptionCaller, body: QuoteRequest): Promise<QuoteResponse> {
