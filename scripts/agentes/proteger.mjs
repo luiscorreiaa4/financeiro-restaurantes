@@ -41,11 +41,10 @@ function unsafeGit(command) {
 function check(payload) {
   const { command, files } = toolCall(payload);
   const envFile = /(?:^|[\s/\\'"=:(])\.env(?!\.example(?:$|[\s'";|&)]))(?=$|[.\s:'";|&)*])/i;
-  if (
-    files.some(protectedPath) ||
-    envFile.test(command) ||
-    /\bpnpm(?:\.cmd)?\s+(?:run\s+)?db:migrate\b/i.test(command)
-  ) {
+  if (/\bpnpm(?:\.cmd)?\s+(?:run\s+)?db:migrate\b/i.test(command)) {
+    return "A migration no banco de desenvolvimento é do Luís: deixe o comando como pendência. Se ele só aparece num texto, grave o arquivo com a ferramenta de edição, não pelo terminal.";
+  }
+  if (files.some(protectedPath) || envFile.test(command)) {
     return "Arquivo de ambiente protegido. Use apenas o exemplo público ou dados sintéticos.";
   }
   if (unsafeGit(command)) {

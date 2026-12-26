@@ -111,6 +111,7 @@ No Claude Code e no Antigravity estas regras carregam sozinhas. **No Codex, leia
 | `apps/api/src/modules/**` | `pergunta-pendente.md` |
 | `apps/api/src/infra/**`, `apps/api/src/jobs/**`, `apps/api/src/modules/inbound/**`, `apps/api/src/worker.ts` | `pg-boss.md` |
 | `apps/api/src/dev/**` | `apps/api/src/dev/CLAUDE.md` |
+| `apps/api/src/modules/subscription/**`, `packages/core/src/subscription/**` | `cobranca-assinatura.md` |
 | `packages/core/src/**` | `sensivel-falha-fechado.md` |
 | `packages/db/src/**` | `escrita-idempotente.md`, `sensivel-falha-fechado.md` |
 | `packages/db/schema/**` | `escrita-idempotente.md`, `tabela-nova.md` |
