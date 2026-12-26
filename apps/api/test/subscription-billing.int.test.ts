@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { effectiveAccount, NO_OVERRIDES, PLAN_CATALOG, type PlanCatalog } from "@app/core";
+import {
+  effectiveAccount,
+  NO_OVERRIDES,
+  type PaidPlan,
+  PLAN_CATALOG,
+  type PlanCatalog,
+} from "@app/core";
 import {
   assertWritableIn,
   createDatabase,
@@ -120,11 +126,11 @@ async function scenario() {
     events: () => script,
   });
   const notifications = new Set<string>();
-  const service = (adapter: BillingGateway = gateway) =>
+  const service = (adapter: BillingGateway = gateway, planCatalog: PlanCatalog = catalog) =>
     createBillingService({
       appDb: app(),
       clock,
-      catalog,
+      catalog: planCatalog,
       gateway: adapter,
       logger: createLogger("silent"),
       notify: async (notice) => {
@@ -140,8 +146,9 @@ async function scenario() {
       )
     ).rows[0];
   async function change(
-    plan: "essential" | "professional" = "essential",
+    plan: PaidPlan = "essential",
     effectiveOn = instant.slice(0, 10),
+    registrar = processor,
   ) {
     const { version } = await state();
     const commandId = uuidv7(),
@@ -171,7 +178,7 @@ async function scenario() {
         clientRequestId: randomUUID(),
         quoteId,
       });
-      await processor.registerCommandIn(tx, tenantId, commandId);
+      await registrar.registerCommandIn(tx, tenantId, commandId);
     });
     const { subscription_ref: subscriptionRef } = await state();
     const base = (sequence: number) => ({
@@ -402,10 +409,10 @@ it("cancelamento prevalece sobre pagamento tardio e reversão preserva obrigaç�
   );
   expect(await processor.applyBillingEvent(reverse)).toBe("applied");
   expect(await a.state()).toMatchObject({ status: "read_only", restriction_reason: "overdue" });
-  const stale = { ...upgrade.payment(8), invoiceRef: "invoice-2" };
-  expect(await processor.applyBillingEvent({ ...stale, amountCents: 1 })).toBe("conflict");
-  expect(await processor.applyBillingEvent(stale)).toBe("superseded");
-  expect(await processor.applyBillingEvent(stale)).toBe("duplicate");
+  const failed = { ...upgrade.payment(8, "paymentFailed"), invoiceRef: "invoice-2" };
+  expect(await processor.applyBillingEvent({ ...failed, amountCents: 1 })).toBe("conflict");
+  expect(await processor.applyBillingEvent(failed)).toBe("superseded");
+  expect(await processor.applyBillingEvent(failed)).toBe("duplicate");
   expect(await a.state()).toMatchObject({ status: "read_only", last_sequence: 8 });
   const regularize = await action("regularize");
   expect(
@@ -664,10 +671,12 @@ it("extensão libera só o teste, inclusive antes da próxima varredura", async 
 });
 
 type Scenario = Awaited<ReturnType<typeof scenario>>;
-async function cancellationCommand(
+const cancellationCommand = (a: Scenario, action: "cancel" | "reverse", cancellationId: string) =>
+  billingCommand(a, action, { cancellationId });
+async function billingCommand(
   a: Scenario,
-  action: "cancel" | "reverse",
-  cancellationId: string,
+  action: "cancel" | "reverse" | "regularize",
+  target: { cancellationId: string } | { invoiceId: string },
 ) {
   const { tenantId, userId } = a;
   const id = uuidv7();
@@ -679,7 +688,7 @@ async function cancellationCommand(
       tenantId,
       userId,
       action,
-      cancellationId,
+      ...target,
       expectedVersion: version,
       clientRequestId: randomUUID(),
     });
@@ -1370,3 +1379,198 @@ it.each([
     expect(await invoices()).toEqual([{ ...rows[0], status: "paid" }]);
   },
 );
+
+// A dívida atravessa a reversão (RF37.Obs5), então a quitação dela também atravessa (RF37.R3).
+it.each(["cobrança original", "regularização pedida antes do cancelamento"] as const)(
+  "pagamento confirmado depois da reversão quita a fatura anterior e reabre: %s",
+  async (source) => {
+    const a = await scenario(),
+      c = await confirmed(a, 1),
+      generation = uuidv7();
+    const apply = a.processor.applyBillingEvent;
+    const invoices = async () =>
+      (await q("select status from subscription_invoices where tenant_id=$1", a.tenantId)).rows;
+    expect(await apply(c.invoice(2))).toBe("applied");
+    let commandId = c.commandId;
+    if (source !== "cobrança original") {
+      const [invoice] = (
+        await q("select id from subscription_invoices where tenant_id=$1", a.tenantId)
+      ).rows;
+      commandId = await billingCommand(a, "regularize", { invoiceId: invoice.id });
+    }
+    await cancellationCommand(a, "cancel", generation);
+    a.advance("2026-02-02T12:00:00Z");
+    const reverse = await cancellationCommand(a, "reverse", generation);
+    expect(
+      await apply({
+        ...c.base(3),
+        kind: "reverseConfirmed",
+        commandId: reverse,
+        cancellationId: generation,
+      }),
+    ).toBe("applied");
+    expect(await a.state()).toMatchObject({ status: "read_only", restriction_reason: "overdue" });
+    expect(await apply({ ...c.payment(4), commandId, amountCents: 1 })).toBe("conflict");
+    expect(await apply({ ...c.payment(4), commandId })).toBe("applied");
+    expect(await apply({ ...c.payment(4), commandId })).toBe("duplicate");
+    expect(await invoices()).toEqual([{ status: "paid" }]);
+    expect(await a.state()).toMatchObject({ status: "active", last_sequence: 4 });
+  },
+);
+
+/** Catálogo publicado depois da contratação, com outro preço. */
+const repriced = (): PlanCatalog => {
+  const prices = { monthly: { firstUnitCents: 15000, additionalUnitCents: 9000 } };
+  return {
+    ...catalog,
+    version: "synthetic-2",
+    plans: {
+      ...catalog.plans,
+      essential: { ...terms, prices },
+      professional: { ...terms, rank: 2, queriesPerMonth: 1000, prices },
+    },
+  };
+};
+it("catálogo novo não recusa a renovação nem o pagamento de quem já contratou", async () => {
+  const a = await scenario(),
+    c = await confirmed(a, 1);
+  a.advance("2026-02-19T12:00:00Z");
+  const { applyBillingEvent: apply } = a.service(a.gateway, repriced());
+  const renewal = {
+    ...c.invoice(2),
+    invoiceRef: "renew",
+    issuedOn: "2026-02-19",
+    dueOn: "2026-02-20",
+    nextBillingOn: "2026-03-19",
+  };
+  // O valor é o aceito na contratação, não o do catálogo de hoje.
+  expect(await apply({ ...renewal, amountCents: 15000 })).toBe("conflict");
+  expect(await apply(renewal)).toBe("applied");
+  a.advance("2026-02-28T12:00:00Z");
+  await a.service(a.gateway, repriced()).reconcileAccount(a.tenantId);
+  expect((await a.state()).status).toBe("read_only");
+  expect(await apply({ ...c.payment(3), invoiceRef: "renew" })).toBe("applied");
+  expect(await a.state()).toMatchObject({ status: "active", next_billing_on: "2026-03-19" });
+});
+it("catálogo novo entre o pedido e a confirmação mantém a contratação aceita, sem aceitar pedido novo", async () => {
+  const a = await scenario();
+  const c = await a.change();
+  const current = a.service(a.gateway, repriced());
+  await current.dispatchEffects(a.tenantId);
+  expect(await current.applyBillingEvent(c.contract(1))).toBe("applied");
+  expect(await a.state()).toMatchObject({ status: "active", plan: "essential" });
+  // Um pedido novo com a cotação do catálogo antigo continua recusado.
+  const upgrade = await a.change("professional", undefined, current).catch((e: Error) => e.message);
+  expect(upgrade).toBe("invalid_quote");
+});
+it.each([
+  ["cabe", "essential"],
+  ["não cabe mais", "professional"],
+] as const)(
+  "redução agendada antes do catálogo novo é decidida na virada: %s",
+  async (fit, plan) => {
+    const a = await scenario();
+    await confirmed(a, 1, "professional");
+    await confirmed(a, 2, "essential", true);
+    if (fit !== "cabe")
+      await q("insert into units(id,tenant_id,name) values($1,$2,'Loja')", uuidv7(), a.tenantId);
+    a.advance("2026-02-19T12:00:00Z");
+    await a.service(a.gateway, repriced()).reconcileAccount(a.tenantId);
+    expect(await a.state()).toMatchObject({ plan, scheduled_change: null });
+  },
+);
+// A renovação pode ser emitida entre o pedido e a confirmação da redução. O ciclo já cobrado
+// continua com os direitos dele, e a redução espera a próxima virada (RF37, Alteração).
+it.each([
+  ["antes da virada", "2026-02-10T12:00:00Z", catalog],
+  ["no dia da virada", "2026-02-19T12:00:00Z", catalog],
+  ["no dia da virada, com catálogo novo", "2026-02-19T12:00:00Z", repriced()],
+  ["depois da virada atrasada", "2026-02-22T12:00:00Z", catalog],
+] as const)(
+  "redução pedida %s e confirmada depois da renovação vale no ciclo seguinte",
+  async (_when, askedAt, published) => {
+    const a = await scenario(),
+      p = await confirmed(a, 1, "professional");
+    a.advance(askedAt);
+    const reduction = await a.change("essential", "2026-02-19");
+    a.advance("2026-02-22T13:00:00Z");
+    const { applyBillingEvent: apply, reconcileAccount } = a.service(a.gateway, published);
+    expect(
+      await apply({
+        ...p.invoice(2),
+        occurredAt: a.clock.now().toISOString(),
+        issuedOn: "2026-02-19",
+        dueOn: "2026-02-25",
+        nextBillingOn: "2026-03-19",
+      }),
+    ).toBe("applied");
+    const confirmation = {
+      ...reduction.contract(3, "2026-03-19"),
+      occurredAt: a.clock.now().toISOString(),
+    };
+    expect(await apply(confirmation)).toBe("applied");
+    expect(await apply(confirmation)).toBe("duplicate");
+    expect(await a.state()).toMatchObject({
+      plan: "professional",
+      next_billing_on: "2026-03-19",
+      scheduled_change: { effectiveOn: "2026-03-19" },
+    });
+    a.advance("2026-03-18T12:00:00Z");
+    await reconcileAccount(a.tenantId);
+    expect((await a.state()).plan).toBe("professional");
+    a.advance("2026-03-19T12:00:00Z");
+    await reconcileAccount(a.tenantId);
+    expect(await a.state()).toMatchObject({ plan: "essential", scheduled_change: null });
+    // A primeira cobrança do plano reduzido abre o ciclo dele.
+    expect(
+      await apply({
+        ...reduction.invoice(4),
+        occurredAt: a.clock.now().toISOString(),
+        invoiceRef: "reduced",
+        issuedOn: "2026-03-19",
+        dueOn: "2026-03-25",
+        nextBillingOn: "2026-04-19",
+      }),
+    ).toBe("applied");
+    expect((await a.state()).next_billing_on).toBe("2026-04-19");
+  },
+);
+it.each([
+  ["com a renovação no meio", true],
+  ["sem renovação", false],
+] as const)("elevação pedida no dia da virada continua imediata: %s", async (_when, renewed) => {
+  const a = await scenario(),
+    c = await confirmed(a, 1);
+  a.advance("2026-02-19T12:00:00Z");
+  const upgrade = await a.change("professional");
+  const apply = a.processor.applyBillingEvent;
+  if (renewed)
+    expect(
+      await apply({
+        ...c.invoice(2),
+        occurredAt: a.clock.now().toISOString(),
+        issuedOn: "2026-02-19",
+        dueOn: "2026-02-25",
+        nextBillingOn: "2026-03-19",
+      }),
+    ).toBe("applied");
+  expect(await apply(upgrade.contract(renewed ? 3 : 2, "2026-03-19"))).toBe("applied");
+  expect(await a.state()).toMatchObject({
+    plan: "professional",
+    next_billing_on: "2026-03-19",
+    scheduled_change: null,
+  });
+});
+it("quem perde a elegibilidade de fundador depois de contratar continua sendo cobrado", async () => {
+  const a = await scenario();
+  const founder: PlanCatalog = {
+    ...catalog,
+    plans: { ...catalog.plans, founder: terms },
+  };
+  await q("update subscriptions set founder_eligible=true where tenant_id=$1", a.tenantId);
+  const service = a.service(a.gateway, founder);
+  const c = await a.change("founder", undefined, service);
+  expect(await service.applyBillingEvent(c.contract(1))).toBe("applied");
+  await q("update subscriptions set founder_eligible=false where tenant_id=$1", a.tenantId);
+  expect(await service.applyBillingEvent(c.invoice(2))).toBe("applied");
+});

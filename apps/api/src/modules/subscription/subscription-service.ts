@@ -59,10 +59,10 @@ import {
 import { DrizzleQueryError } from "drizzle-orm";
 import { z } from "zod";
 import { currentQuotaMonth } from "../queries/quota-month";
+import { QUOTE_TTL_MS } from "./billing-gateway";
 import type { createBillingService } from "./reconcile";
 
 /** Validade da cotação (Spec §7). */
-const QUOTE_TTL_MS = 15 * 60_000;
 const REQUEST_KEY_INDEX = "subscription_commands_request_unique";
 
 /** Recusa com o corpo exato do contrato da C1. */

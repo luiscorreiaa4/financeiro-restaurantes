@@ -101,8 +101,9 @@ function ranked(plan: PlanTerms | undefined): plan is RankedPlan {
   );
 }
 
+type PlanChange = Pick<QuoteInput, "contractedUnits" | "current">;
 function directionFor(
-  input: QuoteInput,
+  input: PlanChange,
   target: RankedPlan,
   catalog: PlanCatalog,
 ): PlanDirection | null {
@@ -120,6 +121,15 @@ function directionFor(
   if (rights.some(([next, previous]) => next < previous)) return "downgrade";
   if (rights.some(([next, previous]) => next > previous)) return "upgrade";
   return "equivalent";
+}
+
+/** Direitos do destino contra os do contrato vigente, sem preço nem uso. Nulo: catálogo incompleto. */
+export function planDirection(
+  change: PlanChange & Pick<QuoteInput, "plan">,
+  catalog: PlanCatalog,
+): PlanDirection | null {
+  const target = catalog.plans[change.plan];
+  return ranked(target) ? directionFor(change, target, catalog) : null;
 }
 
 /** RF37. Uma cotação pode indicar excedentes. Ela não autoriza a troca nem a cobrança. */

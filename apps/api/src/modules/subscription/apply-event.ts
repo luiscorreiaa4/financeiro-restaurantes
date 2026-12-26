@@ -1,5 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
-import { type AccountSnapshot, daysBefore, effectiveAccount, quotePlan } from "@app/core";
+import {
+  type AccountSnapshot,
+  daysBefore,
+  effectiveAccount,
+  type PaidPlan,
+  planDirection,
+  planExcess,
+  quotePlan,
+} from "@app/core";
 import {
   AccountAccessError,
   subscriptionCommands as commands,
@@ -24,6 +32,7 @@ import {
   type BillingEvent,
   billingEventSchema,
   businessDay,
+  QUOTE_TTL_MS,
 } from "./billing-gateway";
 
 export type EventOutcome = "applied" | "superseded" | "duplicate" | "gap" | "invalid" | "conflict";
@@ -49,13 +58,12 @@ export async function commandIn(tx: Transaction, tenantId: string, id: string) {
   return row;
 }
 export { usageIn } from "@app/db";
-export async function offerIn(
-  tx: Transaction,
-  s: Subscription,
-  command: Command,
-  snapshot: AccountSnapshot,
-  deps: BillingDeps,
-) {
+
+/**
+ * Termos aceitos no pedido (valor, plano, ciclo, unidades e vigência). Valem até o fim do contrato:
+ * um catálogo publicado depois não muda a obrigação de quem já contratou.
+ */
+async function acceptedQuote(tx: Transaction, s: Subscription, command: Command) {
   if (!command.quoteId) return null;
   const [quote] = await tx
     .select()
@@ -67,12 +75,33 @@ export async function offerIn(
         eq(quotes.userId, command.userId),
       ),
     );
-  if (
-    !quote ||
-    quote.version !== command.expectedVersion ||
-    quote.catalogVersion !== deps.catalog.version
-  )
-    return null;
+  return quote?.version === command.expectedVersion ? quote : null;
+}
+/** Uso contra as unidades aceitas e os tetos de hoje do plano. Teto não definido (P03) não restringe. */
+async function acceptedExcess(
+  tx: Transaction,
+  quote: typeof quotes.$inferSelect,
+  deps: BillingDeps,
+) {
+  const usage = await usageIn(tx, quote.tenantId);
+  const { maxUnits, maxUsers } = deps.catalog.plans[quote.plan as PaidPlan];
+  const { excessUnits, excessUsers } = planExcess(usage, {
+    contractedUnits: quote.contractedUnits,
+    maxUnits: maxUnits ?? quote.contractedUnits,
+    maxUsers: maxUsers ?? usage.countedUsers,
+  });
+  return excessUnits > 0 || excessUsers > 0;
+}
+/** Só no registro do pedido: a cotação precisa ser a do catálogo e do uso de agora. */
+export async function offerIn(
+  tx: Transaction,
+  s: Subscription,
+  command: Command,
+  snapshot: AccountSnapshot,
+  deps: BillingDeps,
+) {
+  const quote = await acceptedQuote(tx, s, command);
+  if (quote?.catalogVersion !== deps.catalog.version) return null;
   const selection = z
     .strictObject({
       plan: z.enum(["essential", "professional", "founder"]),
@@ -229,21 +258,43 @@ export async function settleScheduled(
   const cmd = await commandIn(tx, s.tenantId, change.commandId);
   if (cmd?.status !== "applied" || change.effectiveOn !== s.nextBillingOn)
     throw new Error("invalid_scheduled_change");
-  const offer = await offerIn(tx, s, cmd, snapshot, deps);
-  if (offer?.direction !== "downgrade" || offer.quote.effectiveOn !== change.effectiveOn)
-    throw new Error("invalid_scheduled_quote");
-  if (offer.excessUnits || offer.excessUsers) {
+  const quote = await acceptedQuote(tx, s, cmd);
+  if (!quote || quote.effectiveOn > change.effectiveOn) throw new Error("invalid_scheduled_quote");
+  if (await acceptedExcess(tx, quote, deps)) {
     await tx
       .update(subscriptions)
       .set({ scheduledChange: null })
       .where(eq(subscriptions.tenantId, s.tenantId));
     await discardScheduled(tx, s.tenantId, cmd.id, "capacity_exceeded", now);
     await remindOwners(tx, s.tenantId, cmd.id, "capacity_exceeded", now);
-  } else await activate(tx, offer.quote, change.nextBillingOn);
+  } else await activate(tx, quote, change.nextBillingOn);
   await tx
     .update(subscriptions)
     .set({ version: incrementVersion })
     .where(eq(subscriptions.tenantId, s.tenantId));
+}
+
+/**
+ * O registro só aceita vigência na virada do ciclo (redução) ou no dia da cotação (as demais). No dia
+ * da própria virada as duas coincidem, e decide a comparação de direitos. Nulo: não dá para saber.
+ */
+function isReduction(
+  quote: typeof quotes.$inferSelect,
+  snapshot: AccountSnapshot,
+  deps: BillingDeps,
+): boolean | null {
+  if (snapshot.billing.kind !== "contract") return false;
+  const quotedOn = businessDay(new Date(quote.expiresAt.getTime() - QUOTE_TTL_MS));
+  if (quote.effectiveOn !== quotedOn) return true;
+  const direction = planDirection(
+    {
+      plan: quote.plan as PaidPlan,
+      contractedUnits: quote.contractedUnits,
+      current: snapshot.billing,
+    },
+    deps.catalog,
+  );
+  return direction === null ? null : direction === "downgrade";
 }
 
 async function confirmPlan(
@@ -256,9 +307,8 @@ async function confirmPlan(
   deps: BillingDeps,
   superseded: boolean,
 ): Promise<boolean | "superseded"> {
-  const offer = await offerIn(tx, s, cmd, snapshot, deps);
-  if (!offer) return false;
-  const { quote } = offer;
+  const quote = await acceptedQuote(tx, s, cmd);
+  if (!quote) return false;
   if (
     event.plan !== quote.plan ||
     event.billingCycle !== quote.billingCycle ||
@@ -268,20 +318,26 @@ async function confirmPlan(
     return false;
   if (superseded && cmd.status === "failed") return "superseded";
   if (cmd.status !== "pending" || s.cancellationId || s.scheduledChange) return false;
-  if (offer.direction === "downgrade") {
-    if (quote.effectiveOn !== s.nextBillingOn) return false;
+  const reduction = isReduction(quote, snapshot, deps);
+  if (reduction === null) return false;
+  if (reduction) {
+    // Uma renovação emitida entre o pedido e a confirmação já cobrou o ciclo: a redução passa para
+    // a virada seguinte (RF37, Alteração).
+    const turn = s.nextBillingOn;
+    if (!turn || quote.effectiveOn > turn) return false;
+    const nextTurnKnown = event.nextBillingOn > turn;
     await tx
       .update(subscriptions)
       .set({
         scheduledChange: {
           commandId: cmd.id,
-          effectiveOn: quote.effectiveOn,
-          nextBillingOn: event.nextBillingOn,
+          effectiveOn: turn,
+          nextBillingOn: nextTurnKnown ? event.nextBillingOn : turn,
         },
       })
       .where(eq(subscriptions.tenantId, s.tenantId));
   } else {
-    if (offer.excessUsers || offer.excessUnits || quote.effectiveOn > businessDay(now))
+    if (quote.effectiveOn > businessDay(now) || (await acceptedExcess(tx, quote, deps)))
       return false;
     await activate(tx, quote, event.nextBillingOn);
   }
@@ -427,12 +483,8 @@ async function applyFact(
       event.issuedOn > businessDay(new Date(event.occurredAt))
     )
       return false;
-    const offer = await offerIn(tx, s, cmd, snapshot, deps);
-    if (
-      !offer ||
-      offer.totalCents !== event.amountCents ||
-      event.issuedOn < offer.quote.effectiveOn
-    )
+    const quote = await acceptedQuote(tx, s, cmd);
+    if (!quote || quote.totalCents !== event.amountCents || event.issuedOn < quote.effectiveOn)
       return false;
     if (cmd.status === "failed" && !superseded) {
       const [discarded] = await tx
@@ -459,7 +511,6 @@ async function applyFact(
       if (active !== cmd.id)
         return cmd.status === "applied" || cmd.status === "failed" ? "superseded" : false;
     } else if (snapshot.billing.kind !== "pending" || cmd.status !== "pending") return false;
-    const { quote } = offer;
     if (
       snapshot.billing.kind === "contract" &&
       (cmd.status !== "applied" ||
@@ -501,9 +552,12 @@ async function applyFact(
     return true;
   }
   if (invoice?.status !== "open" || invoice.amountCents !== event.amountCents) return false;
+  // A fatura aberta atravessa a reversão (RF37.Obs5), e a quitação dela também (RF37.R3). Só a
+  // falha de uma cobrança anterior fica sem efeito.
+  const outdated = event.kind === "paymentFailed" ? reversal : undefined;
   if (cmd.action === "regularize") {
     if (cmd.invoiceId !== invoice.id || (cmd.status !== "pending" && !superseded)) return false;
-    if (reversal) return "superseded";
+    if (outdated) return "superseded";
   } else {
     const [source] = await tx
       .select({ sequence: events.sequence })
@@ -516,7 +570,7 @@ async function applyFact(
         ),
       );
     if (!source) return false;
-    if (reversal && source.sequence < reversal.sequence) return "superseded";
+    if (outdated && source.sequence < outdated.sequence) return "superseded";
   }
   // Em cancelamento vigente a quitação vale para a dívida, sem reabrir acesso.
   if (event.kind === "paymentConfirmed") {

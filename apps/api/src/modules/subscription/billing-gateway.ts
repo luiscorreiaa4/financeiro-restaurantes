@@ -83,3 +83,5 @@ const calendar = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 export const businessDay = (date: Date) => calendar.format(date);
+/** Validade da cotação (Spec §7). */
+export const QUOTE_TTL_MS = 15 * 60_000;

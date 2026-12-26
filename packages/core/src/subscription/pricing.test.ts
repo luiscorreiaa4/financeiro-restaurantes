@@ -3,6 +3,7 @@ import {
   countPlanUsage,
   PLAN_CATALOG,
   type PlanCatalog,
+  planDirection,
   planExcess,
   type QuoteInput,
   quotePlan,
@@ -117,6 +118,24 @@ describe("cotação de assinatura do servidor (RF37)", () => {
         excessUsers: 1,
       },
     });
+  });
+
+  it("a direção compara só direitos: outro preço não muda, e catálogo incompleto não decide", () => {
+    const current = { plan: "professional", contractedUnits: 2 } as const;
+    const priceless = {
+      ...catalog,
+      plans: { ...catalog.plans, essential: { ...essential, prices: {} } },
+    };
+    for (const published of [catalog, priceless])
+      expect(planDirection({ plan: "essential", contractedUnits: 2, current }, published)).toBe(
+        "downgrade",
+      );
+    expect(planDirection({ plan: "professional", contractedUnits: 3, current }, catalog)).toBe(
+      "upgrade",
+    );
+    expect(
+      planDirection({ plan: "essential", contractedUnits: 2, current }, PLAN_CATALOG),
+    ).toBeNull();
   });
 
   it("mesmo no mesmo plano reduzir unidades é redução e aumentar é elevação", () => {
