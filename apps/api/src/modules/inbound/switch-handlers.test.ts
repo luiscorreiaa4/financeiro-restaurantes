@@ -1,19 +1,25 @@
-import type {
-  ChoiceDraft,
-  ChoiceStore,
-  ClaimedInboundMessage,
-  OutboundPurpose,
-  PendingQuestionRecord,
-  SenderMembership,
+import {
+  accessibleUnitIds,
+  availableChoices,
+  type ChoiceDraft,
+  type ChoiceStore,
+  type ClaimedInboundMessage,
+  choiceText,
+  type OutboundPurpose,
+  type PendingQuestionRecord,
+  type SenderMembership,
 } from "@app/core";
 import { describe, expect, it } from "vitest";
 import {
-  CHOICE_DISCARDED_TEXT,
   CHOICE_FAILED_TEXT,
   CHOICE_INVALID_TEXT,
+  CHOICE_SAVED_TEXT,
+  CHOICE_SUPERSEDED_TEXT,
   companySwitchedText,
   onlyOneCompanyText,
   onlyOneUnitText,
+  STALE_UNITS_TEXT,
+  unitSwitchedInText,
   unitSwitchedText,
 } from "./messages";
 import type { RouteContext } from "./route-inbound";
@@ -59,11 +65,9 @@ function setup(
     active?: SenderMembership[];
     applies?: boolean;
     /** Quantos envios seguidos falham antes de um funcionar. */
-    replyFailures?: number;
   } = {},
 ) {
   const sender = options.sender ?? membership();
-  let failures = options.replyFailures ?? 0;
   const sent: { text: string; purpose: OutboundPurpose }[] = [];
   const opened: Parameters<ChoiceStore["open"]>[0][] = [];
   const applied: Parameters<ChoiceStore["apply"]>[0][] = [];
@@ -71,6 +75,7 @@ function setup(
   const choices: ChoiceStore = {
     async open(input) {
       opened.push(input);
+      return true;
     },
     async apply(input) {
       applied.push(input);
@@ -83,24 +88,60 @@ function setup(
       async closePendingQuestion(_tenantId, id, status) {
         closed.push({ id, status });
       },
+      async closeUnsentQuestion(_tenantId, id) {
+        closed.push({ id, status: "cancelled" });
+        return true;
+      },
+      hasOutbound: async () => true,
     },
     clock: { now: () => NOW },
     newId: () => "q-new",
   });
   const context: RouteContext = {
+    account: {
+      tenantId: sender.tenantId,
+      refusal: null,
+      canRead: true,
+      committed: false,
+      noticePending: false,
+    },
+    refuse: async () => {},
+    revalidateRead: async () => true,
+    discardUnsentQuestion: async () => {},
+    choiceApplied: async () => false,
+    noticeDiscarded: async () => {},
+    mediaAllowed: async () => true,
+    aiAllowed: async () => true,
+    async placesNow(target) {
+      if (target === "tenant")
+        return [...new Map(this.activeMemberships.map((m) => [m.tenantId, m.tenantName]))].map(
+          ([id, label]) => ({ id, label }),
+        );
+      return sender.tenantUnits
+        .filter((u) => u.status === "active" && accessibleUnitIds(sender).includes(u.id))
+        .map((u) => ({ id: u.id, label: u.name }));
+    },
+    async replyChoices(_questionId, target, saved, intro) {
+      const options = availableChoices(saved, (await this.placesNow(target)) ?? []);
+      if (options.length === 0) return false;
+      sent.push({ text: `${intro ?? ""}${choiceText(target, options)}`, purpose: "question" });
+      return true;
+    },
     message: { id: "in-1", type: "text", text: "2" } as ClaimedInboundMessage,
     sender,
     defaultUnitId: null,
     tenantCount: (options.active ?? [sender]).length,
     citedUnitId: null,
     activeMemberships: options.active ?? [sender],
+    async conclude(text) {
+      await this.reply(text, "notice");
+    },
     async reply(text, purpose) {
-      if (failures > 0) {
-        failures -= 1;
-        throw new Error("envio falhou");
-      }
       sent.push({ text, purpose });
       return "out-1";
+    },
+    async replyChange(_operation, text) {
+      sent.push({ text, purpose: "notice" });
     },
     async ack() {},
   };
@@ -108,6 +149,7 @@ function setup(
 }
 
 const pendingChoice = (draft: ChoiceDraft | unknown, id = "q-1"): PendingQuestionRecord => ({
+  delivered: true,
   id,
   kind: "choice",
   inboundMessageId: "in-0",
@@ -206,7 +248,8 @@ describe("resposta à lista numerada", () => {
   it("o número escolhe a unidade e confirma, sem IA", async () => {
     const { handlers, context, sent, applied, closed } = setup();
     await handlers.answerChoice(context, pendingChoice(UNIT_DRAFT));
-    expect(closed).toEqual([{ id: "q-1", status: "answered" }]);
+    // Quem fecha a pergunta é a entrega do recibo, depois do envio (DE-26).
+    expect(closed).toEqual([]);
     expect(applied).toEqual([
       {
         tenantId: TENANT_A,
@@ -215,6 +258,17 @@ describe("resposta à lista numerada", () => {
         target: "unit",
         chosenId: "uB",
         now: NOW,
+        receipt: {
+          inboundMessageId: "in-1",
+          label: "Praia",
+          texts: {
+            chosen: unitSwitchedText("Praia"),
+            scoped: unitSwitchedInText("Praia", "Bistrô Centro"),
+            superseded: CHOICE_SUPERSEDED_TEXT,
+            saved: CHOICE_SAVED_TEXT,
+            fallback: STALE_UNITS_TEXT,
+          },
+        },
       },
     ]);
     expect(sent).toEqual([{ text: unitSwitchedText("Praia"), purpose: "notice" }]);
@@ -228,10 +282,23 @@ describe("resposta à lista numerada", () => {
         { n: 2, id: TENANT_B, label: "Bistrô Praia" },
       ],
     };
-    const { handlers, context, sent, applied } = setup();
+    const other = membership({
+      membershipId: "m-b",
+      tenantId: TENANT_B,
+      tenantName: "Bistrô Praia",
+    });
+    const { handlers, context, sent, applied } = setup({ active: [membership(), other] });
     await handlers.answerChoice(context, pendingChoice(draft));
     expect(applied[0]).toMatchObject({ target: "tenant", chosenId: TENANT_B });
     expect(sent[0]?.text).toBe(companySwitchedText("Bistrô Praia"));
+  });
+
+  it("lista que a pessoa não tinha recebido ao mandar o número não é aplicada", async () => {
+    // Outro consumidor a entregou depois da leitura do roteador: o envio existe, a leitura não.
+    const { handlers, context, applied, closed } = setup();
+    await handlers.answerChoice(context, { ...pendingChoice(UNIT_DRAFT), delivered: false });
+    expect(applied).toEqual([]);
+    expect(closed).toEqual([{ id: "q-1", status: "cancelled" }]);
   });
 
   it.each(["9", "0", "praia", "1 2"])(
@@ -256,19 +323,6 @@ describe("resposta à lista numerada", () => {
     expect(closed).toEqual([]);
   });
 
-  it('se o envio do "Pronto!" falha, a pergunta segue aberta e o job repetido aplica de novo e fecha (DE-26)', async () => {
-    const { handlers, context, sent, applied, closed } = setup({ replyFailures: 1 });
-    await expect(handlers.answerChoice(context, pendingChoice(UNIT_DRAFT))).rejects.toThrow(
-      "envio falhou",
-    );
-    expect(closed).toEqual([]);
-
-    await handlers.answerChoice(context, pendingChoice(UNIT_DRAFT));
-    expect(applied).toHaveLength(2);
-    expect(sent).toEqual([{ text: unitSwitchedText("Praia"), purpose: "notice" }]);
-    expect(closed).toEqual([{ id: "q-1", status: "answered" }]);
-  });
-
   it("rascunho corrompido cancela a pergunta em vez de travar a conversa", async () => {
     const { handlers, context, sent, closed, applied } = setup();
     await handlers.answerChoice(context, pendingChoice({ lixo: true }));
@@ -279,7 +333,10 @@ describe("resposta à lista numerada", () => {
 });
 
 describe("encaminhamento da resposta pendente", () => {
-  const route = (pending: PendingQuestionRecord | null) => {
+  const route = (
+    pending: PendingQuestionRecord | null,
+    { sent = false, displaced = "q-1" as string | null } = {},
+  ) => {
     const calls: string[] = [];
     const closed: { id: string; status: string }[] = [];
     const router = createPendingAnswerRouter({
@@ -290,16 +347,21 @@ describe("encaminhamento da resposta pendente", () => {
         async closePendingQuestion(_tenantId, id, status) {
           closed.push({ id, status });
         },
+        async hasOutbound() {
+          return sent;
+        },
       },
       clock: { now: () => NOW },
       answerChoice: async () => {
         calls.push("choice");
+        return undefined;
       },
       fallback: async () => {
         calls.push("clarify");
       },
-      extract: async () => {
+      extract: async (context) => {
         calls.push("extract");
+        expect(context.displacedChoiceId ?? null).toBe(displaced);
       },
     });
     return { router, calls, closed };
@@ -319,23 +381,31 @@ describe("encaminhamento da resposta pendente", () => {
   );
 
   it.each(["paguei 80 de gás", "praia", "1 2"])(
-    "o lançamento novo %j descarta a lista com aviso e segue para a extração (DN-09)",
+    "o lançamento novo %j reserva o descarte da lista para a transação da extração (DN-09)",
     async (text) => {
       const { router, calls, closed } = route(pendingChoice(UNIT_DRAFT));
       const { context, sent } = withMessage({ text });
       await router(context);
-      expect(closed).toEqual([{ id: "q-1", status: "cancelled" }]);
-      expect(sent).toEqual([{ text: CHOICE_DISCARDED_TEXT, purpose: "notice" }]);
+      expect(closed).toEqual([]);
+      expect(sent).toEqual([]);
       expect(calls).toEqual(["extract"]);
     },
   );
 
+  it("lista que saiu depois de a pessoa mandar o número fica, e o texto segue sozinho", async () => {
+    const late = { ...pendingChoice(UNIT_DRAFT), delivered: false };
+    const { router, calls, closed } = route(late, { sent: true, displaced: null });
+    await router(withMessage({ text: "2" }).context);
+    expect(calls).toEqual(["extract"]);
+    expect(closed).toEqual([]);
+  });
+
   it.each(["audio", "image"] as const)(
-    "%s com a lista aberta também descarta a lista e segue para a extração",
+    "%s com a lista aberta também aguarda a extração para descartar a lista",
     async (type) => {
       const { router, calls, closed } = route(pendingChoice(UNIT_DRAFT));
       await router(withMessage({ type, text: null }).context);
-      expect(closed).toHaveLength(1);
+      expect(closed).toHaveLength(0);
       expect(calls).toEqual(["extract"]);
     },
   );

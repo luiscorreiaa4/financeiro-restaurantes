@@ -10,7 +10,6 @@ import {
   type Entry,
   type EntryChange,
   type EntryScope,
-  type EntryStore,
   editEntry,
   entryActions,
   entryErrorField,
@@ -54,6 +53,7 @@ import {
   trashResponseSchema,
 } from "@app/core/contracts";
 import {
+  createEntryStore,
   type EntryNames,
   type EntryRow,
   type EntryVersionRow,
@@ -82,13 +82,13 @@ import {
   requirePanelContext,
   requireTenantRoute,
   requireWritable,
+  sendAccountDenial,
+  withPanelWrite,
 } from "../panel/panel-context";
 
 /** O relógio dá o "hoje" do detalhe e da lixeira (RF24.R2); as rotas de lista não o usam. */
 export type EntriesRoutesDeps = PanelDeps & {
   readonly clock: Clock;
-  /** Cadastro e gravação da edição (F3b): o mesmo `EntryStore` do canal, pelo papel `app`. */
-  readonly store: EntryStore;
   /** UUID v7 do fornecedor criado na edição. */
   readonly newId: () => string;
 };
@@ -329,6 +329,7 @@ export const entriesRoutes: FastifyPluginAsync<{ deps: EntriesRoutesDeps }> = as
   if (!app.hasRequestDecorator("session")) app.decorateRequest("session", null);
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (sendAccountDenial(error, reply)) return reply;
     // Cursor adulterado, ilegível ou de outra ordenação é pedido inválido, nunca 500.
     if (error instanceof InvalidCursorError) return invalidRequest(reply);
     const status =
@@ -654,15 +655,15 @@ export const entriesRoutes: FastifyPluginAsync<{ deps: EntriesRoutesDeps }> = as
 
       let outcome: CreateOutcome;
       try {
-        outcome = await withTenant(deps.appDb, panel.tenantId, create);
+        outcome = await withPanelWrite(request, deps, create);
       } catch (error) {
         if (isUniqueViolation(error, SUPPLIER_NAME_UNIQUE)) {
           // F3b-1: outra requisição criou o mesmo fornecedor novo no meio do caminho. A
           // transação inteira foi desfeita; uma nova lê o catálogo já com ele e o associa.
-          outcome = await withTenant(deps.appDb, panel.tenantId, create);
+          outcome = await withPanelWrite(request, deps, create);
         } else if (isUniqueViolation(error, "entries_client_request_unique")) {
           // Corrida com a mesma chave: a transação inteira foi desfeita; só relê.
-          const replayed = await withTenant(deps.appDb, panel.tenantId, replay);
+          const replayed = await withPanelWrite(request, deps, replay);
           outcome = replayed ?? { kind: "already_submitted" };
         } else {
           throw error;
@@ -721,130 +722,159 @@ export const entriesRoutes: FastifyPluginAsync<{ deps: EntriesRoutesDeps }> = as
       const scope = accessScopeOf(request);
       if (scope === null) return forbidden(reply);
       const { panel, userId } = callerOf(request);
-      const loaded = await withTenant(deps.appDb, panel.tenantId, (tx) =>
-        entryReader.load(tx, scope, [id], deps.clock.today()),
-      );
-      const found = loaded[0];
-      if (found === undefined) return notFound(reply);
-      const { entry, categoryIsSensitive } = found;
-      const isOwnEntry = entry.createdBy === userId;
-      if (
-        !can(panel.actor, "entry:edit", {
-          unitId: entry.unitId,
-          isOwnEntry,
-          categoryIsSensitive,
-        })
-      ) {
-        return forbidden(reply);
-      }
-
-      const stale = async () => {
-        const current = await readDetail(request, scope, id);
-        if (current === null) return notFound(reply);
-        return reply.code(409).send(entryStaleSchema.parse({ code: "entry_stale", current }));
-      };
-      if (entry.version !== body.expectedVersion) return stale();
-
-      const { patch } = body;
-      const catalog = await deps.store.loadCatalog(panel.tenantId);
-      // O estado novo também tem de estar ao alcance (1.6). Categoria enviada que o catálogo não
-      // traz conta como sensível (falha fechado). Quem não vê sensíveis recebe, para sensível e
-      // para inexistente, o mesmo 422 UnknownReference: o 403 deixaria sondar quais ids são folha.
-      let newSensitive = categoryIsSensitive;
-      if (patch.categoryId !== undefined) {
-        const newCategory = catalog.categories.find((category) => category.id === patch.categoryId);
-        newSensitive = newCategory === undefined || newCategory.isSensitive !== false;
-        if (newSensitive && !scope.includeSensitive)
-          return invalidEntry(reply, "UnknownReference", "categoryId");
-      }
-      const newUnitId = patch.unitId ?? entry.unitId;
-      if (
-        !can(panel.actor, "entry:edit", {
-          unitId: newUnitId,
-          isOwnEntry,
-          categoryIsSensitive: newSensitive,
-        })
-      ) {
-        return forbidden(reply);
-      }
-
-      // Fornecedor: existente, limpo, ou nome digitado, que associa o cadastrado (nome ou
-      // apelido) ou cria um novo junto da gravação (RF12.R7, RF10).
-      const { supplier, ...rest } = patch;
-      const panelPatch: { -readonly [K in keyof PanelPatch]: PanelPatch[K] } = { ...rest };
-      const newSuppliers: Array<{ id: string; name: string }> = [];
-      let editCatalog = catalog;
-      if (supplier !== undefined) {
-        const choice = resolveSupplierChoice(catalog, supplier, deps.newId);
-        panelPatch.supplier = choice.supplierId === null ? null : { id: choice.supplierId };
-        if (choice.newSupplier !== undefined) {
-          newSuppliers.push(choice.newSupplier);
-          editCatalog = {
-            ...catalog,
-            suppliers: [
-              ...catalog.suppliers,
-              { ...choice.newSupplier, aliases: [], document: null },
-            ],
-          };
+      type EditOutcome =
+        | { kind: "detail"; detail: EntryDetail }
+        | { kind: "not_found" | "forbidden" | "supplier_conflict" }
+        | { kind: "stale"; current: EntryDetail }
+        | { kind: "invalid"; reason: string; field: EntryFieldName | undefined };
+      const invalid = (reason: string, field?: EntryFieldName): EditOutcome => ({
+        kind: "invalid",
+        reason,
+        field,
+      });
+      const outcome = await withPanelWrite(request, deps, async (tx): Promise<EditOutcome> => {
+        const loaded = await entryReader.load(tx, scope, [id], deps.clock.today());
+        const found = loaded[0];
+        if (found === undefined) return { kind: "not_found" };
+        const { entry, categoryIsSensitive } = found;
+        const isOwnEntry = entry.createdBy === userId;
+        if (
+          !can(panel.actor, "entry:edit", {
+            unitId: entry.unitId,
+            isOwnEntry,
+            categoryIsSensitive,
+          })
+        ) {
+          return { kind: "forbidden" };
         }
-      }
 
-      const context = { actorId: userId, channel: "web" as const, at: deps.clock.now() };
-      const changes: EntryChange[] = [];
-      let current = entry;
-      const hasPatch = Object.values(patch).some((value) => value !== undefined);
-      if (hasPatch) {
-        // "Hoje" no fuso da unidade em que o lançamento fica (RF23.R1).
-        const timezone = catalog.units.find((unit) => unit.id === newUnitId)?.timezone;
-        const prepared = preparePanelEdit({
-          entry,
-          patch: panelPatch,
-          catalog: editCatalog,
-          today: deps.clock.today(timezone),
-        });
-        if (!prepared.ok) {
-          return invalidEntry(reply, prepared.error.code, entryErrorField(prepared.error));
-        }
-        const edited = editEntry(entry, prepared.value, context);
-        if (edited.ok) {
-          changes.push(edited.value);
-          current = edited.value.entry;
-        } else if (!(edited.error.code === "NothingToChange" && body.markReviewed)) {
-          return invalidEntry(reply, edited.error.code, entryErrorField(edited.error));
-        }
-      }
-      if (body.markReviewed) {
-        // Sobre o resultado da edição: duas versões consecutivas na mesma gravação (S9).
-        const reviewed = markEntryReviewed(current, context);
-        if (reviewed.ok) {
-          changes.push(reviewed.value);
-        } else if (reviewed.error.code !== "NothingToChange") {
-          return invalidEntry(reply, reviewed.error.code, entryErrorField(reviewed.error));
-        }
-      } else if (changes.length === 0) {
-        return invalidEntry(reply, "NothingToChange");
-      }
+        const stale = async (): Promise<EditOutcome> => {
+          const current = await detailIn(tx, request, scope, id);
+          if (current === null) return { kind: "not_found" };
+          return { kind: "stale", current };
+        };
+        if (entry.version !== body.expectedVersion) return stale();
 
-      // Revisar lançamento sem sinais e sem edição não grava versão: devolve o detalhe atual.
-      if (changes.length > 0) {
-        let applied: boolean;
-        try {
-          applied = await deps.store.applyChanges(panel.tenantId, changes, {
-            newSuppliers,
-            // Sensível conferido de novo na gravação (F3b-3, DD-39).
-            forbidSensitive: !scope.includeSensitive,
+        const { patch } = body;
+        const catalog = await loadCatalogIn(tx, panel.tenantId);
+        // O estado novo também tem de estar ao alcance (1.6). Categoria enviada que o catálogo não
+        // traz conta como sensível (falha fechado). Quem não vê sensíveis recebe, para sensível e
+        // para inexistente, o mesmo 422 UnknownReference: o 403 deixaria sondar quais ids são folha.
+        let newSensitive = categoryIsSensitive;
+        if (patch.categoryId !== undefined) {
+          const newCategory = catalog.categories.find(
+            (category) => category.id === patch.categoryId,
+          );
+          newSensitive = newCategory === undefined || newCategory.isSensitive !== false;
+          if (newSensitive && !scope.includeSensitive)
+            return invalid("UnknownReference", "categoryId");
+        }
+        const newUnitId = patch.unitId ?? entry.unitId;
+        if (
+          !can(panel.actor, "entry:edit", {
+            unitId: newUnitId,
+            isOwnEntry,
+            categoryIsSensitive: newSensitive,
+          })
+        ) {
+          return { kind: "forbidden" };
+        }
+
+        // Fornecedor: existente, limpo, ou nome digitado, que associa o cadastrado (nome ou
+        // apelido) ou cria um novo junto da gravação (RF12.R7, RF10).
+        const { supplier, ...rest } = patch;
+        const panelPatch: { -readonly [K in keyof PanelPatch]: PanelPatch[K] } = { ...rest };
+        const newSuppliers: Array<{ id: string; name: string }> = [];
+        let editCatalog = catalog;
+        if (supplier !== undefined) {
+          const choice = resolveSupplierChoice(catalog, supplier, deps.newId);
+          panelPatch.supplier = choice.supplierId === null ? null : { id: choice.supplierId };
+          if (choice.newSupplier !== undefined) {
+            newSuppliers.push(choice.newSupplier);
+            editCatalog = {
+              ...catalog,
+              suppliers: [
+                ...catalog.suppliers,
+                { ...choice.newSupplier, aliases: [], document: null },
+              ],
+            };
+          }
+        }
+
+        const context = { actorId: userId, channel: "web" as const, at: deps.clock.now() };
+        const changes: EntryChange[] = [];
+        let current = entry;
+        const hasPatch = Object.values(patch).some((value) => value !== undefined);
+        if (hasPatch) {
+          // "Hoje" no fuso da unidade em que o lançamento fica (RF23.R1).
+          const timezone = catalog.units.find((unit) => unit.id === newUnitId)?.timezone;
+          const prepared = preparePanelEdit({
+            entry,
+            patch: panelPatch,
+            catalog: editCatalog,
+            today: deps.clock.today(timezone),
           });
-        } catch (error) {
-          // F3b-1: outra requisição criou o mesmo fornecedor novo no meio do caminho. Nada foi
-          // gravado; repetir o envio associa o cadastro que já existe.
-          if (!isUniqueViolation(error, SUPPLIER_NAME_UNIQUE)) throw error;
-          return reply.code(409).send({ code: "supplier_conflict" });
+          if (!prepared.ok) {
+            return invalid(prepared.error.code, entryErrorField(prepared.error));
+          }
+          const edited = editEntry(entry, prepared.value, context);
+          if (edited.ok) {
+            changes.push(edited.value);
+            current = edited.value.entry;
+          } else if (!(edited.error.code === "NothingToChange" && body.markReviewed)) {
+            return invalid(edited.error.code, entryErrorField(edited.error));
+          }
         }
-        if (!applied) return stale();
+        if (body.markReviewed) {
+          // Sobre o resultado da edição: duas versões consecutivas na mesma gravação (S9).
+          const reviewed = markEntryReviewed(current, context);
+          if (reviewed.ok) {
+            changes.push(reviewed.value);
+          } else if (reviewed.error.code !== "NothingToChange") {
+            return invalid(reviewed.error.code, entryErrorField(reviewed.error));
+          }
+        } else if (changes.length === 0) {
+          return invalid("NothingToChange");
+        }
+
+        // Revisar lançamento sem sinais e sem edição não grava versão: devolve o detalhe atual.
+        if (changes.length > 0) {
+          let applied: boolean;
+          try {
+            applied = await createEntryStore(tx).applyChanges(panel.tenantId, changes, {
+              newSuppliers,
+              // Sensível conferido de novo na gravação (F3b-3, DD-39).
+              forbidSensitive: !scope.includeSensitive,
+            });
+          } catch (error) {
+            // F3b-1: outra requisição criou o mesmo fornecedor novo no meio do caminho. Nada foi
+            // gravado; repetir o envio associa o cadastro que já existe.
+            if (!isUniqueViolation(error, SUPPLIER_NAME_UNIQUE)) throw error;
+            return { kind: "supplier_conflict" };
+          }
+          if (!applied) return stale();
+        }
+        const detail = await detailIn(tx, request, scope, id);
+        if (detail === null) throw new Error("lançamento editado não encontrado");
+
+        return { kind: "detail", detail };
+      });
+      switch (outcome.kind) {
+        case "not_found":
+          return notFound(reply);
+        case "forbidden":
+          return forbidden(reply);
+        case "invalid":
+          return invalidEntry(reply, outcome.reason, outcome.field);
+        case "supplier_conflict":
+          return reply.code(409).send({ code: "supplier_conflict" });
+        case "stale":
+          return reply
+            .code(409)
+            .send(entryStaleSchema.parse({ code: "entry_stale", current: outcome.current }));
+        case "detail":
+          return outcome.detail;
       }
-      const detail = await readDetail(request, scope, id);
-      if (detail === null) throw new Error("lançamento editado não encontrado");
-      return detail;
     },
   );
 
@@ -928,7 +958,13 @@ export const entriesRoutes: FastifyPluginAsync<{ deps: EntriesRoutesDeps }> = as
 
   app.post(
     "/api/entries/batch/preview",
-    { preHandler: writeGuards("entry:delete") },
+    {
+      preHandler: [
+        requirePanelContext(deps),
+        requireTenantRoute(),
+        requireEntryAction("entry:delete"),
+      ],
+    },
     async (request, reply) => {
       const batch = await loadBatch(request, reply);
       if (batch === null) return reply;
@@ -951,9 +987,11 @@ export const entriesRoutes: FastifyPluginAsync<{ deps: EntriesRoutesDeps }> = as
         changes.push(deleted.value);
       }
       // Uma gravação só: se algum lançamento mudou no meio, nenhum é excluído.
-      const applied = await deps.store.applyChanges(batch.panel.tenantId, changes, {
-        forbidSensitive: batch.forbidSensitive,
-      });
+      const applied = await withPanelWrite(request, deps, (tx) =>
+        createEntryStore(tx).applyChanges(batch.panel.tenantId, changes, {
+          forbidSensitive: batch.forbidSensitive,
+        }),
+      );
       if (!applied) return reply.code(409).send({ code: "entry_stale" });
       const body: BatchPreview = batchPreviewSchema.parse(batch.total);
       return body;
@@ -994,11 +1032,13 @@ export const entriesRoutes: FastifyPluginAsync<{ deps: EntriesRoutesDeps }> = as
     const context = { actorId: userId, channel: "web" as const, at: deps.clock.now() };
     const result = run(entry, context);
     if (!result.ok) return invalidEntry(reply, result.error.code);
-    const applied = await deps.store.applyChanges(panel.tenantId, [result.value], {
-      // Sensível e prazo da lixeira conferidos de novo na gravação (F3b-3, DD-39).
-      forbidSensitive: !scope.includeSensitive,
-      ...(action === "entry:restore" ? { restorableOn: deps.clock.today() } : {}),
-    });
+    const applied = await withPanelWrite(request, deps, (tx) =>
+      createEntryStore(tx).applyChanges(panel.tenantId, [result.value], {
+        // Sensível e prazo da lixeira conferidos de novo na gravação (F3b-3, DD-39).
+        forbidSensitive: !scope.includeSensitive,
+        ...(action === "entry:restore" ? { restorableOn: deps.clock.today() } : {}),
+      }),
+    );
     const detail = await readDetail(request, scope, id);
     if (detail === null) return notFound(reply);
     if (!applied) {

@@ -20,6 +20,13 @@ class MemoryRepo implements InboundProcessingRepo {
     this.status = "processing";
     return {
       id: ID,
+      receivedAt: new Date(),
+      arrivalUserId: "user-1",
+      tenantId: null,
+      userId: null,
+      routedMembershipId: null,
+      writeBlocked: false,
+      processingCode: null,
       waMessageId: "wamid.X",
       waId: "5511987654321",
       waUserId: null,

@@ -1,7 +1,9 @@
 import { and, eq, notExists, sql } from "drizzle-orm";
-import { entries, inboundMessages } from "../schema";
+import { entries, imports, inboundMessages } from "../schema";
 import { type Database, withTenant } from "./client";
+import { terminalInbound } from "./inbound-processing-repo";
 import { createInternalAuditStore } from "./internal-audit-store";
+import { markUnanswered } from "./query-delivery";
 import { isUuid } from "./uuid";
 
 export type RequeueResult =
@@ -57,7 +59,12 @@ export function createMessageReprocessAdmin(dbs: {
     return row ?? null;
   }
 
-  const requeued = { status: "received", error: null, updatedAt: sql`now()` } as const;
+  // Só a entrega do aviso ficou pendente. O código sobrevive ao reenfileiramento da F10.
+  const requeued = {
+    status: "received",
+    error: sql`case when ${terminalInbound} then error end`,
+    updatedAt: sql`now()`,
+  } as const;
 
   /** `received` só se ainda `failed` e sem lançamento ligado; a mensagem sem empresa não tem. */
   async function updateRow(id: string, tenantId: string | null) {
@@ -87,10 +94,22 @@ export function createMessageReprocessAdmin(dbs: {
             notExists(
               tx.select({ one: sql`1` }).from(entries).where(eq(entries.inboundMessageId, id)),
             ),
+            // Lote já aplicado pelo painel: os lançamentos se ligam à mensagem pelo lote.
+            notExists(
+              tx
+                .select({ one: sql`1` })
+                .from(entries)
+                .innerJoin(imports, eq(imports.id, entries.importId))
+                .where(eq(imports.inboundMessageId, id)),
+            ),
           ),
         )
         .returning({ id: inboundMessages.id });
-      if (rows.length > 0) return "requeued" as const;
+      if (rows.length > 0) {
+        // A vaga da consulta foi perdida na falha: só a nova admissão a ocupa, não a entrega antiga.
+        await markUnanswered(tx, tenantId, id);
+        return "requeued" as const;
+      }
       const [current] = await tx
         .select({ status: inboundMessages.status })
         .from(inboundMessages)

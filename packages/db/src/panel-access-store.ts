@@ -1,5 +1,13 @@
-import type { AccountStatus, AdditionalPermission, PanelMembership, Role } from "@app/core";
-import { and, asc, eq, inArray, isNull, ne, or } from "drizzle-orm";
+import {
+  type AccountStatus,
+  type AdditionalPermission,
+  decideAccountAction,
+  effectiveAccount,
+  type PanelMembership,
+  type RestrictionReason,
+  type Role,
+} from "@app/core";
+import { and, asc, eq, inArray, isNull, ne, notExists, or, sql } from "drizzle-orm";
 import { auditLog, memberships, membershipUnits, tenants, units } from "../schema";
 import { type Database, type Transaction, withTenant } from "./client";
 import { uuidv7 } from "./uuid";
@@ -7,13 +15,61 @@ import { uuidv7 } from "./uuid";
 /** Papéis que entram no painel mesmo sem `panel_access` (o Dono libera o painel só ao lançador). */
 const PANEL_ROLES = ["owner", "manager", "accountant"];
 
+export type PanelAccountMembership = PanelMembership & { limitedAccess?: true };
+
+interface AccessProjection {
+  status: AccountStatus;
+  restrictionReason: RestrictionReason | null;
+  canceledAt: string | null;
+  trialStartedAt: string | null;
+  trialEndsAt: string | null;
+  contractWritable: boolean | null;
+}
+
+// O app_auth recebe o resultado da carência sem conhecer plano, preços ou vencimento de faturas.
+const accessProjection = sql<AccessProjection | null>`panel_account_access(${memberships.id},${memberships.userId})`;
+function panelAccess(
+  p: AccessProjection | null,
+  now: Date,
+): { accountStatus: AccountStatus; limitedAccess?: true } {
+  if (!p) return { accountStatus: "closed" };
+  const account = effectiveAccount(
+    {
+      status: p.status,
+      restrictionReason: p.restrictionReason,
+      canceledAt: p.canceledAt === null ? null : new Date(p.canceledAt),
+      billing: {
+        kind: "trial",
+        trialStartedAt: p.trialStartedAt === null ? null : new Date(p.trialStartedAt),
+        trialEndsAt: p.trialEndsAt === null ? null : new Date(p.trialEndsAt),
+      },
+    },
+    now,
+  );
+  if (account.status === "closed") return { accountStatus: "closed" };
+  if (account.status === "canceled") {
+    const ordinary = decideAccountAction(account, { kind: "owner_no_unit" }, "full_export");
+    return ordinary.allowed
+      ? { accountStatus: "canceled" }
+      : { accountStatus: "canceled", limitedAccess: true };
+  }
+  if (p.contractWritable !== null) {
+    const recognized =
+      p.restrictionReason === "trial_expired" ||
+      p.restrictionReason === "overdue" ||
+      (p.status === "active" && p.restrictionReason === null);
+    return { accountStatus: recognized && p.contractWritable ? "active" : "read_only" };
+  }
+  return { accountStatus: account.status };
+}
+
 export interface PanelAccessStore {
   /**
    * Vínculos do usuário que podem servir ao painel (ativos ou convidados, não desativados, com
    * painel), de todas as empresas, já com as unidades ativas acessíveis. A situação da empresa vem
    * junto: quem decide se ela serve é `resolvePanelContext` (DD-31).
    */
-  listPanelMemberships(userId: string): Promise<PanelMembership[]>;
+  listPanelMemberships(userId: string): Promise<PanelAccountMembership[]>;
   /**
    * CONVIDADO vira ATIVO na primeira entrada no painel naquela empresa (RF05.R8, DD-51). Só muda o
    * vínculo com este id, desta empresa, deste usuário, ainda `invited` e sem `deactivated_at`.
@@ -37,14 +93,16 @@ export interface InvitedMembershipRef {
 export async function loadPanelMemberships(
   db: Database,
   userId: string,
-): Promise<PanelMembership[]> {
+  clock: { now(): Date } = { now: () => new Date() },
+): Promise<PanelAccountMembership[]> {
+  const now = clock.now();
   const rows = await db
     .select({
       membershipId: memberships.id,
       tenantId: memberships.tenantId,
       tenantName: tenants.name,
       tenantCnpj: tenants.cnpj,
-      accountStatus: tenants.status,
+      access: accessProjection,
       status: memberships.status,
       role: memberships.role,
       permissions: memberships.permissions,
@@ -103,7 +161,7 @@ export async function loadPanelMemberships(
       tenantId: r.tenantId,
       tenantName: r.tenantName,
       tenantCnpj: r.tenantCnpj,
-      accountStatus: r.accountStatus as AccountStatus,
+      ...panelAccess(r.access, now),
       status: r.status as PanelMembership["status"],
       role: r.role as Role,
       permissions: r.permissions as AdditionalPermission[],
@@ -138,13 +196,27 @@ export async function hasAnyActiveMembership(db: Database, userId: string): Prom
 
 /** Unidade inativa que o dono pode reativar no acesso restrito (F6a, DD-33). */
 export interface OwnedInactiveUnit {
+  limitedAccess?: true;
   id: string;
   tenantId: string;
   tenantName: string;
   accountStatus: AccountStatus;
 }
 
+/** Empresa do dono sem nenhuma unidade ativa, com o vínculo que dá a autoridade (RF37, DD-55). */
+export interface OwnedCompany {
+  membershipId: string;
+  tenantId: string;
+  tenantName: string;
+  accountStatus: Exclude<AccountStatus, "closed">;
+}
+
 export interface OwnedUnitsStore {
+  /**
+   * Empresas não encerradas, sem unidade ativa, em que o usuário tem vínculo ativo de dono. Só
+   * localiza o alvo: quem lê ou grava reautoriza na própria transação.
+   */
+  ownedCompanies(userId: string): Promise<OwnedCompany[]>;
   /**
    * Unidades inativas de empresas em que o usuário é dono ativo, não encerradas e SEM nenhuma
    * unidade ativa. O nome da unidade não é legível pelo `app_auth` (GRANT só de id, tenant_id e
@@ -158,11 +230,12 @@ export async function loadOwnedInactiveUnits(
   db: Database,
   userId: string,
 ): Promise<OwnedInactiveUnit[]> {
+  const now = new Date();
   const owned = await db
     .select({
       tenantId: memberships.tenantId,
       tenantName: tenants.name,
-      accountStatus: tenants.status,
+      access: accessProjection,
     })
     .from(memberships)
     .innerJoin(tenants, eq(tenants.id, memberships.tenantId))
@@ -195,14 +268,51 @@ export async function loadOwnedInactiveUnits(
       id: u.id,
       tenantId: u.tenantId,
       tenantName: company.tenantName,
-      accountStatus: company.accountStatus as AccountStatus,
+      ...panelAccess(company.access, now),
     });
   }
   return result;
 }
 
+/** Lê com o papel `app_auth`, que enxerga todas as empresas: o filtro por `userId` é o que limita. */
+async function loadOwnedCompanies(db: Database, userId: string): Promise<OwnedCompany[]> {
+  const now = new Date();
+  const rows = await db
+    .select({
+      membershipId: memberships.id,
+      tenantId: memberships.tenantId,
+      tenantName: tenants.name,
+      access: accessProjection,
+    })
+    .from(memberships)
+    .innerJoin(tenants, eq(tenants.id, memberships.tenantId))
+    .where(
+      and(
+        eq(memberships.userId, userId),
+        eq(memberships.role, "owner"),
+        eq(memberships.status, "active"),
+        isNull(memberships.deactivatedAt),
+        ne(tenants.status, "closed"),
+        notExists(
+          db
+            .select({ id: units.id })
+            .from(units)
+            .where(and(eq(units.tenantId, memberships.tenantId), eq(units.status, "active"))),
+        ),
+      ),
+    )
+    .orderBy(asc(tenants.name), asc(memberships.id));
+  return rows.flatMap(({ access, ...company }) => {
+    const { accountStatus } = panelAccess(access, now);
+    return accountStatus === "closed" ? [] : [{ ...company, accountStatus }];
+  });
+}
+
 export function createOwnedUnitsStore(db: Database): OwnedUnitsStore {
-  return { ownedInactiveUnits: (userId) => loadOwnedInactiveUnits(db, userId) };
+  return {
+    ownedCompanies: (userId) => loadOwnedCompanies(db, userId),
+    ownedInactiveUnits: (userId) => loadOwnedInactiveUnits(db, userId),
+  };
 }
 
 /** Grava pelo papel `app`, sob RLS (regra 2): o `app_auth` não altera `memberships`. */
@@ -240,9 +350,13 @@ async function activateInvitedMembership(
 }
 
 /** `authDb` (papel `app_auth`) lê os vínculos; `appDb` (papel `app`) ativa o convidado. */
-export function createPanelAccessStore(authDb: Database, appDb: Database): PanelAccessStore {
+export function createPanelAccessStore(
+  authDb: Database,
+  appDb: Database,
+  clock?: { now(): Date },
+): PanelAccessStore {
   return {
-    listPanelMemberships: (userId) => loadPanelMemberships(authDb, userId),
+    listPanelMemberships: (userId) => loadPanelMemberships(authDb, userId, clock),
     activateInvited: (input) => activateInvitedMembership(appDb, input),
   };
 }

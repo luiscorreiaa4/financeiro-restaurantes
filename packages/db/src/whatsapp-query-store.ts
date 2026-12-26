@@ -1,15 +1,25 @@
-import type {
-  EntryKindFilter,
-  ItemPriceResult,
-  QueryDimension,
-  QueryScopeInput,
-  WhatsappQueryStore,
+import {
+  type EntryKindFilter,
+  type InstantRange,
+  type ItemPriceResult,
+  type QueryDimension,
+  type QueryScopeInput,
+  quotaMonthAt,
+  type WhatsappQueryStore,
 } from "@app/core";
-import { and, eq, gt, type SQL, sql } from "drizzle-orm";
-import { whatsappQueries } from "../schema";
-import { type Database, withTenant } from "./client";
+import { and, count, eq, gte, lt, type SQL, sql } from "drizzle-orm";
+import { pendingQuestions, whatsappQueries } from "../schema";
+import { type Database, type Transaction, withTenant } from "./client";
 import { arrayLiteral, entryReader, sensitiveExpression, toCents } from "./entry-reader";
+import { insertUsage } from "./entry-store";
+import {
+  chargeQuery,
+  markUnanswered,
+  QUERY_DELIVERY_KIND,
+  queryDeliveryRow,
+} from "./query-delivery";
 import { reportReader } from "./report-reader";
+import { readQueryQuota } from "./tenant-limits-store";
 
 /**
  * Chave de agrupamento por dimensão: texto fixo do código (`sql.raw` só com constante). A
@@ -270,29 +280,130 @@ export function createWhatsappQueryStore(db: Database): WhatsappQueryStore {
       };
     },
 
-    async countSince(tenantId, since) {
-      const [row] = await withTenant(db, tenantId, (tx) =>
-        tx
-          .select({ n: sql<number>`count(*)::int` })
+    countCharged(tenantId, month) {
+      return withTenant(db, tenantId, async (tx) => {
+        const [row] = await tx
+          .select({ n: count() })
           .from(whatsappQueries)
-          .where(and(eq(whatsappQueries.tenantId, tenantId), gt(whatsappQueries.createdAt, since))),
-      );
-      return row?.n ?? 0;
+          .where(
+            and(
+              eq(whatsappQueries.tenantId, tenantId),
+              gte(whatsappQueries.createdAt, month.from),
+              lt(whatsappQueries.createdAt, month.to),
+            ),
+          );
+        return row?.n ?? 0;
+      });
+    },
+
+    countOccupied(tenantId, month) {
+      return withTenant(db, tenantId, (tx) => occupied(tx, tenantId, month));
     },
 
     async record(input) {
-      await withTenant(db, input.tenantId, (tx) =>
-        tx
-          .insert(whatsappQueries)
-          .values({
-            id: input.id,
-            tenantId: input.tenantId,
-            userId: input.userId,
-            inboundMessageId: input.inboundMessageId,
-            queryKind: input.queryKind,
+      const { tenantId, userId, inboundMessageId, closePendingQuestionId, delivery } = input;
+      return withTenant(db, tenantId, async (tx) => {
+        // Uma admissão por vez na empresa: duas consultas não ocupam a mesma última vaga.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`quota:${tenantId}`}))`);
+        // Tudo o que decide a vaga é lido depois da espera, em comandos novos: READ COMMITTED só
+        // enxerga o limite e o uso confirmados antes de o comando começar.
+        const now = input.clock.now();
+        const month = quotaMonthAt(now);
+        const mine = and(
+          eq(pendingQuestions.tenantId, tenantId),
+          eq(pendingQuestions.inboundMessageId, inboundMessageId),
+          sql`${pendingQuestions.draft} ->> 'kind' = ${QUERY_DELIVERY_KIND}`,
+        );
+        const [charged] = await tx
+          .select({ id: whatsappQueries.id })
+          .from(whatsappQueries)
+          .where(
+            and(
+              eq(whatsappQueries.tenantId, tenantId),
+              eq(whatsappQueries.inboundMessageId, inboundMessageId),
+            ),
+          );
+        if (!charged) {
+          const quota = await readQueryQuota(tx, tenantId);
+          if ((await occupied(tx, tenantId, month, inboundMessageId)) >= quota) {
+            // A entrega de uma admissão anterior não segura a vaga de quem foi recusado agora.
+            await markUnanswered(tx, tenantId, inboundMessageId);
+            return false;
+          }
+        }
+        // A chamada de IA aconteceu mesmo que outro consumidor já tenha admitido a consulta.
+        await insertUsage(tx, tenantId, inboundMessageId, input.usage);
+        if (closePendingQuestionId) {
+          await tx
+            .update(pendingQuestions)
+            .set({ status: "answered" })
+            .where(
+              and(
+                eq(pendingQuestions.tenantId, tenantId),
+                eq(pendingQuestions.id, closePendingQuestionId),
+              ),
+            );
+        }
+        const [receipt] = await tx
+          .update(pendingQuestions)
+          .set({
+            draft: sql`${pendingQuestions.draft} - 'unanswered'`,
+            // Vaga admitida de novo conta no mês de agora, o que a cota acabou de conferir.
+            ...(charged ? {} : { createdAt: now }),
           })
-          .onConflictDoNothing({ target: whatsappQueries.inboundMessageId }),
-      );
+          .where(mine)
+          .returning({ id: pendingQuestions.id });
+        if (!receipt && !charged) {
+          await tx.insert(pendingQuestions).values({
+            ...queryDeliveryRow(tenantId, userId, inboundMessageId, delivery),
+            createdAt: now,
+          });
+        }
+        return true;
+      });
+    },
+
+    async charge(tenantId, inboundMessageId) {
+      await withTenant(db, tenantId, (tx) => chargeQuery(tx, tenantId, inboundMessageId));
     },
   };
+}
+
+/**
+ * Cobradas e reservadas. A reserva é a entrega de relatório cuja mensagem está em processamento;
+ * suprimida ou desistida, ela se solta sozinha, e a devolvida à fila ou recusada na readmissão só
+ * volta a ocupar vaga quando `record` a admitir. Resposta registrada antes de a cobrança ser atômica também conta.
+ * `except` deixa a própria mensagem de fora.
+ */
+async function occupied(
+  tx: Transaction,
+  tenantId: string,
+  month: InstantRange,
+  except?: string,
+): Promise<number> {
+  const within = (createdAt: SQL) =>
+    sql`${createdAt} >= ${month.from.toISOString()}::timestamptz
+      and ${createdAt} < ${month.to.toISOString()}::timestamptz`;
+  const not = except ?? null;
+  const { rows } = await tx.execute<{ n: number }>(sql`
+    select (
+      (select count(*) from whatsapp_queries q
+        where q.tenant_id = ${tenantId}::uuid and ${within(sql`q.created_at`)}
+          and q.inbound_message_id is distinct from ${not}::uuid)
+      +
+      (select count(*) from pending_questions p
+        join inbound_messages m on m.id = p.inbound_message_id
+        where p.tenant_id = ${tenantId}::uuid and ${within(sql`p.created_at`)}
+          and p.draft ->> 'kind' = ${QUERY_DELIVERY_KIND}
+          and p.draft ->> 'outcome' = 'report'
+          and p.inbound_message_id is distinct from ${not}::uuid
+          -- O que já saiu conta, mesmo marcado como não respondido depois.
+          and ((m.status = 'processing'
+              and p.draft ->> 'unanswered' is distinct from 'true')
+            or exists (select 1 from outbound_messages sent
+              where sent.inbound_message_id = p.inbound_message_id and sent.purpose = 'report'))
+          and not exists (select 1 from whatsapp_queries q
+            where q.inbound_message_id = p.inbound_message_id))
+    )::int as n`);
+  return rows[0]?.n ?? 0;
 }

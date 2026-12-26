@@ -7,5 +7,6 @@ export * from "./internal";
 export * from "./period";
 export * from "./reports";
 export * from "./settings";
+export * from "./subscription";
 export * from "./support-access";
 export * from "./usage";

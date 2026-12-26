@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import { warmRoutes } from "./warm";
 
@@ -163,6 +164,42 @@ for (const { persona, links } of MENU) {
     await expect(nav.getByRole("link")).toHaveText(links);
   });
 }
+
+// Persona da assinatura (F9): o UUID é obrigatório e isola o estado da conta.
+const subscriber = (persona: string) => `assinatura-${persona}-${randomUUID()}`;
+
+test("menu do dono depois de D90: só criar outra empresa, e a faixa leva à assinatura", async ({
+  page,
+  isMobile,
+}) => {
+  await signIn(page, subscriber("d91-pronta"), `${T1}.all`);
+  await page.goto("/configuracoes/assinatura");
+  await expect(page.getByRole("link", { name: "Ver assinatura" })).toHaveAttribute(
+    "href",
+    "/configuracoes/assinatura",
+  );
+  const nav = await openNav(page, isMobile);
+  await expect(nav.getByRole("link")).toHaveText(["Criar outra empresa"]);
+});
+
+test("dono de uma empresa e gerente de outra: o menu e a situação são os da empresa aberta", async ({
+  page,
+  isMobile,
+}) => {
+  await signIn(page, subscriber("dono-gerente"), `${T1}.all`);
+  await page.goto("/configuracoes");
+  await expect(page.locator('main a[href="/configuracoes/assinatura"]')).toBeVisible();
+  await expect(async () => {
+    if ((await visible(page, "Empresa").inputValue()) !== T2) {
+      await visible(page, "Empresa").selectOption(T2);
+    }
+    await expect(visible(page, "Empresa")).toHaveValue(T2, { timeout: 3_000 });
+  }).toPass({ timeout: 25_000 });
+  await expect(page.locator('main a[href="/configuracoes/assinatura"]')).toHaveCount(0);
+  const nav = await openNav(page, isMobile);
+  await expect(nav.getByRole("link", { name: "Exportações" })).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: "Importações" })).toBeVisible();
+});
 
 test("gerente não vê 'Todas as unidades'", async ({ page }) => {
   await signIn(page, "manager");

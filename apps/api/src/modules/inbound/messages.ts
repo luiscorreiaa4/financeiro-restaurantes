@@ -74,6 +74,16 @@ export function failureText(supportContact: string | undefined): string {
 export const RATE_LIMITED_TEXT =
   "Recebi muitas mensagens seguidas. Aguarde alguns minutos e tente de novo.";
 
+/** Nome ou apelido que vale em mais de uma empresa (RF11.R5). `[PROVISÓRIO – P08]` */
+export const AMBIGUOUS_PLACE_TEXT =
+  "Não ficou claro de qual empresa você está falando. Nada foi registrado. Mande de novo com o nome da empresa.";
+/** Retentativa de um aviso que citava unidade que saiu do acesso. `[PROVISÓRIO – P08]` */
+export const STALE_UNITS_TEXT = "Não consegui responder antes. Mande o comando de novo.";
+
+/** Pergunta que nunca saiu e já foi encerrada: avisa sem afirmar o que foi gravado. `[PROVISÓRIO – P08]` */
+export const LATE_REPLY_TEXT =
+  "Não consegui responder esta mensagem na hora. Se faltou algum lançamento dela, mande de novo.";
+
 /** `trocar unidade` e `trocar empresa` (RF19). `[PROVISÓRIO – P08]`: textos a revisar pelo Matheus. */
 export const onlyOneUnitText = (unitName: string) =>
   `Você só tem acesso a uma unidade: ${unitName}. Não precisa trocar.`;
@@ -83,10 +93,50 @@ export const unitSwitchedText = (unitName: string) =>
   `Pronto! Seus próximos lançamentos vão para ${unitName}.`;
 export const companySwitchedText = (tenantName: string) =>
   `Pronto! Seus próximos lançamentos vão para ${tenantName}.`;
+/** A unidade vale naquela empresa, mas os próximos lançamentos vão para outra. */
+export const unitSwitchedInText = (unitName: string, tenantName: string) =>
+  `Pronto! Em ${tenantName}, seus próximos lançamentos vão para ${unitName}.`;
+/** Confirmação atrasada, com a preferência já trocada de novo. */
+export const CHOICE_SUPERSEDED_TEXT =
+  "Sua escolha foi registrada, mas o destino mudou depois. Vale a mudança mais recente.";
+/** Confirmação atrasada de uma opção que mudou de nome. */
+export const CHOICE_SAVED_TEXT = "Pronto! Sua escolha foi registrada.";
 export const CHOICE_INVALID_TEXT =
   "Não entendi. Responda só com o número de uma das opções, ou mande 'cancelar'.";
 export const CHOICE_FAILED_TEXT =
   "Não consegui trocar agora. Mande 'trocar unidade' ou 'trocar empresa' de novo, ou fale com o suporte.";
 export const CHOICE_DISCARDED_TEXT =
-  "Deixei a troca de lado. Vou registrar a sua mensagem. Para trocar depois, mande 'trocar unidade' ou 'trocar empresa'.";
+  "Deixei a troca de lado. Para trocar depois, mande 'trocar unidade' ou 'trocar empresa'.";
 export const CHOICE_CANCELLED_TEXT = "Pronto, deixei a troca de lado.";
+/** `cancelar` ou lançamento novo com a escolha gravada e a confirmação a caminho. `[PROVISÓRIO – P08]` */
+export const CHOICE_APPLIED_TEXT =
+  "Sua troca já tinha sido registrada. Para mudar de novo, mande 'trocar unidade' ou 'trocar empresa'.";
+
+export function refusalText(code: import("@app/core").InboundRefusal, audio: boolean): string {
+  const message =
+    code === "InboundTrial"
+      ? "O período de teste terminou. Peça ao responsável para escolher um plano."
+      : "Não foi possível registrar pela conta no momento.";
+  return audio ? `${message} Para consultar, envie a pergunta por texto.` : message;
+}
+/**
+ * Lote gravado em parte cujo restante nunca foi perguntado: recusado pelo impedimento `code` ou,
+ * sem ele, vencido ou substituído. `[PROVISÓRIO – P08]`
+ */
+export function remainderText(
+  code: import("@app/core").InboundRefusal | null,
+  audio: boolean,
+): string {
+  const why = code ? refusalText(code, audio) : "Mande esse lançamento de novo.";
+  return `O que já foi registrado continua valendo. O que faltava completar não foi registrado. ${why}`;
+}
+export const QUESTION_BEFORE_SWITCH =
+  "Há uma pergunta em aberto. Responda ou envie ‘cancelar’ antes de trocar.";
+export const CHANGE_RECEIPT = {
+  InboundUndo: "Pronto, desfiz o lançamento solicitado.",
+  InboundEdit: "Pronto, registrei a correção solicitada.",
+} as const;
+
+/** Falha definitiva com o lote já gravado: não diz que nada foi registrado nem que há lançamento. */
+export const IMPORT_FAILURE_TEXT = // [PROVISÓRIO – P08]
+  "Recebi o seu arquivo, mas não consegui responder aqui. Confira as importações no painel.";

@@ -14,6 +14,7 @@ import { createInMemoryMediaStore } from "../../src/infra/media/local-media-stor
 import { createAnalyzeImport } from "../../src/modules/imports/analyze-import";
 import { createApplyImport } from "../../src/modules/imports/apply-import";
 import { createUndoImport } from "../../src/modules/imports/undo-import";
+import { seedTrial } from "./auth-harness";
 
 export const NOW = new Date("2026-12-07T12:00:00Z");
 export const clock = { now: () => NOW, today: () => "2026-12-07" };
@@ -129,6 +130,7 @@ export async function seedImportTenant(db: TestDatabase): Promise<ImportTenant> 
   };
   const q = (sql: string, values: unknown[]) => db.admin.query(sql, values);
   await q("insert into tenants (id, name) values ($1, 'T')", [t.tenantId]);
+  await seedTrial(db, t.tenantId, clock.now());
   await q("insert into units (id, tenant_id, name) values ($1, $2, 'Matriz')", [
     t.unitId,
     t.tenantId,
@@ -196,7 +198,7 @@ export function importsWorld(db: TestDatabase, script: WorldScript = {}) {
   const appDb = createDatabase(db.app);
   const imports = createImportRepo(appDb);
   const store = createEntryStore(appDb);
-  const access = createPanelAccessStore(createDatabase(db.auth), appDb);
+  const access = createPanelAccessStore(createDatabase(db.auth), appDb, clock);
   const media = createInMemoryMediaStore();
   const mapper = createFakeColumnMapper(script.mappings ?? [MAPPING]);
   // Padrão: o classificador falha, e tudo cai em "Outras" (cada teste roteiriza o que precisa).

@@ -1,18 +1,22 @@
 import {
   type ClaimedInboundMessage,
+  type DeliveryRequest,
+  type DeliveryState,
   err,
   type InboundSenderRepo,
   type MessageSender,
   ok,
   type ReplyTarget,
+  type SenderDirectory,
   type SenderMembership,
   type TenantConversationRepo,
 } from "@app/core";
 import { describe, expect, it } from "vitest";
 import { createLogger } from "../../infra/logger";
-import { NOTHING_TO_UNDO_TEXT, UNSUPPORTED_TYPE_TEXT } from "./messages";
+import { NOTHING_TO_UNDO_TEXT, UNSUPPORTED_TYPE_TEXT, unknownSenderText } from "./messages";
 import {
   createRouteInbound,
+  DeliveryChangedError,
   defaultHandlers,
   type RouteContext,
   type RouteHandlers,
@@ -51,6 +55,13 @@ function membership(overrides: Partial<SenderMembership> = {}): SenderMembership
 function inbound(overrides: Partial<ClaimedInboundMessage> = {}): ClaimedInboundMessage {
   return {
     id: "in-1",
+    receivedAt: new Date(),
+    arrivalUserId: "user-1",
+    tenantId: null,
+    userId: null,
+    routedMembershipId: null,
+    writeBlocked: false,
+    processingCode: null,
     waMessageId: "dev.wamid.1",
     waId: "551187654321",
     waUserId: null,
@@ -69,7 +80,35 @@ interface Options {
   assignOk?: boolean;
   sendFails?: boolean;
   supportContact?: string;
+  confirm?: (request: DeliveryRequest) => DeliveryState | null;
+  /** Antes de cada busca do vínculo atual. */
+  onLookup?: () => void;
 }
+
+/** Leitura final sem mudança desde o preparo. */
+const confirmed = (request: DeliveryRequest): DeliveryState => ({
+  sender: request.sender,
+  active: true,
+  canRead: true,
+  canWrite: true,
+  ...(request.question
+    ? { question: { open: true, sent: false, needsWrite: false, applied: false } }
+    : {}),
+  companies: [{ membership: request.sender, readable: true }],
+});
+
+/** Anota cada chamada, na ordem em que começa. */
+const tracked = <T extends object>(steps: string[], name: string, target: T): T =>
+  new Proxy(target, {
+    get(object, key) {
+      const member = Reflect.get(object, key);
+      if (typeof member !== "function") return member;
+      return (...input: unknown[]) => {
+        steps.push(`${name}.${String(key)}`);
+        return member.apply(object, input);
+      };
+    },
+  });
 
 function setup(options: Options = {}) {
   const calls = {
@@ -80,6 +119,10 @@ function setup(options: Options = {}) {
     handlers: [] as string[],
     replyLookups: [] as string[],
     contexts: [] as RouteContext[],
+    extracted: [] as RouteContext[],
+    confirmed: [] as DeliveryRequest[],
+    /** Toda leitura e gravação do roteador, em ordem. */
+    steps: [] as string[],
   };
   const lines: string[] = [];
   const logger = createLogger("info", { write: (line) => lines.push(line) });
@@ -103,13 +146,48 @@ function setup(options: Options = {}) {
     },
   };
   const senderRepo: InboundSenderRepo = {
+    blockUnresolved: async () => true,
+    lastUserMessageAt: async (_candidates, now) => now,
     async assignSender(id, who) {
       calls.assigned.push({ id, ...who });
       return options.assignOk ?? true;
     },
   };
   const optedIn = new Set<string>();
+  /** Desfecho guardado e ainda não entregue, por mensagem. */
+  const concluded = new Map<string, string>();
   const conversation: TenantConversationRepo = {
+    confirmDelivery: async (request) => {
+      calls.confirmed.push(request);
+      return options.confirm ? options.confirm(request) : confirmed(request);
+    },
+    decideInboundAccount: async (message, sender) => {
+      const notice = concluded.get(message.id);
+      concluded.delete(message.id);
+      return {
+        tenantId: sender.tenantId,
+        refusal: null,
+        canRead: true,
+        committed: false,
+        noticePending: false,
+        ...(notice === undefined ? {} : { correctionNotice: notice }),
+      };
+    },
+    prepareRefusal: async () => true,
+    prepareRateLimit: async () => {},
+    closeUnattributable: async () => {},
+    discardUnsentQuestion: async () => {},
+    markQueryUnanswered: async () => undefined,
+    hasNotice: async () => false,
+    canReadCompany: async () => true,
+    closeAnsweredChoice: async () => {},
+    choiceApplied: async () => false,
+    discardedQuestion: async () => null,
+    questionOpen: async () => true,
+    unitsAtArrival: async () => [],
+    prepareCorrectionNotice: async ({ messageId, text }) => {
+      concluded.set(messageId, text);
+    },
     async recordOptIn(input) {
       calls.optIns.push(input);
       const key = `${input.tenantId}:${input.userId}`;
@@ -117,6 +195,7 @@ function setup(options: Options = {}) {
       optedIn.add(key);
       return true;
     },
+    membershipFactsWhenSent: async () => [],
     async findReplyTarget(_tenantId, waMessageId) {
       calls.replyLookups.push(waMessageId);
       return options.replyTargets?.[waMessageId] ?? null;
@@ -133,8 +212,9 @@ function setup(options: Options = {}) {
     pendingAnswer: async () => {
       calls.handlers.push("pending_answer");
     },
-    extract: async () => {
+    extract: async (context) => {
       calls.handlers.push("extract");
+      calls.extracted.push(context);
     },
     switchUnit: async (context) => {
       calls.handlers.push("switch_unit");
@@ -151,14 +231,28 @@ function setup(options: Options = {}) {
   };
 
   const route = createRouteInbound({
-    directory: {
+    directory: tracked(calls.steps, "directory", {
+      atArrival: async (message) => {
+        const cited = message.replyToWaMessageId;
+        const purpose = options.replyTargets?.[cited ?? ""]?.purpose;
+        // Como o adaptador real: referência sem prova de autoria não resolve empresa nenhuma.
+        if (cited && !purpose) return { memberships: [], reference: null };
+        const choosesCompany = purpose === "confirmation" || purpose === "question";
+        return {
+          memberships: options.memberships ?? [],
+          reference: choosesCompany
+            ? { tenantId: TENANT_A, choosesCompany, proactiveMessageId: null }
+            : null,
+        };
+      },
       async findMemberships(candidates) {
+        options.onLookup?.();
         calls.lookups.push(candidates);
         return options.memberships ?? [];
       },
-    },
-    senderRepo,
-    conversation,
+    } satisfies SenderDirectory),
+    senderRepo: tracked(calls.steps, "senderRepo", senderRepo),
+    conversation: tracked(calls.steps, "conversation", conversation),
     sender,
     clock: { now: () => NOW },
     handlers,
@@ -253,7 +347,9 @@ describe("roteamento da mensagem recebida", () => {
     it("atribui a mensagem ao tenant e registra o opt-in", async () => {
       const { route, calls } = setup({ memberships: [membership()] });
       await route(inbound());
-      expect(calls.assigned).toEqual([{ id: "in-1", tenantId: TENANT_A, userId: "user-1" }]);
+      expect(calls.assigned).toEqual([
+        { id: "in-1", tenantId: TENANT_A, userId: "user-1", membershipId: "m1" },
+      ]);
       expect(calls.optIns).toEqual([
         { tenantId: TENANT_A, userId: "user-1", inboundMessageId: "in-1" },
       ]);
@@ -492,11 +588,12 @@ describe("roteamento da mensagem recebida", () => {
       expect(calls.handlers).toEqual(["correction:out-antiga"]);
     });
 
-    it("reply a uma mensagem que não é nossa segue o fluxo normal", async () => {
+    it("reply a uma referência sem prova não vira mensagem nova", async () => {
       const { route, calls } = setup({ memberships: [membership()] });
       await route(inbound({ text: "era 50", replyToWaMessageId: "wamid.OUTRA" }));
-      expect(calls.replyLookups).toEqual(["wamid.OUTRA"]);
-      expect(calls.handlers).toEqual(["extract"]);
+      expect(calls.replyLookups).toEqual([]);
+      expect(calls.handlers).toEqual([]);
+      expect(calls.sent[0]?.text).toBe(unknownSenderText(undefined));
     });
 
     it("reply a uma mensagem de ajuda não vira correção", async () => {
@@ -550,10 +647,39 @@ describe("roteamento da mensagem recebida", () => {
       const sent: string[] = [];
       const logger = createLogger("silent");
       const route = createRouteInbound({
-        directory: { findMemberships: async () => [membership()] },
-        senderRepo: { assignSender: async () => true },
+        directory: {
+          findMemberships: async () => [membership()],
+          atArrival: async () => ({ memberships: [membership()], reference: null }),
+        },
+        senderRepo: {
+          assignSender: async () => true,
+          blockUnresolved: async () => true,
+          lastUserMessageAt: async (_candidates, now) => now,
+        },
         conversation: {
+          confirmDelivery: async (request) => confirmed(request),
+          decideInboundAccount: async (_message, sender) => ({
+            tenantId: sender.tenantId,
+            refusal: null,
+            canRead: true,
+            committed: false,
+            noticePending: false,
+          }),
+          prepareRefusal: async () => true,
+          prepareRateLimit: async () => {},
+          closeUnattributable: async () => {},
+          discardUnsentQuestion: async () => {},
+          markQueryUnanswered: async () => undefined,
+          hasNotice: async () => false,
+          canReadCompany: async () => true,
+          closeAnsweredChoice: async () => {},
+          choiceApplied: async () => false,
+          discardedQuestion: async () => null,
+          questionOpen: async () => true,
+          prepareCorrectionNotice: async () => {},
+          unitsAtArrival: async () => [],
           recordOptIn: async () => true,
+          membershipFactsWhenSent: async () => [],
           findReplyTarget: async () => ({
             outboundMessageId: "out-1",
             inboundMessageId: "in-0",
@@ -578,6 +704,206 @@ describe("roteamento da mensagem recebida", () => {
       await route(inbound({ replyToWaMessageId: "dev.out.1" }));
       expect(sent).toEqual([]);
     });
+  });
+
+  describe("R18 conferência final antes do envio", () => {
+    it("texto sem dado da empresa sai sem conferência", async () => {
+      const { route, calls } = setup({ memberships: [membership()] });
+      await route(inbound({ text: "ajuda" }));
+      await route(inbound({ text: "suporte" }));
+      expect(calls.sent.map((s) => s.purpose)).toEqual(["help", "help"]);
+      expect(calls.confirmed).toEqual([]);
+    });
+
+    it("aviso, recibo e pergunta conferem com o vínculo usado no preparo", async () => {
+      const { route, calls } = setup({ memberships: [membership()] });
+      await route(inbound({ text: "desfazer" }));
+      await route(inbound({ text: "trocar unidade" }));
+      const [context] = calls.contexts;
+      await context?.reply("Aviso", "notice");
+      await context?.reply("Confirmado", "confirmation");
+      await context?.reply("Qual o valor?", "question");
+      expect(calls.sent).toHaveLength(4);
+      expect(calls.confirmed).toHaveLength(4);
+      for (const request of calls.confirmed)
+        expect(request).toMatchObject({
+          sender: { membershipId: "m1", tenantId: TENANT_A },
+          messageId: "in-1",
+          phoneCandidates: ["+5511987654321", "+551187654321"],
+        });
+      expect(calls.confirmed.map((request) => request.question)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        "own",
+      ]);
+    });
+
+    it.each(["sem vínculo", "sem leitura"])("acesso perdido (%s): nada sai", async (how) => {
+      const { route, calls } = setup({
+        memberships: [membership()],
+        confirm: (request) =>
+          how === "sem vínculo" ? null : { ...confirmed(request), active: false, canRead: false },
+      });
+      await route(inbound({ text: "desfazer" }));
+      await route(inbound({ text: "trocar unidade" }));
+      expect(await calls.contexts[0]?.reply("Aviso", "notice")).toBeNull();
+      expect(calls.sent).toEqual([]);
+      expect(calls.confirmed).toHaveLength(2);
+    });
+
+    it("pergunta que muda a cada tentativa para em três e sobe para o job repetir", async () => {
+      const { route, calls } = setup({
+        memberships: [membership()],
+        confirm: (request) => ({
+          ...confirmed(request),
+          question: { open: false, sent: false, needsWrite: false, applied: false },
+        }),
+      });
+      await route(inbound({ text: "trocar unidade" }));
+      await expect(calls.contexts[0]?.reply("Qual o valor?", "question")).rejects.toBeInstanceOf(
+        DeliveryChangedError,
+      );
+      expect(calls.confirmed).toHaveLength(3);
+      expect(calls.sent).toEqual([]);
+    });
+  });
+
+  describe("R18 F2 permissão de IA", () => {
+    const image = () =>
+      inbound({
+        type: "image",
+        text: null,
+        media: { id: "m", mimeType: "image/jpeg", caption: null, fileName: null },
+      });
+
+    it("texto digitado não passa pela conferência de mídia", async () => {
+      const { route, calls } = setup({ memberships: [membership()], confirm: () => null });
+      await route(inbound());
+      expect(await calls.extracted[0]?.aiAllowed()).toBe(true);
+      expect(calls.confirmed).toEqual([]);
+    });
+
+    it("mídia com escrita permitida segue, com a leitura final por último", async () => {
+      const { route, calls } = setup({ memberships: [membership()] });
+      await route(image());
+      const routed = calls.steps.length;
+      expect(await calls.extracted[0]?.aiAllowed()).toBe(true);
+      const steps = calls.steps.slice(routed);
+      expect(steps.filter((step) => step === "directory.findMemberships")).toHaveLength(1);
+      expect(steps.slice(-2)).toEqual([
+        "conversation.decideInboundAccount",
+        "conversation.confirmDelivery",
+      ]);
+      expect(calls.confirmed).toHaveLength(1);
+      expect(calls.sent).toEqual([]);
+    });
+
+    it.each(["somente leitura", "sem vínculo"])(
+      "%s: mede o que já foi gasto e avisa uma vez",
+      async (how) => {
+        const { route, calls } = setup({
+          memberships: [membership()],
+          confirm: (request) =>
+            how === "sem vínculo" ? null : { ...confirmed(request), canWrite: false },
+        });
+        await route(image());
+        const sentWhenMeasured: number[] = [];
+        const allowed = await calls.extracted[0]?.aiAllowed(async () => {
+          sentWhenMeasured.push(calls.sent.length);
+        });
+        expect(allowed).toBe(false);
+        expect(sentWhenMeasured).toEqual([0]);
+        expect(calls.sent.map((sent) => sent.purpose)).toEqual(["notice"]);
+      },
+    );
+
+    /** Já dentro da guarda, a leitura indicada cai. */
+    const failingRead = async (read: string) => {
+      const outage = new Error("queda na leitura da autorização");
+      let lookupsLeft = Number.POSITIVE_INFINITY;
+      const { route, calls } = setup({
+        memberships: [membership()],
+        onLookup: () => {
+          if (lookupsLeft-- === 0) throw outage;
+        },
+        confirm: () => {
+          if (read === "confirmação") throw outage;
+          return null;
+        },
+      });
+      await route(image());
+      if (read === "conta e vínculo") lookupsLeft = 0;
+      if (read === "motivo da recusa") lookupsLeft = 1;
+      const [context] = calls.extracted;
+      if (!context) throw new Error("a foto não chegou ao tratador");
+      return { context, calls, outage };
+    };
+    const reads = ["conta e vínculo", "confirmação", "motivo da recusa"];
+
+    it.each(
+      reads.flatMap((read) => [
+        [read, "medição gravada"] as const,
+        [read, "medição falha"] as const,
+      ]),
+    )(
+      "R19 R18-05 leitura de %s cai, %s: tenta medir uma vez e sobe o erro original",
+      async (read, measurement) => {
+        const { context, calls, outage } = await failingRead(read);
+        const measurements: string[] = [];
+        const guard = context.aiAllowed(async () => {
+          measurements.push("início");
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          measurements.push("fim");
+          if (measurement === "medição falha") throw new Error("queda na medição");
+        });
+        await expect(guard).rejects.toBe(outage);
+        expect(measurements).toEqual(["início", "fim"]);
+        expect(calls.sent).toEqual([]);
+      },
+    );
+
+    it("R20 medição síncrona que lança não esconde o erro original da leitura", async () => {
+      const { context, calls, outage } = await failingRead("conta e vínculo");
+      let measurements = 0;
+      // Sem async de propósito: lança antes de devolver a promessa.
+      const guard = context.aiAllowed(() => {
+        measurements += 1;
+        throw new Error("queda síncrona na medição");
+      });
+      await expect(guard).rejects.toBe(outage);
+      expect(measurements).toBe(1);
+      expect(calls.sent).toEqual([]);
+    });
+
+    it("R19 R18-05 leitura que cai sem uso a medir só sobe o erro original", async () => {
+      const { context, calls, outage } = await failingRead("conta e vínculo");
+      await expect(context.aiAllowed()).rejects.toBe(outage);
+      expect(calls.sent).toEqual([]);
+    });
+
+    it.each(["aviso", "medição"])(
+      "R19 R18-05 recusa normal em que %s falha não repete a medição",
+      async (failure) => {
+        const lost = new Error("queda na medição");
+        const { route, calls } = setup({
+          memberships: [membership()],
+          confirm: () => null,
+          sendFails: failure === "aviso",
+        });
+        await route(image());
+        let measurements = 0;
+        const guard = calls.extracted[0]?.aiAllowed(async () => {
+          measurements += 1;
+          if (failure === "medição") throw lost;
+        });
+        if (failure === "aviso")
+          await expect(guard).rejects.toMatchObject({ refusal: "InboundBlocked" });
+        else await expect(guard).rejects.toBe(lost);
+        expect(measurements).toBe(1);
+        expect(calls.sent).toEqual([]);
+      },
+    );
   });
 
   describe("falhas e privacidade", () => {

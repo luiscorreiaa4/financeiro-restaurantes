@@ -1,11 +1,18 @@
 import { planMemberUpdate } from "@app/core";
 import type { MemberSettingsPatch } from "@app/core/contracts";
-import { units, withTenant } from "@app/db";
-import { eq } from "drizzle-orm";
+import {
+  isUniqueViolation,
+  memberContactIn,
+  memberships,
+  type Transaction,
+  units,
+  withTenant,
+} from "@app/db";
+import { and, eq } from "drizzle-orm";
 import {
   CONTACT_CONFLICT,
+  type ContactIssue,
   EMAIL_SHARED,
-  isUniqueViolation,
   type MemberOutcome,
   type MemberRecord,
   type MembersCaller,
@@ -22,10 +29,15 @@ export type UpdatedMember = { record: MemberRecord; reducedAccess: boolean };
 /**
  * Alteração do colaborador (RF05, Alteração). Troca de celular ou e-mail só vale para quem tem
  * vínculo apenas aqui: o contato é do usuário, que pode ter outras empresas. A gravação do
- * vínculo e o plano rodam sob trava (`members.update`); as sessões são encerradas pela rota
- * depois da gravação (CA09).
+ * vínculo, contato, auditoria e encerramento de sessões (CA09) compartilham a transação.
  */
-export function createUpdateMember(deps: MembersDeps) {
+export class ContactRejected extends Error {
+  constructor(readonly issue: ContactIssue) {
+    super(issue.code);
+  }
+}
+
+export function createUpdateMember(deps: MembersDeps & { appDb: Transaction }) {
   async function tenantUnitIds(tenantId: string): Promise<string[]> {
     return withTenant(deps.appDb, tenantId, async (tx) =>
       (await tx.select({ id: units.id }).from(units).where(eq(units.tenantId, tenantId))).map(
@@ -38,14 +50,21 @@ export function createUpdateMember(deps: MembersDeps) {
     caller: MembersCaller,
     id: string,
     patch: MemberSettingsPatch,
-    /**
-     * Roda logo depois de o vínculo ser gravado e ANTES da gravação do contato: se o contato
-     * falhar (23505 ou erro), as sessões de quem perdeu acesso já foram encerradas (CA09).
-     */
-    afterWrite: (written: { userId: string; reducedAccess: boolean }) => Promise<void> = async () =>
-      undefined,
   ): Promise<MemberOutcome<UpdatedMember>> {
     const { confirmPhoneChange: _confirmed, ...memberPatch } = patch;
+    const [target] = await deps.appDb
+      .select({ userId: memberships.userId, role: memberships.role })
+      .from(memberships)
+      .where(and(eq(memberships.tenantId, caller.tenantId), eq(memberships.id, id)))
+      .for("update");
+    if (!target || target.role === "accountant") return { kind: "not_found" };
+    const shared = !(await memberContactIn(
+      deps.appDb,
+      caller.tenantId,
+      caller.actorId,
+      id,
+      target.userId,
+    ));
     const current = await deps.members.get(caller.tenantId, id, OWNER_SCOPE);
     // Contador é cadastrado pela F13 (RF36), não por esta tela.
     if (current === null || (current.role as string) === "accountant") return { kind: "not_found" };
@@ -54,8 +73,6 @@ export function createUpdateMember(deps: MembersDeps) {
       role: "owner",
       status: "active",
     });
-    // Contato é do usuário: com vínculo em outra empresa, a auditoria desta não leva o e-mail.
-    const shared = await deps.directory.hasMembershipElsewhere(current.userId, caller.tenantId);
     const baseCtx = {
       tenantUnitIds: unitIds,
       productPhoneE164: deps.productPhoneE164,
@@ -115,44 +132,44 @@ export function createUpdateMember(deps: MembersDeps) {
       }
     }
 
+    // O próprio dono pode se rebaixar se houver outro dono. Nesse caso a
+    // troca deve preceder o rebaixamento, ainda sob a autorização de dono.
+    const self = current.userId === caller.actorId;
+    const writeContact = async (value: typeof dry.value) => {
+      const { phoneChange, after: final } = value;
+      if (phoneChange !== null || final.email !== before.email) {
+        try {
+          const exclusive = await memberContactIn(
+            deps.appDb,
+            caller.tenantId,
+            caller.actorId,
+            id,
+            current.userId,
+            { phone: phoneChange?.e164 ?? null, email: final.email },
+          );
+          if (!exclusive)
+            throw new ContactRejected(phoneChange !== null ? PHONE_SHARED : EMAIL_SHARED);
+        } catch (error) {
+          if (phoneChange !== null && isUniqueViolation(error, "users_phone_e164_unique"))
+            throw new ContactRejected(PHONE_IN_USE);
+          if (final.email !== before.email && isUniqueViolation(error, "users_email_unique"))
+            throw new ContactRejected(CONTACT_CONFLICT);
+          throw error;
+        }
+      }
+    };
     const result = await deps.members.update(
       caller.tenantId,
       id,
       (state, activeOwnerIds) =>
         planMemberUpdate(state, memberPatch, { ...baseCtx, activeOwnerIds }),
       caller.actorId,
+      self ? writeContact : undefined,
     );
     if (result === null) return { kind: "not_found" };
     if (!result.ok) return { kind: "domain", error: result.error };
 
-    await afterWrite({ userId: current.userId, reducedAccess: result.value.reducesAccess });
-    const { phoneChange, emailChange } = result.value;
-    if (phoneChange !== null || emailChange !== null || (patch.email === null && before.email)) {
-      try {
-        const written = await deps.directory.updateUserContact(
-          current.userId,
-          {
-            ...(phoneChange !== null ? { phoneE164: phoneChange.e164 } : {}),
-            ...(emailChange !== null || patch.email === null
-              ? { email: result.value.after.email }
-              : {}),
-          },
-          caller.tenantId,
-        );
-        // Outra empresa criou um vínculo depois da conferência lá de cima.
-        if (written === "shared") {
-          return { kind: "contact", issue: phoneChange !== null ? PHONE_SHARED : EMAIL_SHARED };
-        }
-      } catch (error) {
-        if (isUniqueViolation(error)) {
-          return {
-            kind: "contact",
-            issue: phoneChange !== null ? PHONE_IN_USE : CONTACT_CONFLICT,
-          };
-        }
-        throw error;
-      }
-    }
+    if (!self) await writeContact(result.value);
     const record = await deps.members.get(caller.tenantId, id, OWNER_SCOPE);
     if (record === null) return { kind: "not_found" };
     return { kind: "ok", value: { record, reducedAccess: result.value.reducesAccess } };

@@ -1,7 +1,7 @@
 import { taxSettingsResponseSchema } from "@app/core/contracts";
 import { uuidv7 } from "@app/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type AuthHarness, startAuthHarness } from "./support/auth-harness";
+import { type AuthHarness, seedTrial, startAuthHarness } from "./support/auth-harness";
 import { PERSONAS, type Persona, TAX_ROUTE_MATRIX } from "./support/route-matrix";
 
 const PASSWORD = "senhaForte1";
@@ -31,6 +31,7 @@ async function addTenant(name: string, status = "active") {
     name,
     status,
   ]);
+  await seedTrial(h.db, tenantId);
   const unitId = uuidv7();
   await admin(
     "insert into units (id, tenant_id, name, city, uf) values ($1, $2, 'Matriz', 'Maceió', 'AL')",

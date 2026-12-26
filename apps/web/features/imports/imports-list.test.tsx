@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { ImportsList } from "./imports-list";
+import { meFixture } from "@/lib/api/me-fixture";
+import { ImportsList, ImportsScreen } from "./imports-list";
 import {
   fakeImportsApi,
   importFixture,
@@ -96,5 +97,42 @@ describe("lista de importações (RF35)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível carregar");
     await user.click(screen.getByRole("button", { name: "Tentar de novo" }));
     await waitFor(() => expect(screen.getByText(/Nenhuma importação ainda/)).toBeInTheDocument());
+  });
+});
+
+describe("lista de importações: conta que não grava (RF37.R3, R6)", () => {
+  function openList(accountStatus: "active" | "read_only" | "canceled", items = [importFixture()]) {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () => new Response(JSON.stringify({ items, nextCursor: null }), { status: 200 }),
+      );
+    const me = meFixture({ context: { ...meFixture().context, accountStatus } });
+    const view = renderWithQuery(<ImportsScreen me={me} />);
+    const requests = () => fetchSpy.mock.calls.map(([url]) => String(url));
+    return { ...view, requests };
+  }
+
+  it("conta ativa: tem Nova importação", async () => {
+    openList("active");
+    await screen.findByRole("table");
+    expect(screen.getByRole("link", { name: "Nova importação" })).toBeInTheDocument();
+  });
+
+  it.each(["read_only", "canceled"] as const)(
+    "conta %s: a lista continua e Nova importação some",
+    async (status) => {
+      const { requests } = openList(status);
+      const table = await screen.findByRole("table");
+      expect(within(table).getByRole("link", { name: "lancamentos.xlsx" })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Nova importação" })).not.toBeInTheDocument();
+      expect(requests()).toHaveLength(1);
+    },
+  );
+
+  it("lista vazia em somente leitura não convida a importar", async () => {
+    openList("read_only", []);
+    expect(await screen.findByText("Nenhuma importação ainda.")).toBeInTheDocument();
+    expect(screen.queryByText(/você pode importar/i)).not.toBeInTheDocument();
   });
 });

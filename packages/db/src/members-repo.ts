@@ -1,3 +1,4 @@
+import type { PlanCatalog } from "@app/core";
 import {
   type AdditionalPermission,
   type AuditDraft,
@@ -14,7 +15,9 @@ import {
 import type { MemberSettings } from "@app/core/contracts";
 import { and, asc, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import { auditLog, memberships, membershipUnits, users, whatsappOptIns } from "../schema";
+import { requireCapacityIn } from "./account-write";
 import { type Database, type Transaction, withTenant } from "./client";
+import { inviteNewContactIn } from "./member-directory";
 import { assertContactUnchanged, ContactChangedError, type ExpectedContact } from "./user-contact";
 import { uuidv7 } from "./uuid";
 
@@ -55,16 +58,18 @@ export interface MembersRepo {
     userId: string,
     plan: { membership: MembershipDraft; audit: AuditDraft },
     expected: ExpectedContact,
+    newPhone?: string,
   ): Promise<{ created: boolean; id: string } | "contact_changed">;
   /**
    * Trava os donos e o alvo, lê o estado, chama `step` e, se `ok`, grava o `after` e a auditoria.
    * `null`: alvo inexistente na empresa. `actorId` entra na auditoria.
    */
-  update<T extends { after: MemberState; audit: AuditDraft }>(
+  update<T extends { after: MemberState; audit: AuditDraft; reducesAccess?: boolean }>(
     tenantId: string,
     id: string,
     step: (before: MemberState, activeOwnerIds: string[]) => Result<T, DomainError>,
     actorId: string,
+    beforeWrite?: (result: T) => Promise<void>,
   ): Promise<Result<T, DomainError> | null>;
   setStatus(
     tenantId: string,
@@ -92,7 +97,7 @@ type MemberRow = {
 
 const escapeLike = (text: string) => text.replace(/[\\%_]/g, (c) => `\\${c}`);
 
-export function createMembersRepo(db: Database): MembersRepo {
+export function createMembersRepo(db: Database, catalog?: PlanCatalog): MembersRepo {
   const columns = {
     id: memberships.id,
     userId: memberships.userId,
@@ -290,35 +295,48 @@ export function createMembersRepo(db: Database): MembersRepo {
       });
     },
 
-    insert(tenantId, userId, plan, expected) {
+    insert(tenantId, userId, plan, expected, newPhone) {
       const write = withTenant(db, tenantId, async (tx) => {
         const m = plan.membership;
         const id = uuidv7();
-        const [created] = await tx
-          .insert(memberships)
-          .values({
-            id,
-            tenantId,
-            userId,
-            role: m.role,
-            allUnits: m.allUnits,
-            defaultUnitId: m.defaultUnitId,
-            status: m.status,
-            permissions: [...m.permissions],
-            panelAccess: m.panelAccess,
-            displayName: m.displayName,
-            invitedBy: m.invitedBy,
-            invitedAt: m.invitedAt,
-          })
-          .onConflictDoNothing({ target: [memberships.tenantId, memberships.userId] })
-          .returning({ id: memberships.id });
-        if (!created) {
+        // O mesmo convite continua idempotente mesmo quando a última vaga já foi usada.
+        if (newPhone === undefined) {
           const [existing] = await tx
             .select({ id: memberships.id })
             .from(memberships)
             .where(and(eq(memberships.tenantId, tenantId), eq(memberships.userId, userId)));
-          if (!existing) throw new Error("vínculo em conflito não encontrado");
-          return { created: false, id: existing.id };
+          if (existing) return { created: false, id: existing.id };
+        }
+        await requireCapacityIn(tx, tenantId, { countedUsers: 1 }, catalog);
+        if (newPhone !== undefined) {
+          await inviteNewContactIn(tx, tenantId, userId, id, m, expected.email, newPhone);
+        } else {
+          const [created] = await tx
+            .insert(memberships)
+            .values({
+              id,
+              tenantId,
+              userId,
+              role: m.role,
+              allUnits: m.allUnits,
+              defaultUnitId: m.defaultUnitId,
+              status: m.status,
+              permissions: [...m.permissions],
+              panelAccess: m.panelAccess,
+              displayName: m.displayName,
+              invitedBy: m.invitedBy,
+              invitedAt: m.invitedAt,
+            })
+            .onConflictDoNothing({ target: [memberships.tenantId, memberships.userId] })
+            .returning({ id: memberships.id });
+          if (!created) {
+            const [existing] = await tx
+              .select({ id: memberships.id })
+              .from(memberships)
+              .where(and(eq(memberships.tenantId, tenantId), eq(memberships.userId, userId)));
+            if (!existing) throw new Error("vínculo em conflito não encontrado");
+            return { created: false, id: existing.id };
+          }
         }
         await assertContactUnchanged(tx, userId, expected);
         if (!m.allUnits && m.unitIds.length > 0) {
@@ -337,13 +355,16 @@ export function createMembersRepo(db: Database): MembersRepo {
       });
     },
 
-    update(tenantId, id, step, actorId) {
+    update(tenantId, id, step, actorId, beforeWrite) {
       return withTenant(db, tenantId, async (tx) => {
         const loaded = await lockAndLoad(tx, tenantId, id);
         if (!loaded) return null;
         const result = step(loaded.state, loaded.activeOwnerIds);
         if (!result.ok) return result;
         const { after, audit: draft } = result.value;
+        if (result.value.reducesAccess)
+          await tx.execute(sql`select end_member_sessions(${tenantId},${actorId},${id})`);
+        await beforeWrite?.(result.value);
         await tx
           .update(memberships)
           .set({
@@ -398,6 +419,10 @@ export function createMembersRepo(db: Database): MembersRepo {
         if (next === state.status) {
           return ok({ id, status: state.status, deactivatedAt: loaded.deactivatedAt });
         }
+        if (next !== "deactivated" && (state.role as string) !== "accountant")
+          await requireCapacityIn(tx, tenantId, { countedUsers: 1 }, catalog);
+        if (next === "deactivated" && (state.role as string) !== "accountant")
+          await tx.execute(sql`select end_member_sessions(${tenantId},${actorId},${id})`);
         const deactivatedAt = next === "deactivated" ? new Date() : null;
         await tx
           .update(memberships)

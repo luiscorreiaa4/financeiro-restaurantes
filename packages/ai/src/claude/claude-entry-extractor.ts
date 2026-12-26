@@ -9,7 +9,7 @@ import {
 } from "@app/core";
 import { buildSystem, buildUserText } from "../extraction/prompt";
 import { llmUsageRecord } from "../pricing";
-import type { LlmClient, LlmMessage, LlmResponse } from "./llm-client";
+import { deniedAsResult, type LlmClient, type LlmMessage, type LlmResponse } from "./llm-client";
 
 /** Texto acima disso começa direto no modelo avançado (sinal objetivo, RNF08.R3). */
 export const LONG_MESSAGE_CHARS = 600;
@@ -44,68 +44,80 @@ function describeInvalid(response: LlmResponse): { raw: string; detail: string }
  * Extrator de lançamentos por Claude (E6). Começa no Haiku; vai ao Sonnet por sinais objetivos:
  * mensagem longa (já na entrada), saída inválida (a nova tentativa, com o erro, é no Sonnet) e
  * intenção `unclear`. Nunca pela "confiança" declarada pelo modelo. Cada chamada gera um registro
- * de uso (RNF08). Falha de rede/API sobe como exceção para o job ser retentado.
+ * de uso (RNF08). A segunda chamada, e a repetição do SDK, só saem se `mayCallAgain`, quando
+ * houver, deixar. Falha de rede/API sobe como exceção para o job ser retentado.
  */
 export function createClaudeEntryExtractor(deps: ClaudeEntryExtractorDeps): EntryExtractor {
   return {
-    async extract(input) {
-      const system = buildSystem(input.context);
-      const first: LlmMessage = {
-        role: "user",
-        text: buildUserText({ today: input.today, ...(input.text ? { text: input.text } : {}) }),
-        ...(input.image ? { image: input.image } : {}),
-      };
-      const usage: AiUsageRecord[] = [];
-
-      const attempt = async (model: string, messages: readonly LlmMessage[]): Promise<Attempt> => {
-        const response = await deps.llm.complete({
-          model,
-          schema: ExtractionResultSchema,
-          system,
-          messages,
-        });
-        const record = llmUsageRecord(model, response.usage);
-        usage.push(record);
-        input.onUsage?.(record);
-        if (response.stopReason === "refusal") return { kind: "refused" };
-        const invalid = describeInvalid(response);
-        if (invalid !== null) return { kind: "invalid", ...invalid };
-        return {
-          kind: "ok",
-          result: ExtractionResultSchema.parse(JSON.parse(response.text ?? "")),
+    extract: (input) =>
+      deniedAsResult<Awaited<ReturnType<EntryExtractor["extract"]>>>(async () => {
+        const system = buildSystem(input.context);
+        const first: LlmMessage = {
+          role: "user",
+          text: buildUserText({ today: input.today, ...(input.text ? { text: input.text } : {}) }),
+          ...(input.image ? { image: input.image } : {}),
         };
-      };
+        const usage: AiUsageRecord[] = [];
 
-      const long = (input.text?.length ?? 0) > LONG_MESSAGE_CHARS;
-      const startModel = long ? deps.models.advanced : deps.models.default;
-      let current = await attempt(startModel, [first]);
+        const attempt = async (
+          model: string,
+          messages: readonly LlmMessage[],
+        ): Promise<Attempt> => {
+          const response = await deps.llm.complete({
+            model,
+            schema: ExtractionResultSchema,
+            system,
+            messages,
+            ...(input.mayCallAgain ? { mayCallAgain: input.mayCallAgain } : {}),
+          });
+          const record = llmUsageRecord(model, response.usage);
+          usage.push(record);
+          input.onUsage?.(record);
+          if (response.stopReason === "refusal") return { kind: "refused" };
+          const invalid = describeInvalid(response);
+          if (invalid !== null) return { kind: "invalid", ...invalid };
+          return {
+            kind: "ok",
+            result: ExtractionResultSchema.parse(JSON.parse(response.text ?? "")),
+          };
+        };
 
-      if (current.kind === "refused") return err({ code: "LlmRefused" });
+        const long = (input.text?.length ?? 0) > LONG_MESSAGE_CHARS;
+        const startModel = long ? deps.models.advanced : deps.models.default;
+        let current = await attempt(startModel, [first]);
 
-      if (current.kind === "invalid") {
-        // Nova tentativa com o erro, já no modelo avançado (RF12.R18).
-        const retryMessages: LlmMessage[] = [
-          first,
-          ...(current.raw === "" ? [] : [{ role: "assistant" as const, text: current.raw }]),
-          {
-            role: "user",
-            text: `A resposta anterior foi recusada pela validação (${current.detail}). Responda de novo no formato pedido.`,
-          },
-        ];
-        const firstDetail = current.detail;
-        current = await attempt(deps.models.advanced, retryMessages);
         if (current.kind === "refused") return err({ code: "LlmRefused" });
-        if (current.kind === "invalid") {
-          return fail("ExtractionInvalid", { detail: `${firstDetail}|${current.detail}` });
-        }
-      } else if (current.result.intent === "unclear" && startModel !== deps.models.advanced) {
-        const retried = await attempt(deps.models.advanced, [first]);
-        // Se o modelo avançado falhar, vale a pergunta do primeiro.
-        if (retried.kind === "ok") current = retried;
-      }
 
-      if (current.kind !== "ok") return fail("ExtractionInvalid", { detail: "inesperado" });
-      return ok({ result: current.result, usage });
-    },
+        if (current.kind === "invalid") {
+          // Nova tentativa com o erro, já no modelo avançado (RF12.R18).
+          const retryMessages: LlmMessage[] = [
+            first,
+            ...(current.raw === "" ? [] : [{ role: "assistant" as const, text: current.raw }]),
+            {
+              role: "user",
+              text: `A resposta anterior foi recusada pela validação (${current.detail}). Responda de novo no formato pedido.`,
+            },
+          ];
+          const firstDetail = current.detail;
+          if (input.mayCallAgain && !(await input.mayCallAgain())) {
+            return err({ code: "ai_call_denied" });
+          }
+          current = await attempt(deps.models.advanced, retryMessages);
+          if (current.kind === "refused") return err({ code: "LlmRefused" });
+          if (current.kind === "invalid") {
+            return fail("ExtractionInvalid", { detail: `${firstDetail}|${current.detail}` });
+          }
+        } else if (current.result.intent === "unclear" && startModel !== deps.models.advanced) {
+          if (input.mayCallAgain && !(await input.mayCallAgain())) {
+            return err({ code: "ai_call_denied" });
+          }
+          const retried = await attempt(deps.models.advanced, [first]);
+          // Se o modelo avançado falhar, vale a pergunta do primeiro.
+          if (retried.kind === "ok") current = retried;
+        }
+
+        if (current.kind !== "ok") return fail("ExtractionInvalid", { detail: "inesperado" });
+        return ok({ result: current.result, usage });
+      }),
   };
 }

@@ -470,6 +470,13 @@ describe("classifyPanelEntry", () => {
       reason: "owner_no_unit",
     });
   });
+  it("convite de dono sem unidade não confere o acesso restrito de dono ativo", () => {
+    const invited = vinculo({ ...semUnidade, status: "invited" });
+    expect(classifyPanelEntry([invited], false)).toEqual({
+      kind: "restricted",
+      reason: "no_membership",
+    });
+  });
   it("dono em empresa cancelada sem unidade entra restrito", () => {
     expect(
       classifyPanelEntry([vinculo({ ...semUnidade, accountStatus: "canceled" })], true),

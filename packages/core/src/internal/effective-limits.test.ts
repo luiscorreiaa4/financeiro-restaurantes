@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { WHATSAPP_QUERIES_PER_MONTH } from "../media/limits";
+import { queryQuotaStatus } from "../usage/query-quota";
 import { AI_COST_DEFAULTS } from "./cost-limits";
 import {
   effectiveLimits,
@@ -14,6 +15,25 @@ const DAY = 86_400_000;
 const defaults = { ...AI_COST_DEFAULTS, queriesPerMonth: WHATSAPP_QUERIES_PER_MONTH };
 
 describe("limites efetivos da empresa (C11)", () => {
+  it("aplica a cota do plano sem alterar as referências de custo da P20", () => {
+    for (const plan of ["trial", "essential", "founder"] as const) {
+      expect(effectiveLimits(null, plan).queriesPerMonth).toBe(300);
+    }
+    const limits = effectiveLimits(NO_OVERRIDES, "professional");
+    expect(limits).toEqual({ ...AI_COST_DEFAULTS, queriesPerMonth: 1000 });
+    expect(queryQuotaStatus(799, limits.queriesPerMonth).warn).toBe(false);
+    expect(queryQuotaStatus(800, limits.queriesPerMonth).warn).toBe(true);
+    expect(queryQuotaStatus(1000, limits.queriesPerMonth).ratioPermille).toBe(1000);
+  });
+
+  it("a sobreposição da empresa prevalece até no Profissional e com cota zero", () => {
+    for (const queriesPerMonth of [0, 42]) {
+      expect(effectiveLimits({ queriesPerMonth }, "professional").queriesPerMonth).toBe(
+        queriesPerMonth,
+      );
+    }
+  });
+
   it("sem sobreposição vale o padrão", () => {
     expect(effectiveLimits(null)).toEqual(defaults);
     expect(effectiveLimits({})).toEqual(defaults);

@@ -1,7 +1,24 @@
-import type { ClaimedInboundMessage, InboundProcessingRepo } from "@app/core";
+import type { ClaimedInboundMessage, InboundProcessingRepo, InboundRefusal } from "@app/core";
 import { z } from "zod";
 import type { JobLogger } from "../../infra/logger";
 import type { ProcessInboundJob } from "./ingest-webhook";
+
+/** A decisão já foi gravada. A retentativa deve entregar só a resposta. */
+export class InboundDeliveryError extends Error {
+  constructor(
+    readonly refusal:
+      | InboundRefusal
+      | "InboundUndo"
+      | "InboundEdit"
+      | "InboundLimited"
+      | "InboundAmbiguous"
+      | "ConfirmationDelivery"
+      | "CorrectionDelivery",
+  ) {
+    super(refusal);
+    this.name = "InboundDeliveryError";
+  }
+}
 
 const processInboundJobSchema = z.object({
   inboundMessageId: z.uuid(),
@@ -47,6 +64,11 @@ export function createProcessInbound(deps: {
   /** Chamado na falha definitiva, para avisar o usuário (RF19.R4). Erros aqui são ignorados. */
   onFinalFailure?: (message: ClaimedInboundMessage) => Promise<void>;
   /**
+   * Houve saída, mas só do aviso de descarte? Aí a falha ainda precisa ser dita. Sem isto, ou se a
+   * leitura falhar, qualquer saída dispensa o aviso.
+   */
+  onlyDiscardNotice?: (inboundMessageId: string) => Promise<boolean>;
+  /**
    * Chamado com a mensagem já `processed` (alerta de custo, RF21.R4). Erro aqui nunca falha nem
    * repete o job; só o código curto vai para o log.
    */
@@ -72,11 +94,17 @@ export function createProcessInbound(deps: {
       await deps.route(message);
       await deps.repo.markProcessed(inboundMessageId);
     } catch (error) {
-      const errorCode = describeError(error);
+      const errorCode =
+        error instanceof InboundDeliveryError ? error.refusal : describeError(error);
       const lastAttempt = attempt.retryCount >= attempt.retryLimit;
       if (lastAttempt) {
-        await deps.repo.markFailed(inboundMessageId, errorCode);
-        await deps.onFinalFailure?.(message).catch(() => undefined);
+        const failed = await deps.repo.markFailed(inboundMessageId, errorCode);
+        const unanswered = async () =>
+          failed === true ||
+          (failed === "delivery" &&
+            (await deps.onlyDiscardNotice?.(inboundMessageId).catch(() => false)) === true);
+        if (!(error instanceof InboundDeliveryError) && (await unanswered()))
+          await deps.onFinalFailure?.(message).catch(() => undefined);
       }
       deps.logger.warn(
         { ...fields, errorCode, lastAttempt, durationMs: elapsed(startedAt) },

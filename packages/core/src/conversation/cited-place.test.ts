@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchCitedPlace } from "./cited-place";
+import { matchCitedInactiveUnit, matchCitedPlace, resolveCitedPlace } from "./cited-place";
 import type { SenderMembership } from "./sender";
 
 const TENANT_A = "0190a1b2-0000-7000-8000-00000000000a";
@@ -46,6 +46,111 @@ const praia = membership({
   tenantName: "Bistrô Praia",
   tenantUnitIds: ["uB"],
   tenantUnits: [unit("uB", "Praia", ["litoral"])],
+});
+
+describe("resolveCitedPlace (RF11.R5): ausência, ambiguidade e citação", () => {
+  const demo = membership({
+    membershipId: "m-demo",
+    tenantId: TENANT_A,
+    tenantName: "Restaurante Demo",
+    tenantUnitIds: ["uA"],
+    tenantUnits: [unit("uA", "Praia", ["litoral"])],
+  });
+  const demo2 = (status: Unit["status"] = "active") =>
+    membership({
+      membershipId: "m-demo2",
+      tenantId: TENANT_B,
+      tenantName: "Restaurante Demo 2",
+      tenantUnitIds: ["uB"],
+      tenantUnits: [unit("uB", "Filial", ["litoral"], status)],
+    });
+
+  it("sem casamento é ausência, não ambiguidade", () => {
+    expect(resolveCitedPlace("50 de carne", [demo, demo2()], demo)).toEqual({ kind: "none" });
+  });
+
+  it.each(["active", "inactive"] as const)(
+    "apelido repetido entre empresas (segunda %s) é ambíguo com qualquer preferida",
+    (status) => {
+      const other = demo2(status);
+      for (const current of [demo, other])
+        expect(resolveCitedPlace("50 no litoral", [demo, other], current)).toEqual({
+          kind: "ambiguous",
+        });
+    },
+  );
+
+  it("o nome da empresa no texto desfaz a ambiguidade", () => {
+    const other = demo2();
+    expect(resolveCitedPlace("50 no litoral do restaurante demo 2", [demo, other], demo)).toEqual({
+      kind: "cited",
+      membership: other,
+      unitId: "uB",
+    });
+    expect(resolveCitedPlace("50 no litoral do restaurante demo", [demo, other], other)).toEqual({
+      kind: "cited",
+      membership: demo,
+      unitId: "uA",
+    });
+  });
+
+  it.each(["Bar", "Sabor", "Restaurante"])(
+    'nome de empresa só com palavras comuns ("%s") não desfaz o empate (DE-26)',
+    (tenantName) => {
+      const common = membership({ ...demo2(), tenantName });
+      const text = `50 de cerveja pro ${tenantName.toLowerCase()} no litoral`;
+      // "restaurante demo" só é distintivo quando a outra empresa não se chama "Restaurante".
+      for (const current of [demo, common]) {
+        expect(resolveCitedPlace(text, [demo, common], current)).toEqual({ kind: "ambiguous" });
+        expect(
+          resolveCitedPlace(`${text} do restaurante demo`, [demo, common], current),
+        ).toMatchObject({ kind: "cited", membership: demo, unitId: "uA" });
+      }
+    },
+  );
+
+  it("devolve a unidade citada, inclusive a inativa", () => {
+    const only = demo2("inactive");
+    expect(resolveCitedPlace("50 na filial", [demo, only], demo)).toEqual({
+      kind: "cited",
+      membership: only,
+      unitId: "uB",
+    });
+  });
+});
+
+describe("matchCitedInactiveUnit (RF04.CA03)", () => {
+  const closed = membership({
+    ...praia,
+    tenantUnits: [unit("uB", "Praia", ["litoral"], "inactive")],
+  });
+
+  it("acha o apelido da unidade inativa e leva à empresa dela", () => {
+    expect(matchCitedInactiveUnit("50 no litoral", [centro, closed], centro)).toEqual({
+      membership: closed,
+      unitId: "uB",
+    });
+  });
+
+  it("apelido que também é de uma unidade ativa é ambíguo", () => {
+    const both = membership({
+      tenantUnits: [unit("u1", "Matriz", ["loja"]), unit("u2", "Praia", ["loja"], "inactive")],
+    });
+    expect(matchCitedInactiveUnit("50 na loja", [both], both)).toBeNull();
+  });
+
+  it("o termo mais longo vence o que está contido nele", () => {
+    const old = membership({
+      tenantUnits: [unit("u1", "Matriz", []), unit("u2", "Matriz Antiga", [], "inactive")],
+    });
+    expect(matchCitedInactiveUnit("50 na matriz antiga", [old], old)?.unitId).toBe("u2");
+    expect(matchCitedInactiveUnit("50 na matriz", [old], old)).toBeNull();
+  });
+
+  it("inativa fora do acesso do vínculo não conta", () => {
+    const restricted = membership({ ...closed, allUnits: false, unitIds: [] });
+    expect(matchCitedInactiveUnit("50 no litoral", [restricted], restricted)).toBeNull();
+  });
 });
 
 describe("matchCitedPlace", () => {

@@ -22,6 +22,7 @@ import {
   createFailStuckFeeReapply,
   createRunFeeReapply,
 } from "../src/modules/fee-reapply/run-fee-reapply";
+import { seedTrial } from "./support/auth-harness";
 
 const FAST: FeeReapplyQueueConfig = {
   retryLimit: 1,
@@ -55,6 +56,7 @@ async function seed() {
   const entryId = uuidv7();
   const q = (sql: string, p: unknown[]) => db.admin.query(sql, p);
   await q("insert into tenants (id, name) values ($1, 'T')", [tenantId]);
+  await seedTrial(db, tenantId, clock.now());
   await q("insert into units (id, tenant_id, name) values ($1, $2, 'M')", [unitId, tenantId]);
   await q("insert into users (id, name, phone_e164) values ($1, 'D', $2)", [
     userId,
@@ -143,7 +145,7 @@ describe("filas de reaplicação de taxa", () => {
       runFeeReapply: createRunFeeReapply({
         repo,
         store: createEntryStore(appDb),
-        access: createPanelAccessStore(createDatabase(db.auth), appDb),
+        access: createPanelAccessStore(createDatabase(db.auth), appDb, clock),
         clock,
         logger,
       }),

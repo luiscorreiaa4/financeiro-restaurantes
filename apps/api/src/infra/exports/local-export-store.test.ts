@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  createGatedExportStore,
   createInMemoryExportStore,
   createLocalExportStore,
   exportFileKey,
@@ -38,6 +39,41 @@ describe("store em memória", () => {
     await store.delete(key);
     await store.delete(key);
     expect(await store.get(key)).toBeNull();
+  });
+});
+
+describe("encerramento (RF37.R6)", () => {
+  const OTHER = "0192f0a0-0000-7000-8000-000000000009";
+
+  it("em memória: lista só a empresa e recusa remover a de outra", async () => {
+    const store = createInMemoryExportStore();
+    const own = exportFileKey(TENANT, EXPORT, "csv");
+    const other = exportFileKey(OTHER, EXPORT, "csv");
+    for (const key of [own, other]) await store.put(key, new Uint8Array([1]));
+    expect(await store.list(TENANT)).toEqual([own]);
+    await expect(store.purge({ tenantId: TENANT, key: other })).rejects.toThrow();
+    await store.purge({ tenantId: TENANT, key: own });
+    expect(store.keys()).toEqual([other]);
+  });
+
+  it("a gravação entra no registro da empresa da chave e é desfeita se ele cair", async () => {
+    const store = createInMemoryExportStore();
+    const entered: string[] = [];
+    let kept = true;
+    const gated = createGatedExportStore(store, {
+      enter: async (tenantId) => {
+        entered.push(tenantId);
+        return { signal: new AbortController().signal, release: async () => kept };
+      },
+    });
+    const key = exportFileKey(TENANT, EXPORT, "csv");
+    await gated.put(key, new Uint8Array([1]));
+    expect(entered).toEqual([TENANT]);
+    expect(store.keys()).toEqual([key]);
+    await store.delete(key);
+    kept = false;
+    await expect(gated.put(key, new Uint8Array([1]))).rejects.toThrow("file_gate_lost");
+    expect(store.keys()).toEqual([]);
   });
 });
 

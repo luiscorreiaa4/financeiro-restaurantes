@@ -17,7 +17,9 @@ import {
   type MediaDownloader,
   type MessageSender,
   normalizeBrazilianPhone,
+  PLAN_CATALOG,
   parseStaffEmails,
+  type TenantFileArea,
   type Transcriber,
 } from "@app/core";
 import {
@@ -28,8 +30,10 @@ import {
   createCategoriesSettingsRepo,
   createChoiceStore,
   createDatabase,
+  createDeliveredNoticeCheck,
   createEntryStore,
   createFeeReapplyRepo,
+  createFileGate,
   createImportRepo,
   createInboundIngestRepo,
   createInboundMediaRepo,
@@ -48,6 +52,7 @@ import {
   createPanelAccessStore,
   createPool,
   createReferralCodeAdmin,
+  createSavedEffectCheck,
   createSenderDirectory,
   createSignupRepo,
   createSignupStore,
@@ -74,17 +79,19 @@ import { createSystemClock } from "./infra/clock";
 import { createDevMessageSender } from "./infra/dev-message-sender";
 import { createFileEmailSender } from "./infra/email/file-email-sender";
 import { createExportLinkSigner } from "./infra/exports/export-link";
-import { createLocalExportStore } from "./infra/exports/local-export-store";
+import { createGatedExportStore, createLocalExportStore } from "./infra/exports/local-export-store";
 import { type ExportWorker, startExportWorker } from "./infra/exports-worker";
+import { createFakeBillingGateway } from "./infra/fake-billing-gateway";
 import { type FeeReapplyWorker, startFeeReapplyWorker } from "./infra/fee-reapply-worker";
 import { type ImportsWorker, startImportsWorker } from "./infra/imports-worker";
 import { createLogger, type JobLogger } from "./infra/logger";
 import { createDevFileMediaDownloader } from "./infra/media/dev-file-media-downloader";
 import { createFfmpegAudioConverter } from "./infra/media/ffmpeg-audio-converter";
-import { createLocalMediaStore } from "./infra/media/local-media-store";
+import { createGatedMediaStore, createLocalMediaStore } from "./infra/media/local-media-store";
 import { createQrReader } from "./infra/media/qr-reader";
 import { createPgBossQueue } from "./infra/pg-boss-queue";
 import { type ProcessInboundWorker, startProcessInboundWorker } from "./infra/pg-boss-worker";
+import { type SubscriptionWorker, startSubscriptionWorker } from "./infra/subscription-worker";
 import { createCheckEntry, createCheckSession } from "./modules/auth/check-session";
 import { createEntryHandlers } from "./modules/entries/entry-handlers";
 import { createDeleteExportFile } from "./modules/exports/delete-export-file";
@@ -97,6 +104,7 @@ import {
 import { createAnalyzeImport } from "./modules/imports/analyze-import";
 import { createApplyImport } from "./modules/imports/apply-import";
 import { createFailStuckImport } from "./modules/imports/fail-stuck-import";
+import { onlyDiscardNotice } from "./modules/inbound/discard-notice";
 import { createIngestWebhook } from "./modules/inbound/ingest-webhook";
 import { createFailureNotifier } from "./modules/inbound/notify-failure";
 import { createProcessInbound } from "./modules/inbound/process-inbound";
@@ -123,6 +131,13 @@ import { createCreateAccount } from "./modules/signup/create-account";
 import { createCreateCompany } from "./modules/signup/create-company";
 import { createRequestSignupCode } from "./modules/signup/request-signup-code";
 import { createVerifySignupCode } from "./modules/signup/verify-signup-code";
+import { createCloseAccount } from "./modules/subscription/close-account";
+import { createFullExport, createProcessAccount } from "./modules/subscription/full-export";
+import { createPurgeFiles } from "./modules/subscription/purge-files";
+import { createBillingService } from "./modules/subscription/reconcile";
+
+/** Sem provedor selecionado, nenhuma venda ou comunicação externa em produção. */
+const runsSubscriptionWorker = (env: Pick<Env, "NODE_ENV">) => env.NODE_ENV !== "production";
 
 export interface Composition {
   readonly deps: AppDeps;
@@ -161,6 +176,9 @@ export async function compose(
       settings: auth.settings,
       restricted: auth.restricted,
       usage: auth.usage,
+      subscription: auth.subscription,
+      fullExport: auth.fullExport,
+      restrictedSubscription: auth.restrictedSubscription,
       ...(auth.internal ? { internal: auth.internal } : {}),
     },
     async close() {
@@ -192,6 +210,9 @@ function composeAuth(
   settings: NonNullable<AppDeps["settings"]>;
   restricted: NonNullable<AppDeps["restricted"]>;
   usage: NonNullable<AppDeps["usage"]>;
+  subscription: NonNullable<AppDeps["subscription"]>;
+  fullExport: NonNullable<AppDeps["fullExport"]>;
+  restrictedSubscription: NonNullable<AppDeps["restrictedSubscription"]>;
   /** Painel interno; ausente sem `DATABASE_INTERNAL_URL`. */
   internal: AppDeps["internal"];
   close(): Promise<void>;
@@ -209,6 +230,8 @@ function composeAuth(
   // Painel (F2): dado de tenant pelo papel `app`, sob RLS; os vínculos pelo `app_auth`.
   const appPool = createPool(env.DATABASE_URL);
   const appDb = createDatabase(appPool);
+  // Dreno do encerramento (RF37.R6): uploads e downloads seguram a conta aberta enquanto duram.
+  const gate = createFileGate({ connectionString: env.DATABASE_URL, appDb });
   // Painel interno (RF38): pool próprio do papel `app_internal`. Obrigatória em produção; em
   // desenvolvimento, sem a variável o painel interno fica desligado.
   const internalPool =
@@ -262,6 +285,45 @@ function composeAuth(
     secure: env.NODE_ENV !== "development",
   };
   const internalDb = internalPool === null ? null : createDatabase(internalPool);
+  const exportStore = createExportFileStore(env);
+  const ownedUnits = createOwnedUnitsStore(authDb);
+  // Assinatura (F9, RF37): a rota só registra o comando; quem fala com o adaptador é o worker.
+  const subscription = {
+    appDb,
+    clock,
+    registerCommandIn: createBillingService({
+      appDb,
+      clock,
+      catalog: PLAN_CATALOG,
+      logger,
+      gateway: {
+        submit: async () => {
+          throw new Error("cobrança só é enviada pelo worker");
+        },
+        reconcile: async () => [],
+      },
+      notify: async () => undefined,
+    }).registerCommandIn,
+    queries: createWhatsappQueryStore(appDb),
+    quotaFor: createQueriesQuotaFor(createTenantLimitsStore(appDb)),
+    newId: uuidv7,
+  };
+  // Pacote integral (F9, RF37.R6): a rota só grava o pedido e serve as cópias; o worker gera.
+  const fullExport = {
+    requestFullExport: createFullExport({
+      appDb,
+      store: exportStore,
+      queue,
+      clock,
+      logger,
+      notify: async () => {
+        throw new Error("aviso de entrega só é enviado pelo worker");
+      },
+    }).requestFullExport,
+    generationAvailable: runsSubscriptionWorker(env),
+    store: exportStore,
+    gate,
+  };
   return {
     deps: {
       gateway,
@@ -331,7 +393,7 @@ function composeAuth(
     panel: { ...panel, gateway, internalStaff },
     // Lançamentos (F3a, F3b): os mesmos guards e o mesmo banco do painel, mais o relógio, o
     // cadastro e a gravação da edição (o mesmo `EntryStore` do canal, pelo papel `app`).
-    entries: { ...panel, clock, store: createEntryStore(appDb), newId: uuidv7 },
+    entries: { ...panel, clock, newId: uuidv7 },
     // Relatórios (F4, F12): os mesmos guards do painel, mais o imposto estimado (RF39).
     reports: { ...panel, taxRepo: createTaxRepo(appDb) },
     // Importações (E14b): a mesma pasta de arquivos do worker; o XML é registrado na requisição.
@@ -340,7 +402,10 @@ function composeAuth(
       clock,
       imports: createImportRepo(appDb),
       // Só depende de NODE_ENV: o servidor não passa a cair com `CHANNEL_MODE=whatsapp` (webhook).
-      media: createLocalMediaStore({ directory: env.DEV_MEDIA_DIR, nodeEnv: env.NODE_ENV }),
+      media: createGatedMediaStore(
+        createLocalMediaStore({ directory: env.DEV_MEDIA_DIR, nodeEnv: env.NODE_ENV }),
+        gate,
+      ),
       queue,
       store: createEntryStore(appDb),
       // Sem a chave da IA, os itens da nota vão para "Outras despesas".
@@ -377,30 +442,36 @@ function composeAuth(
       productPhoneE164: productPhoneOf(env.PRODUCT_WHATSAPP_NUMBER),
       email,
       loginUrl: new URL("/login", env.APP_URL).toString(),
-      deleteSessionsExcept: (userId, keep) => store.deleteSessionsExcept(userId, keep),
     },
     // Reativar unidade no acesso restrito (F6a): lê pelo `app_auth`, grava pelo `app`.
     restricted: {
+      appDb,
+      clock,
       checkEntry,
-      ownedUnits: createOwnedUnitsStore(authDb),
+      ownedUnits,
       unitSettings: createUnitSettingsRepo(appDb),
     },
     // Exportação (F5): a mesma pasta de arquivos do worker; o link é assinado com o AUTH_SECRET.
     exports: {
       ...panel,
       clock,
-      store: createExportFileStore(env),
+      store: exportStore,
+      gate,
       queue,
       linkSigner: createExportLinkSigner(env.AUTH_SECRET, clock),
       newId: uuidv7,
     },
-    // Cota de consultas do dono (F10c, RF21.Obs1): a mesma contagem e a mesma cota do canal.
+    // Cota de consultas do dono (F10c, RF21.Obs1): o consumo cobrado e a mesma cota do canal.
     usage: {
       ...panel,
       clock,
       queries: createWhatsappQueryStore(appDb),
       quotaFor: createQueriesQuotaFor(createTenantLimitsStore(appDb)),
     },
+    subscription: { ...panel, ...subscription },
+    fullExport: { ...panel, clock, ...fullExport },
+    // Dono sem unidade ativa (DD-55): o mesmo serviço, com a empresa saindo do vínculo.
+    restrictedSubscription: { ...subscription, ...fullExport, checkEntry, ownedUnits },
     // Painel interno (F10a, RF38): as mesmas sessões, dados pelo papel `app_internal`.
     internal:
       internalDb === null
@@ -435,7 +506,7 @@ function composeAuth(
           },
     async close() {
       await background.drain();
-      await Promise.all([pool.end(), appPool.end(), internalPool?.end()]);
+      await Promise.all([gate.close(), pool.end(), appPool.end(), internalPool?.end()]);
     },
   };
 }
@@ -470,6 +541,7 @@ export async function composeWorker(
   exportWorker: ExportWorker;
   feeReapplyWorker: FeeReapplyWorker;
   importsWorker: ImportsWorker;
+  subscriptionWorker: SubscriptionWorker | null;
   close(): Promise<void>;
 }> {
   if (env.DATABASE_INGEST_URL === undefined) {
@@ -479,6 +551,9 @@ export async function composeWorker(
   const appPool = createPool(env.DATABASE_URL);
   const ingestDb = createDatabase(ingestPool);
   const appDb = createDatabase(appPool);
+  // Dreno do encerramento (RF37.R6): toda gravação de arquivo do worker passa por ele.
+  const gate = createFileGate({ connectionString: env.DATABASE_URL, appDb });
+  const mediaStore = createMediaStore(env);
   if (env.DATABASE_AUTH_URL === undefined) {
     throw new Error("DATABASE_AUTH_URL é obrigatória para o worker de exportação (papel app_auth)");
   }
@@ -491,7 +566,10 @@ export async function composeWorker(
   const clock = createSystemClock();
   const llm = createAnthropicLlmClient(env.ANTHROPIC_API_KEY);
   const models = { default: env.AI_MODEL_DEFAULT, advanced: env.AI_MODEL_ADVANCED };
-  const sender = createMessageSender(env, createOutboundMessageRepo(ingestDb));
+  const sender = createMessageSender(
+    env,
+    createOutboundMessageRepo({ ingest: ingestDb, app: appDb }),
+  );
   const entryStore = createEntryStore(appDb);
   // Quem enfileira no worker (exportação e planilha recebida pelo WhatsApp).
   const queue = await createPgBossQueue(env.DATABASE_ADMIN_URL, onQueueError);
@@ -518,7 +596,7 @@ export async function composeWorker(
     clock,
     media: {
       downloader: createMediaDownloader(env),
-      store: createMediaStore(env),
+      store: createGatedMediaStore(mediaStore, gate),
       inbound: createInboundMediaRepo(ingestDb),
       audioConverter: createFfmpegAudioConverter(),
       transcriber: createTranscriber(env),
@@ -542,6 +620,7 @@ export async function composeWorker(
     ...defaultHandlers(logger),
     ...entryHandlers,
     summaryShortcut: queryHandlers.shortcut,
+    resumeQuery: queryHandlers.resume,
     switchUnit: switchHandlers.switchUnit,
     switchTenant: switchHandlers.switchTenant,
     pendingAnswer: createPendingAnswerRouter({
@@ -574,12 +653,20 @@ export async function composeWorker(
     limitsFor: createLimitsFor(tenantLimits),
     now: () => clock.now(),
   });
+  const deliveredNotice = createDeliveredNoticeCheck(ingestDb, appDb);
   const processInbound = createProcessInbound({
     repo: createInboundProcessingRepo(ingestDb),
     route,
     logger,
+    onlyDiscardNotice: async (id) => {
+      const delivered = await deliveredNotice(id);
+      return delivered !== null && onlyDiscardNotice(delivered);
+    },
     onFinalFailure: createFailureNotifier({
       sender,
+      senderRepo: createInboundSenderRepo(ingestDb),
+      clock,
+      savedEffect: createSavedEffectCheck(ingestDb, appDb),
       supportContact: env.SUPPORT_CONTACT,
       logger,
     }),
@@ -593,7 +680,8 @@ export async function composeWorker(
     onError: onQueueError,
   });
 
-  const exportStore = createExportFileStore(env);
+  const localExports = createExportFileStore(env);
+  const exportStore = createGatedExportStore(localExports, gate);
   const exportWorker = await startExportWorker({
     connectionString: env.DATABASE_ADMIN_URL,
     generateExport: createGenerateExport({
@@ -638,7 +726,7 @@ export async function composeWorker(
     connectionString: env.DATABASE_ADMIN_URL,
     analyzeImport: createAnalyzeImport({
       ...importDeps,
-      media: createMediaStore(env),
+      media: mediaStore,
       columnMapper: createClaudeColumnMapper({ llm, model: env.AI_MODEL_DEFAULT }),
       itemCategorizer: createClaudeItemCategorizer({ llm, model: env.AI_MODEL_DEFAULT }),
     }),
@@ -649,20 +737,78 @@ export async function composeWorker(
     onError: onQueueError,
   });
 
+  let subscriptionWorker: SubscriptionWorker | null = null;
+  // Só o encerramento usa a conexão administrativa para dados: `app` não apaga histórico.
+  const adminPool = createPool(env.DATABASE_ADMIN_URL);
+  if (runsSubscriptionWorker(env)) {
+    const gateway = createFakeBillingGateway({ appDb, nodeEnv: env.NODE_ENV, clock });
+    const billing = createBillingService({
+      appDb,
+      clock,
+      catalog: PLAN_CATALOG,
+      logger,
+      gateway,
+      notify: gateway.notify,
+    });
+    const fullExport = createFullExport({
+      appDb,
+      store: exportStore,
+      queue,
+      clock,
+      logger,
+      notify: gateway.notify,
+    });
+    const adminDb = createDatabase(adminPool);
+    const closing = createCloseAccount({
+      adminDb,
+      appDb,
+      queue,
+      clock,
+      logger,
+      staffEmails: parseStaffEmails(env.INTERNAL_STAFF_EMAILS),
+    });
+    const purge = createPurgeFiles({
+      adminDb,
+      stores: { media: mediaStore, exports: localExports },
+      clock,
+      logger,
+    });
+    subscriptionWorker = await startSubscriptionWorker({
+      connectionString: env.DATABASE_ADMIN_URL,
+      clock,
+      logger,
+      onError: onQueueError,
+      processAccount: createProcessAccount({
+        async billing(tenantId) {
+          await billing.reconcileAccount(tenantId);
+          await billing.dispatchEffects(tenantId);
+        },
+        deliveries: fullExport.scheduleDeliveries,
+        closure: closing.closeDue,
+      }),
+      processPackage: fullExport.processPackage,
+      failStuckPackage: fullExport.failStuckPackage,
+      processPurge: purge.processPurge,
+      failStuckPurge: purge.failStuckPurge,
+    });
+  }
   return {
     worker,
     exportWorker,
     feeReapplyWorker,
     importsWorker,
+    subscriptionWorker,
     async close() {
       await Promise.all([
         worker.stop(),
         exportWorker.stop(),
         feeReapplyWorker.stop(),
         importsWorker.stop(),
+        subscriptionWorker?.stop(),
       ]);
       await queue.stop();
-      await Promise.all([ingestPool.end(), appPool.end(), authPool.end()]);
+      await gate.close();
+      await Promise.all([ingestPool.end(), appPool.end(), authPool.end(), adminPool.end()]);
     },
   };
 }
@@ -673,7 +819,7 @@ export async function composeWorker(
  */
 export const DEV_EXPORTS_DIR = ".dev-exports";
 
-function createExportFileStore(env: Pick<Env, "NODE_ENV">): ExportFileStore {
+function createExportFileStore(env: Pick<Env, "NODE_ENV">): ExportFileStore & TenantFileArea {
   if (env.NODE_ENV === "production") {
     throw new Error("sem S3 para as exportações (E10): o store local é só de desenvolvimento");
   }

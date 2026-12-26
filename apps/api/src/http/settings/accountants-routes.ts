@@ -5,7 +5,8 @@ import {
   accountantReactivateBodySchema,
   accountantResponseSchema,
 } from "@app/core/contracts";
-import type { AccessRepo, AccountantRecord, MemberDirectory, MembersRepo } from "@app/db";
+import type { AccessRepo, AccountantRecord, MemberDirectory } from "@app/db";
+import { createAccessRepo, createMembersRepo, type Transaction } from "@app/db";
 import type { FastifyError, FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { createInviteAccountant } from "../../modules/accountants/invite-accountant";
@@ -16,12 +17,13 @@ import {
   requirePermission,
   requireTenantRoute,
   requireWritable,
+  sendAccountDenial,
+  withPanelWrite,
 } from "../panel/panel-context";
 
 export type AccountantsRoutesDeps = PanelDeps & {
   readonly accountants: AccessRepo;
-  readonly members: Pick<MembersRepo, "setStatus">;
-  readonly directory: Pick<MemberDirectory, "findUserIdByEmail" | "createEmailUser">;
+  readonly directory: Pick<MemberDirectory, "findUserIdByEmail">;
   readonly clock: { now(): Date };
   readonly email: Pick<EmailSender, "sendAccountantInvite">;
   /** Link do login do painel (de `APP_URL`, nunca da requisição). */
@@ -62,6 +64,7 @@ export const accountantsRoutes: FastifyPluginAsync<{ deps: AccountantsRoutesDeps
   if (!app.hasRequestDecorator("session")) app.decorateRequest("session", null);
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (sendAccountDenial(error, reply)) return reply;
     const status =
       error.statusCode !== undefined && error.statusCode < 500 ? error.statusCode : 500;
     if (status >= 500) {
@@ -71,11 +74,12 @@ export const accountantsRoutes: FastifyPluginAsync<{ deps: AccountantsRoutesDeps
     return reply.code(status).send({ code: "invalid_request" });
   });
 
-  const inviteAccountant = createInviteAccountant({
-    accountants: deps.accountants,
-    directory: deps.directory,
-    now: () => deps.clock.now(),
-  });
+  const inviteIn = (tx: Transaction) =>
+    createInviteAccountant({
+      accountants: createAccessRepo(tx),
+      directory: deps.directory,
+      now: () => deps.clock.now(),
+    });
 
   const read = [requirePanelContext(deps), requireTenantRoute(), requirePermission("user:view")];
   const write = [
@@ -124,7 +128,7 @@ export const accountantsRoutes: FastifyPluginAsync<{ deps: AccountantsRoutesDeps
     const parsed = accountantInviteBodySchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ code: "invalid_request" });
     const caller = callerOf(request);
-    const outcome = await inviteAccountant(caller, parsed.data);
+    const outcome = await withPanelWrite(request, deps, (tx) => inviteIn(tx)(caller, parsed.data));
     if (outcome.kind === "domain") return sendDomainError(reply, outcome.error);
     if (outcome.kind === "already_member") {
       return reply.code(409).send({ code: "already_member" });
@@ -154,9 +158,10 @@ export const accountantsRoutes: FastifyPluginAsync<{ deps: AccountantsRoutesDeps
       const id = membershipIdOf(request);
       if (id === null) return notFound(reply);
       const { tenantId, inviterUserId } = callerOf(request);
-      // `setStatus` não filtra papel: só segue se o vínculo for de contador.
-      if ((await deps.accountants.getAccountant(tenantId, id)) === null) return notFound(reply);
-      const result = await deps.members.setStatus(tenantId, id, "deactivated", inviterUserId);
+      const result = await withPanelWrite(request, deps, async (tx) => {
+        if (!(await createAccessRepo(tx).getAccountant(tenantId, id))) return null;
+        return createMembersRepo(tx).setStatus(tenantId, id, "deactivated", inviterUserId);
+      });
       if (result === null) return notFound(reply);
       if (!result.ok) return sendDomainError(reply, result.error);
       // As sessões continuam (DD-51): o contador atende outras empresas e a API recalcula o
@@ -184,10 +189,8 @@ export const accountantsRoutes: FastifyPluginAsync<{ deps: AccountantsRoutesDeps
         now: deps.clock.now(),
       });
       if (!plan.ok) return sendDomainError(reply, plan.error);
-      const result = await deps.accountants.reactivateAccountant(
-        caller.tenantId,
-        id,
-        plan.value.audit,
+      const result = await withPanelWrite(request, deps, (tx) =>
+        createAccessRepo(tx).reactivateAccountant(caller.tenantId, id, plan.value.audit),
       );
       if (result === "not_found") return notFound(reply);
       return sendCurrent(reply, caller.tenantId, id);

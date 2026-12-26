@@ -96,6 +96,26 @@ describe("transcrição de áudio", () => {
     ).toMatchObject({ ok: false, error: { code: "ExtractionInvalid", detail: "transcricao_400" } });
   });
 
+  it.each([
+    ["429", () => new Response("", { status: 429, headers: { "retry-after": "1" } })],
+    ["503", () => new Response("", { status: 503 })],
+    [
+      "queda de rede",
+      () => {
+        throw new TypeError("fetch failed");
+      },
+    ],
+  ] as const)("R18 I4 %s: uma requisição só; quem repete é o job", async (_, respond) => {
+    const { transcriber, requests } = setup(respond);
+    const result = await transcriber.transcribe({
+      audio: AUDIO,
+      contentType: "audio/mpeg",
+      audioSeconds: 5,
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: "MediaUnavailable" } });
+    expect(requests).toHaveLength(1);
+  });
+
   it("resposta sem texto e queda de rede são tratadas, sem vazar a chave", async () => {
     const { transcriber } = setup(() => Response.json({}));
     const empty = await transcriber.transcribe({

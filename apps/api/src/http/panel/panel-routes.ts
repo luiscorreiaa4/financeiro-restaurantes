@@ -21,6 +21,8 @@ import {
   requireTenantRoute,
 } from "./panel-context";
 
+const LIMITED_ACTIONS = ["panel:access", "subscription:manage", "support:grant"];
+
 const contextBody = z.object({
   tenantId: z.guid(),
   unitId: z.union([z.literal("all"), z.guid()]),
@@ -89,24 +91,31 @@ export const panelRoutes: FastifyPluginAsync<{ deps: PanelRoutesDeps }> = async 
         allUnits: actor.units === "all",
         unitIds: actor.units === "all" ? [...(current?.unitIds ?? [])] : [...actor.units],
         accountStatus: panel.accountStatus,
-        allowedActions: allowedActions(actor),
+        // Depois de D90 a casca só leva à assinatura e à retirada do suporte (RF37.R6, RF38.R3).
+        allowedActions: current?.limitedAccess
+          ? allowedActions(actor).filter((action) => LIMITED_ACTIONS.includes(action))
+          : allowedActions(actor),
       },
       contextSource: panel.source,
     };
   });
 
-  app.post("/api/context", { preHandler }, async (request, reply) => {
-    const body = contextBody.safeParse(request.body);
-    if (!body.success) return reply.code(400).send(authError(400));
-    const panel = panelOf(request.panel);
-    const chosen = validateContextChoice(panel.companies, body.data);
-    if (chosen === null) return reply.code(403).send({ code: "context_invalid" });
-    reply.header("set-cookie", [
-      ...asList(reply.getHeader("set-cookie")),
-      contextCookieHeader(formatContextValue(chosen), deps.secure),
-    ]);
-    return reply.code(204).send();
-  });
+  app.post(
+    "/api/context",
+    { preHandler: requirePanelContext(deps, "context") },
+    async (request, reply) => {
+      const body = contextBody.safeParse(request.body);
+      if (!body.success) return reply.code(400).send(authError(400));
+      const panel = panelOf(request.panel);
+      const chosen = validateContextChoice(panel.companies, body.data);
+      if (chosen === null) return reply.code(403).send({ code: "context_invalid" });
+      reply.header("set-cookie", [
+        ...asList(reply.getHeader("set-cookie")),
+        contextCookieHeader(formatContextValue(chosen), deps.secure),
+      ]);
+      return reply.code(204).send();
+    },
+  );
 
   app.get(
     "/api/units",

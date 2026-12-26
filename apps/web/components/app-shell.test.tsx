@@ -182,6 +182,31 @@ describe("casca: contexto do painel", () => {
   });
 });
 
+describe("casca: dono depois de D90 (RF37.R6)", () => {
+  it("o aviso troca de texto pelo que o /api/me libera, e só a casca chama a API", async () => {
+    const base = meFixture().context;
+    renderShell(
+      meFixture({
+        context: {
+          ...base,
+          accountStatus: "canceled",
+          allowedActions: ["panel:access", "subscription:manage", "support:grant"],
+        },
+      }),
+    );
+    expect(screen.getByText(/O prazo para consultar e exportar/)).toBeInTheDocument();
+    expect(screen.queryByText(/90 dias/)).not.toBeInTheDocument();
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
+    const paths = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+    expect(paths.filter((path) => !/^\/api\/(me|units)$/.test(path))).toEqual([]);
+  });
+
+  it("até D90 o aviso é o de sempre", () => {
+    renderShell(meFixture({ context: { ...meFixture().context, accountStatus: "canceled" } }));
+    expect(screen.getByText(/ainda pode consultar e exportar os dados por 90 dias/)).toBeVisible();
+  });
+});
+
 describe("casca: menu do usuário", () => {
   it("mostra o nome e o acesso a 'Meu perfil' sem criar item novo em NAV_ITEMS", () => {
     renderShell(meFixture({ name: "Maria Souza" }));

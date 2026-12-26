@@ -27,6 +27,7 @@ import {
   createInboundProcessingRepo,
   createInboundSenderRepo,
   createOutboundMessageRepo,
+  createSavedEffectCheck,
   createSenderDirectory,
   createTenantConversationRepo,
   createUsageGuardStore,
@@ -72,7 +73,11 @@ import {
 
 let db: TestDatabase;
 
-const noQueries = { shortcut: async () => {}, freeForm: async () => {} };
+const noQueries = {
+  shortcut: async () => {},
+  freeForm: async () => {},
+  resume: async () => {},
+};
 const DEMO = "0190a000-0000-7000-8000-000000000001";
 const DEMO_2 = "0190a000-0000-7000-8000-000000000002";
 const MATRIZ = "0190a000-0000-7000-8000-000000000011";
@@ -130,8 +135,9 @@ interface Script {
 function world(script: Script = {}) {
   const logger = createLogger("silent");
   const ingestDb = createDatabase(db.ingest);
+  const appDb = createDatabase(db.app);
   const sender = createDevMessageSender({
-    repo: createOutboundMessageRepo(ingestDb),
+    repo: createOutboundMessageRepo({ ingest: ingestDb, app: appDb }),
     nodeEnv: "test",
   });
   const clock = createSystemClock();
@@ -241,6 +247,9 @@ function world(script: Script = {}) {
     logger,
     onFinalFailure: createFailureNotifier({
       sender,
+      senderRepo: createInboundSenderRepo(ingestDb),
+      clock: { now: () => new Date() },
+      savedEffect: createSavedEffectCheck(ingestDb, createDatabase(db.app)),
       supportContact: "suporte@exemplo.com.br",
       logger,
     }),
@@ -328,7 +337,30 @@ function accountantDocument(mediaId: string, fileName: string, mimeType: string)
     tenantUnits: [],
   } as unknown as SenderMembership;
   const context: RouteContext = {
+    account: {
+      tenantId: sender.tenantId,
+      refusal: null,
+      canRead: true,
+      committed: false,
+      noticePending: false,
+    },
+    refuse: async () => {},
+    revalidateRead: async () => true,
+    mediaAllowed: async () => true,
+    aiAllowed: async () => true,
+    discardUnsentQuestion: async () => {},
+    choiceApplied: async () => false,
+    noticeDiscarded: async () => {},
+    placesNow: async () => null,
+    replyChoices: async () => true,
     message: {
+      receivedAt: new Date(),
+      arrivalUserId: sender.userId,
+      tenantId: null,
+      userId: null,
+      routedMembershipId: null,
+      writeBlocked: false,
+      processingCode: null,
       id: uuidv7(),
       waMessageId: "dev.wamid.contador",
       waId: null,
@@ -343,9 +375,15 @@ function accountantDocument(mediaId: string, fileName: string, mimeType: string)
     tenantCount: 1,
     citedUnitId: null,
     activeMemberships: [sender],
+    async conclude(text) {
+      sent.push(text);
+    },
     async reply(text) {
       sent.push(text);
       return null;
+    },
+    async replyChange(_operation, text) {
+      sent.push(text);
     },
     async ack() {},
   };
@@ -903,7 +941,30 @@ async function contextOf(
   const sender = memberships.find((membership) => membership.tenantId === DEMO);
   if (!sender) throw new Error("remetente do teste sem vínculo");
   return {
+    account: {
+      tenantId: sender.tenantId,
+      refusal: null,
+      canRead: true,
+      committed: false,
+      noticePending: false,
+    },
+    refuse: async () => {},
+    revalidateRead: async () => true,
+    mediaAllowed: async () => true,
+    aiAllowed: async () => true,
+    discardUnsentQuestion: async () => {},
+    choiceApplied: async () => false,
+    noticeDiscarded: async () => {},
+    placesNow: async () => null,
+    replyChoices: async () => true,
     message: {
+      receivedAt: new Date(),
+      arrivalUserId: sender.userId,
+      tenantId: null,
+      userId: null,
+      routedMembershipId: null,
+      writeBlocked: false,
+      processingCode: null,
       id: inboundMessageId,
       waMessageId: `dev.wamid.${inboundMessageId}`,
       waId,
@@ -918,9 +979,15 @@ async function contextOf(
     tenantCount: 1,
     citedUnitId: null,
     activeMemberships: [sender],
+    async conclude(text) {
+      sent.push(text);
+    },
     async reply(text) {
       sent.push(text);
       return null;
+    },
+    async replyChange(_operation, text) {
+      sent.push(text);
     },
     async ack() {},
   };
@@ -1201,6 +1268,7 @@ describe("planilha pelo WhatsApp (E14b, RF35, DD-48)", () => {
     const [row] = await importRows();
     await db.admin.query("delete from outbound_messages");
 
+    await reopen(first.id);
     const loser = world({ files: { "dev.media.pb": csvFile }, blindFirstImportLookup: true });
     const sent: string[] = [];
     await loser.entryHandlers.extract(await contextOf(first.id, OWNER, "dev.media.pb", sent));

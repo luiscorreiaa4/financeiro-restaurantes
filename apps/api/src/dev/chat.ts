@@ -37,7 +37,8 @@ const pool = createPool(env.DATABASE_INGEST_URL);
 const db = createDatabase(pool);
 // O custo de IA é dado do tenant (RLS): lê pelo papel `app`, com o tenant da última mensagem.
 const appPool = createPool(env.DATABASE_URL);
-const entryStore = createEntryStore(createDatabase(appPool));
+const appDb = createDatabase(appPool);
+const entryStore = createEntryStore(appDb);
 const webhookUrl = new URL("/webhooks/whatsapp", env.API_URL);
 
 // Largada pelo relógio do banco: o horário da máquina pode diferir do container.
@@ -54,7 +55,7 @@ const session = new ChatSession(
       });
       return response.status;
     },
-    outbound: createOutboundMessageRepo(db),
+    outbound: createOutboundMessageRepo({ ingest: db, app: appDb }),
     async stageMedia(path) {
       const mimeType = mediaTypeOfFile(path);
       if (mimeType === null) return null;

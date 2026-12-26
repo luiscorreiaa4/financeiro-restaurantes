@@ -1,5 +1,6 @@
 import { supportAccessStateSchema } from "@app/core/contracts";
 import type { SupportAccessStore } from "@app/db";
+import { createSupportAccessStore } from "@app/db";
 import type { FastifyError, FastifyPluginAsync, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
@@ -9,6 +10,8 @@ import {
   requirePermission,
   requireTenantRoute,
   requireWritable,
+  sendAccountDenial,
+  withPanelWrite,
 } from "../panel/panel-context";
 
 export type SupportAccessRoutesDeps = PanelDeps & {
@@ -34,6 +37,7 @@ export const supportAccessRoutes: FastifyPluginAsync<{ deps: SupportAccessRoutes
   if (!app.hasRequestDecorator("session")) app.decorateRequest("session", null);
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (sendAccountDenial(error, reply)) return reply;
     const status =
       error.statusCode !== undefined && error.statusCode < 500 ? error.statusCode : 500;
     if (status >= 500) {
@@ -48,7 +52,7 @@ export const supportAccessRoutes: FastifyPluginAsync<{ deps: SupportAccessRoutes
   });
 
   const read = [
-    requirePanelContext(deps),
+    requirePanelContext(deps, "support"),
     requireTenantRoute(),
     requirePermission("support:grant"),
   ];
@@ -71,7 +75,14 @@ export const supportAccessRoutes: FastifyPluginAsync<{ deps: SupportAccessRoutes
       return reply.code(400).send({ code: "invalid_request" });
     }
     const { tenantId, userId } = callerOf(request);
-    return supportAccessStateSchema.parse(await deps.supportAccess.authorize(tenantId, userId));
+    return supportAccessStateSchema.parse(
+      await withPanelWrite(
+        request,
+        deps,
+        (tx) => createSupportAccessStore(tx).authorize(tenantId, userId),
+        "support_grant",
+      ),
+    );
   });
 
   // Sem `requireWritable`: o dono de uma conta somente leitura também pode fechar o acesso.
@@ -80,6 +91,13 @@ export const supportAccessRoutes: FastifyPluginAsync<{ deps: SupportAccessRoutes
       return reply.code(400).send({ code: "invalid_request" });
     }
     const { tenantId, userId } = callerOf(request);
-    return supportAccessStateSchema.parse(await deps.supportAccess.revoke(tenantId, userId));
+    return supportAccessStateSchema.parse(
+      await withPanelWrite(
+        request,
+        deps,
+        (tx) => createSupportAccessStore(tx).revoke(tenantId, userId),
+        "support_revoke",
+      ),
+    );
   });
 };

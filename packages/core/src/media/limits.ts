@@ -1,3 +1,5 @@
+import { PLAN_CATALOG } from "../subscription/catalog";
+
 /**
  * Limites de uso e proteção contra abuso (RF21). `[PROVISÓRIO – P03]`: valores sugeridos nos
  * requisitos, configuráveis por plano; ficam numa constante única para trocar sem retrabalho.
@@ -46,7 +48,7 @@ export function cbrAudioSeconds(byteLength: number, bitsPerSecond: number): numb
 }
 
 /** Consultas pelo WhatsApp por empresa e mês (RF21.R3). `[PROVISÓRIO – P03]` */
-export const WHATSAPP_QUERIES_PER_MONTH = 300;
+export const WHATSAPP_QUERIES_PER_MONTH = PLAN_CATALOG.plans.trial.queriesPerMonth;
 
 /** `detail` do erro de download quando o arquivo passa do limite pedido (`maxBytes`). */
 export const MEDIA_TOO_LARGE = "too_large";

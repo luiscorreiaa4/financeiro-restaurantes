@@ -1,6 +1,12 @@
-import { type ClaimedInboundMessage, type MessageSender, normalizeBrazilianPhone } from "@app/core";
+import {
+  type ClaimedInboundMessage,
+  type InboundSenderRepo,
+  isWithinServiceWindow,
+  type MessageSender,
+  normalizeBrazilianPhone,
+} from "@app/core";
 import type { JobLogger } from "../../infra/logger";
-import { failureText } from "./messages";
+import { failureText, IMPORT_FAILURE_TEXT } from "./messages";
 
 /**
  * Aviso de falha definitiva (RF19.R4): depois de todas as tentativas, o usuário é avisado de que a
@@ -9,6 +15,13 @@ import { failureText } from "./messages";
  */
 export function createFailureNotifier(deps: {
   sender: MessageSender;
+  senderRepo: Pick<InboundSenderRepo, "lastUserMessageAt">;
+  clock: { now(): Date };
+  /**
+   * O que a mensagem já gravou. Com lançamento, fica calado; com importação, não pode dizer que
+   * nada foi registrado nem que há lançamento.
+   */
+  savedEffect: (inboundMessageId: string) => Promise<"entries" | "import" | null>;
   supportContact: string | undefined;
   logger: JobLogger;
 }): (message: ClaimedInboundMessage) => Promise<void> {
@@ -17,9 +30,15 @@ export function createFailureNotifier(deps: {
     const phone = normalizeBrazilianPhone(message.waId);
     const to = phone.ok ? phone.value.e164 : `+${message.waId}`;
     try {
+      const effect = await deps.savedEffect(message.id);
+      if (effect === "entries") return;
+      const candidates = phone.ok ? phone.value.lookupCandidates : [message.waId];
+      // Fora da janela de conversa não há texto livre (RF11.R10).
+      const last = await deps.senderRepo.lastUserMessageAt(candidates, deps.clock.now());
+      if (!isWithinServiceWindow(last, deps.clock.now())) return;
       const result = await deps.sender.sendText({
         to,
-        text: failureText(deps.supportContact),
+        text: effect === "import" ? IMPORT_FAILURE_TEXT : failureText(deps.supportContact),
         replyTo: message.waMessageId,
         trace: { tenantId: null, inboundMessageId: message.id, purpose: "notice" },
       });

@@ -42,6 +42,7 @@ beforeEach(async () => {
 function buildProcessInbound() {
   const logger = createLogger("silent");
   const ingestDb = createDatabase(db.ingest);
+  const appDb = createDatabase(db.app);
   const handlers: RouteHandlers = {
     ...defaultHandlers(logger),
     correction: async (_ctx, target) => {
@@ -59,7 +60,7 @@ function buildProcessInbound() {
     senderRepo: createInboundSenderRepo(ingestDb),
     conversation: createTenantConversationRepo(createDatabase(db.app)),
     sender: createDevMessageSender({
-      repo: createOutboundMessageRepo(ingestDb),
+      repo: createOutboundMessageRepo({ ingest: ingestDb, app: appDb }),
       nodeEnv: "test",
     }),
     clock: { now: () => new Date() },
@@ -243,7 +244,7 @@ describe("roteamento ponta a ponta (webhook → fila → banco → resposta)", (
     expect(handlerCalls).toEqual([`correction:${atual}`, `correction:${antiga}`]);
   });
 
-  it("reply a uma confirmação de outro restaurante é tratado como mensagem comum", async () => {
+  it("reply sem prova do titular em outro restaurante não vira lançamento novo", async () => {
     const other = await db.admin.query<{ id: string }>(
       "select id from tenants where name = 'Restaurante Demo 2'",
     );
@@ -263,7 +264,7 @@ describe("roteamento ponta a ponta (webhook → fila → banco → resposta)", (
     );
     expect(origin.outcome).toBe("processed");
     await converse(digits(DEV_PHONES.twoRestaurants), "era 50", "dev.out.do-outro");
-    expect(handlerCalls).toEqual(["extract"]);
+    expect(handlerCalls).toEqual([]);
   });
 
   it("reprocessar a mesma mensagem não duplica resposta nem opt-in", async () => {
@@ -286,6 +287,12 @@ describe("roteamento ponta a ponta (webhook → fila → banco → resposta)", (
       `insert into pending_questions (id, tenant_id, user_id, inbound_message_id, draft, question, expires_at)
        values ($1, $2, $3, $4, '{}', 'Qual o valor?', now() + interval '1 hour')`,
       [uuidv7(), row?.tenant_id, row?.user_id, origin.id],
+    );
+    // A pergunta saiu: sem isso ninguém pode respondê-la.
+    await db.admin.query(
+      `insert into outbound_messages (id, tenant_id, inbound_message_id, wa_message_id, to_wa_id, purpose, text)
+       values ($1, $2, $3, $4, $5, 'question', 'Qual o valor?')`,
+      [uuidv7(), row?.tenant_id, origin.id, `out.${uuidv7()}`, digits(DEV_PHONES.owner)],
     );
     await converse(digits(DEV_PHONES.owner), "foi no pix");
     expect(handlerCalls).toEqual(["pending_answer"]);

@@ -332,8 +332,7 @@ const FIRST_VERSION_JOIN = `
    and v1.action = 'create'
 `;
 
-const FROM = sql.raw(`
-  from entries e
+const JOINS = `
   join units u on u.tenant_id = e.tenant_id and u.id = e.unit_id
   left join categories c on c.id = e.category_id
   left join suppliers s on s.tenant_id = e.tenant_id and s.id = e.supplier_id
@@ -342,7 +341,9 @@ const FROM = sql.raw(`
   left join users cu on cu.id = e.created_by
   left join memberships cm on cm.user_id = e.created_by and cm.tenant_id = e.tenant_id
   ${FIRST_VERSION_JOIN}
-`);
+`;
+
+const FROM = sql.raw(`from entries e ${JOINS}`);
 
 /** Instante em UTC com microssegundos, no mesmo formato de `CREATED_AT_TEXT`. */
 function isoInstant(column: string): string {
@@ -428,6 +429,11 @@ export interface ExportEntryReadRow extends ExportEntryRow {
   id: string;
 }
 
+/** Linha do pacote integral (RF37.R6), com a versão congelada no pedido. */
+export interface FrozenEntryRow extends ExportEntryReadRow {
+  version: number;
+}
+
 interface RawExportRow extends RawRow {
   category_parent_name: string | null;
   dre_group: string | null;
@@ -504,6 +510,36 @@ function toRefs(rows: readonly RawName[]): Ref[] {
 
 function toNameMap(rows: readonly RawName[]): Map<string, string> {
   return new Map(rows.map((row) => [row.id, row.name]));
+}
+
+function toExportRow(raw: RawExportRow): ExportEntryReadRow {
+  return {
+    id: raw.id,
+    occurredOn: raw.occurred_on,
+    paidOn: raw.paid_on,
+    type: raw.type as ExportEntryRow["type"],
+    description: raw.description,
+    quantity: raw.quantity === null ? null : Number(raw.quantity),
+    quantityUnit: raw.quantity_unit,
+    orders: raw.orders,
+    amountCents: toCents(raw.amount_cents),
+    feeCents: toCents(raw.fee_cents),
+    netCents: toCents(raw.net_cents),
+    category: raw.category_name,
+    categoryParentName: raw.category_parent_name,
+    dreGroup: raw.dre_group,
+    nature: raw.nature as ExportEntryRow["nature"],
+    supplier: raw.supplier_name,
+    supplierDocument: raw.supplier_document,
+    paymentMethod: raw.payment_method_name,
+    salesChannel: raw.sales_channel_name,
+    unit: raw.unit_name,
+    createdBy: raw.created_by_name ?? "",
+    originChannel: raw.origin_channel as ExportEntryRow["originChannel"],
+    flags: raw.flags as ExportEntryRow["flags"],
+    createdAt: raw.created_at,
+    deletedAt: raw.deleted_at,
+  };
 }
 
 function toEntryRow(raw: RawRow): EntryRow {
@@ -1048,33 +1084,61 @@ export const entryReader = {
       order by e.occurred_on asc, e.created_at asc, e.id asc
       limit ${Math.max(1, Math.floor(opts.limit))}
     `);
-    return result.rows.map((raw) => ({
-      id: raw.id,
-      occurredOn: raw.occurred_on,
-      paidOn: raw.paid_on,
-      type: raw.type as ExportEntryRow["type"],
-      description: raw.description,
-      quantity: raw.quantity === null ? null : Number(raw.quantity),
-      quantityUnit: raw.quantity_unit,
-      orders: raw.orders,
-      amountCents: toCents(raw.amount_cents),
-      feeCents: toCents(raw.fee_cents),
-      netCents: toCents(raw.net_cents),
-      category: raw.category_name,
-      categoryParentName: raw.category_parent_name,
-      dreGroup: raw.dre_group,
-      nature: raw.nature as ExportEntryRow["nature"],
-      supplier: raw.supplier_name,
-      supplierDocument: raw.supplier_document,
-      paymentMethod: raw.payment_method_name,
-      salesChannel: raw.sales_channel_name,
-      unit: raw.unit_name,
-      createdBy: raw.created_by_name ?? "",
-      originChannel: raw.origin_channel as ExportEntryRow["originChannel"],
-      flags: raw.flags as ExportEntryRow["flags"],
-      createdAt: raw.created_at,
-      deletedAt: raw.deleted_at,
-    }));
+    return result.rows.map(toExportRow);
+  },
+
+  /**
+   * Lançamentos de uma parte do pacote integral (RF37.R6), na versão e na ordem congeladas em
+   * `subscription_packages.selection`. Sem recorte: só o dono recebe esse pacote.
+   *
+   * O lançamento que mudou depois do pedido volta ao retrato da versão congelada: o depois dela
+   * e, por cima, o antes da seguinte, que descreve o mesmo estado e traz os campos criados no
+   * intervalo. Sem retrato a leitura falha: nunca entrega o valor atual como se fosse o do pedido.
+   */
+  async packageRows(
+    tx: Transaction,
+    packageId: string,
+    position: number,
+  ): Promise<FrozenEntryRow[]> {
+    const object = (column: string) =>
+      sql.raw(`case when jsonb_typeof(${column}) = 'object' then ${column} else '{}'::jsonb end`);
+    const result = await tx.execute<RawExportRow & { frozen_version: number; frozen: boolean }>(sql`
+      with picked as (
+        select p.tenant_id, split_part(item.value, ':', 1)::uuid as id,
+               split_part(item.value, ':', 2)::int as version, item.ordinality as place
+          from subscription_packages p
+         cross join lateral jsonb_array_elements_text(
+           p.selection -> 'parts' -> ${position}::int -> 'entries') with ordinality as item
+         where p.id = ${packageId}::uuid
+      ), e as materialized (
+        select picked.place, picked.version as frozen_version,
+               cur.version = picked.version or past.patch <> '{}'::jsonb as frozen, row.*
+          from picked
+          join entries cur on cur.tenant_id = picked.tenant_id and cur.id = picked.id
+          left join entry_versions va on cur.version <> picked.version
+           and va.tenant_id = cur.tenant_id and va.entry_id = cur.id and va.version = picked.version
+          left join entry_versions vb on cur.version <> picked.version
+           and vb.tenant_id = cur.tenant_id and vb.entry_id = cur.id
+           and vb.version = picked.version + 1
+         cross join lateral (
+           select coalesce(jsonb_object_agg(
+                    lower(regexp_replace(field.key, '([A-Z])', '_\\1', 'g')), field.value), '{}') as patch
+             from jsonb_each(${object("va.after")} || ${object("vb.before")}) as field
+            where field.key not in ('id', 'tenantId', 'createdAt')
+         ) past
+         cross join lateral jsonb_populate_record(cur, past.patch) as row
+      )
+      select ${ROW_COLUMNS}, e.frozen_version, e.frozen,
+             pc.name as category_parent_name, c.dre_group, c.nature,
+             s.document as supplier_document
+      from e ${sql.raw(JOINS)}
+      left join categories pc on pc.id = c.parent_id
+      order by e.place
+    `);
+    return result.rows.map((raw) => {
+      if (!raw.frozen) throw new Error("versão congelada sem retrato");
+      return { ...toExportRow(raw), version: raw.frozen_version };
+    });
   },
 
   /**

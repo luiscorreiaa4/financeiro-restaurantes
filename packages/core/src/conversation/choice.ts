@@ -33,15 +33,29 @@ export function buildChoice(
   items: readonly { readonly id: string; readonly label: string }[],
 ): { draft: ChoiceDraft; text: string } {
   const options = items.map((item, index) => ({ n: index + 1, id: item.id, label: item.label }));
+  return { draft: { target, options }, text: choiceText(target, options) };
+}
+
+/** As opções que continuam disponíveis, com o número original e o nome atual. */
+export function availableChoices(
+  options: ChoiceDraft["options"],
+  places: readonly { readonly id: string; readonly label: string }[],
+): ChoiceDraft["options"] {
+  return options.flatMap((option) => {
+    const place = places.find((current) => current.id === option.id);
+    return place ? [{ ...option, label: place.label }] : [];
+  });
+}
+
+/** Texto da lista, com o número que cada opção já tem (podem sobrar só algumas). */
+export function choiceText(target: ChoiceTarget, options: ChoiceDraft["options"]): string {
   const subject = target === "unit" ? "unidade" : "empresa";
-  const lines = options.map((option) => `${option.n}. ${option.label}`);
-  const text = [
+  return [
     `Qual ${subject} você quer usar nos próximos lançamentos? Responda com o número:`,
-    ...lines,
+    ...options.map((option) => `${option.n}. ${option.label}`),
     "",
     "Para desistir, mande 'cancelar'.",
   ].join("\n");
-  return { draft: { target, options }, text };
 }
 
 /** A resposta é só o número de uma opção (espaços e ponto final são ignorados). */

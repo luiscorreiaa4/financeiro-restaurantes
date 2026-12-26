@@ -71,6 +71,9 @@ async function addQuery(f: TenantFixture, at: string) {
 beforeAll(async () => {
   db = await startTestDatabase();
   a = await createTenant(db.admin, "Cantina da Praça");
+  await run("update tenants set trial_started_at=null,trial_ends_at=null where id=$1", [
+    a.tenantId,
+  ]);
   b = await createTenant(db.admin, "Bar 100% Brasa");
   await run("insert into tenants (id, name, created_at) values ($1, 'Vazia', '2020-01-01')", [
     emptyId,

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { accessibleUnitIds, resolveSender, type SenderMembership, senderToActor } from "./sender";
+import {
+  accessibleUnitIds,
+  readScopeKey,
+  resolveSender,
+  type SenderMembership,
+  sameReadScope,
+  senderToActor,
+} from "./sender";
 
 const TENANT_A = "0190a1b2-0000-7000-8000-00000000000a";
 const TENANT_B = "0190a1b2-0000-7000-8000-00000000000b";
@@ -304,5 +311,50 @@ describe("senderToActor", () => {
       membership({ role: "manager", permissions: ["VER_FOLHA"], panelAccess: false }),
     );
     expect(actor).toMatchObject({ permissions: ["VER_FOLHA"], panelAccess: false });
+  });
+});
+
+describe("readScopeKey", () => {
+  const unit = (id: string, status: "active" | "inactive" = "active") =>
+    ({ id, name: id, status }) as SenderMembership["tenantUnits"][number];
+  const manager = membership({
+    role: "manager",
+    allUnits: false,
+    unitIds: ["u1", "u2"],
+    permissions: ["VER_FOLHA", "EXPORTAR_DADOS"],
+    tenantUnits: [unit("u1"), unit("u2")],
+  });
+
+  it("a ordem de permissões e unidades não muda o recorte", () => {
+    const same = {
+      ...manager,
+      unitIds: ["u2", "u1"],
+      permissions: [...manager.permissions].reverse(),
+      tenantUnits: [...manager.tenantUnits].reverse(),
+    };
+    expect(readScopeKey(same)).toBe(readScopeKey(manager));
+    expect(sameReadScope(manager, same)).toBe(true);
+  });
+
+  it.each<[string, Partial<SenderMembership>]>([
+    ["papel", { role: "staff" }],
+    ["permissão", { permissions: ["EXPORTAR_DADOS"] }],
+    ["acesso ao painel", { panelAccess: false }],
+    ["unidade de acesso", { unitIds: ["u1"] }],
+    ["unidade inativada", { tenantUnits: [unit("u1"), unit("u2", "inactive")] }],
+    ["empresa", { tenantId: TENANT_B }],
+  ])("mudou %s: é outro recorte", (_, change) => {
+    expect(sameReadScope(manager, { ...manager, ...change })).toBe(false);
+  });
+
+  it("R18 I2 perder uma unidade de acesso já inativa também muda o recorte", () => {
+    const before = { ...manager, tenantUnits: [unit("u1"), unit("u2", "inactive")] };
+    expect(sameReadScope(before, { ...before })).toBe(true);
+    expect(sameReadScope(before, { ...before, unitIds: ["u1"] })).toBe(false);
+  });
+
+  it("R18 I2 unidade fora do acesso não muda o recorte", () => {
+    const others = [...manager.tenantUnits, unit("u3"), unit("u4", "inactive")];
+    expect(sameReadScope(manager, { ...manager, tenantUnits: others })).toBe(true);
   });
 });

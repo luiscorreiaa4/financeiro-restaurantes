@@ -224,7 +224,7 @@ export const ROUTE_MATRIX: readonly RouteCase[] = [
       staff: 403,
       accountant: 403,
       restricted: 401,
-      readOnly: 403,
+      readOnly: 404,
       staffNoPanel: 401,
     },
   },
@@ -749,7 +749,7 @@ export const SUPPLIERS_ROUTE_MATRIX: readonly SettingsRouteCase[] = [
     method: "POST",
     url: () => `/api/settings/suppliers/${MISSING_CATALOG_ID}/merge/preview`,
     body: () => ({ targetId: MISSING_TARGET_ID }),
-    expected: supplierWrite(404),
+    expected: { ...supplierWrite(404), readOnly: 404 },
   },
   {
     name: "POST /api/settings/suppliers/:id/merge",

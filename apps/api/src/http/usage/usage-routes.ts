@@ -1,7 +1,7 @@
 import { type Clock, queryQuotaStatus, type WhatsappQueryStore } from "@app/core";
 import { queryQuotaSchema } from "@app/core/contracts";
 import type { FastifyError, FastifyPluginAsync } from "fastify";
-import { quotaMonthStart } from "../../modules/queries/quota-month";
+import { currentQuotaMonth } from "../../modules/queries/quota-month";
 import {
   decoratePanelRequest,
   type PanelDeps,
@@ -12,8 +12,8 @@ import {
 
 export type UsageRoutesDeps = PanelDeps & {
   readonly clock: Clock;
-  /** Só a contagem do mês: a mesma consulta que o canal usa para recusar ao esgotar a cota. */
-  readonly queries: Pick<WhatsappQueryStore, "countSince">;
+  /** Só o consumo cobrado: o que a equipe também vê, sem as vagas reservadas pelo canal. */
+  readonly queries: Pick<WhatsappQueryStore, "countCharged">;
   /** Cota mensal que vale para a empresa: a própria ou, sem ela, a padrão (RF21.R3, C11). */
   readonly quotaFor: (tenantId: string) => Promise<number>;
 };
@@ -48,7 +48,7 @@ export const usageRoutes: FastifyPluginAsync<{ deps: UsageRoutesDeps }> = async 
     if (request.panel == null) throw new Error("requirePanelContext não preencheu o contexto");
     const { tenantId } = request.panel;
     const [used, quota] = await Promise.all([
-      deps.queries.countSince(tenantId, quotaMonthStart(deps.clock)),
+      deps.queries.countCharged(tenantId, currentQuotaMonth(deps.clock)),
       deps.quotaFor(tenantId),
     ]);
     return queryQuotaSchema.parse(queryQuotaStatus(used, quota));

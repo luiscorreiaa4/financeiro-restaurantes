@@ -1,6 +1,6 @@
 "use client";
 
-import type { ImportKind } from "@app/core";
+import { accountAllows, type ImportKind } from "@app/core";
 import { useRouter } from "next/navigation";
 import type { FullMe } from "@/lib/api/me-contract";
 import { type UnitOption, UploadForm } from "./upload-form";
@@ -40,8 +40,20 @@ export function NewImportView({
   );
 }
 
-/** Página `/importacoes/nova`: liga o formulário à API do navegador e ao contexto ativo. */
+/** Página `/importacoes/nova`: em conta que não grava, só o aviso, sem pedir nada à API. */
 export function NewImportScreen({ me }: { me: FullMe }) {
+  if (!accountAllows(me.context.accountStatus, me.context.role).write) {
+    return (
+      <p role="alert" className="rounded-lg border p-4 text-sm">
+        Conta somente leitura: não é possível importar.
+      </p>
+    );
+  }
+  return <NewImportForm me={me} />;
+}
+
+/** Liga o formulário à API do navegador e ao contexto ativo. */
+function NewImportForm({ me }: { me: FullMe }) {
   const scope = useImportsScope(me);
   const { units, defaultUnitId } = useUnitOptions(me);
   // O formulário nasce com a unidade padrão: só monta depois de a lista de unidades chegar.

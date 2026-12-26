@@ -2,10 +2,15 @@ import {
   type Actor,
   type BusinessDate,
   ColumnMappingSchema,
+  can,
   canSeeImportRows,
+  decideAccountAction,
+  type EntryChange,
   type EntryFlag,
+  effectiveAccount,
   entryScopeFor,
   flagEntry,
+  type ImportAuthorGuard,
   type ImportDecision,
   type ImportDirection,
   type ImportKind,
@@ -20,11 +25,16 @@ import {
   type ImportSkippedDuplicate,
   type ImportSource,
   type ImportStatus,
+  type ImportUndoGuard,
   type ImportView,
   type ImportViewer,
   RECONCILE_NEAR_MAX_CENTS,
   type ReconcileCandidate,
   type RowErrorCode,
+  softDeleteEntry,
+  UNDO_WINDOW_DAYS,
+  type UndoImportOutcome,
+  unflagEntry,
 } from "@app/core";
 import {
   and,
@@ -54,6 +64,12 @@ import {
   units,
   users,
 } from "../schema";
+import {
+  accountAuthorityIn,
+  assertPanelSessionIn,
+  assertWritableIn,
+  PanelSessionExpired,
+} from "./account-write";
 import { type Database, type Transaction, withTenant } from "./client";
 import {
   arrayLiteral,
@@ -62,7 +78,9 @@ import {
   sensitiveExpression,
   toCents,
 } from "./entry-reader";
-import { entryValues, toEntry, versionValues } from "./entry-store";
+import { applyChangesIn, entryValues, loadCatalogIn, toEntry, versionValues } from "./entry-store";
+import { withInboundWrite } from "./inbound-write";
+import { AccountAccessError, lockAccount, readAccount } from "./subscription-repo";
 import { uuidv7 } from "./uuid";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -438,6 +456,311 @@ const countRows = (importId: string, status: ImportRowStatus) =>
   sql<number>`(select count(*)::int from ${importRows}
     where ${importRows.importId} = ${importId}::uuid and ${importRows.status} = ${status})`;
 
+const UNDO_REASON = "Importação desfeita";
+const DAY_MS = 86_400_000;
+
+export type UndoOutcome = UndoImportOutcome;
+
+export interface UndoImportInInput {
+  readonly tenantId: string;
+  readonly importId: string;
+  readonly viewer: ImportViewer;
+  readonly now: Date;
+  readonly guard?: ImportUndoGuard;
+}
+
+async function assertImportGuardIn(
+  tx: Transaction,
+  tenantId: string,
+  guard: ImportAuthorGuard,
+  requireSameExpected = false,
+): Promise<Actor> {
+  const writer = {
+    kind: "panel" as const,
+    membershipId: guard.membershipId,
+    userId: guard.userId,
+    unitId: guard.unitId,
+  };
+  if (requireSameExpected && guard.expected) {
+    await assertWritableIn(tx, tenantId, writer, "business_write", guard.clock, guard.expected);
+    if (!can(guard.expected, "import:data", { unitId: guard.unitId })) {
+      throw new AccountAccessError("forbidden");
+    }
+    return guard.expected;
+  }
+  const snapshot = await lockAccount(tx, tenantId);
+  const authority = await accountAuthorityIn(tx, tenantId, writer);
+  if ("kind" in authority || !can(authority, "import:data", { unitId: guard.unitId })) {
+    throw new AccountAccessError("forbidden");
+  }
+  const decision = decideAccountAction(
+    effectiveAccount(snapshot, guard.clock.now()),
+    authority,
+    "business_write",
+  );
+  if (!decision.allowed) throw new AccountAccessError(decision.reason);
+  return authority;
+}
+
+async function assertStillWritableIn(
+  tx: Transaction,
+  tenantId: string,
+  actor: Actor,
+  clock: { readonly now: () => Date },
+  expiry?: Date | null,
+): Promise<void> {
+  if (expiry && !(expiry > clock.now())) throw new PanelSessionExpired();
+  const decision = decideAccountAction(
+    effectiveAccount(await readAccount(tx, tenantId), clock.now()),
+    actor,
+    "business_write",
+  );
+  if (!decision.allowed) throw new AccountAccessError(decision.reason);
+}
+
+async function entriesForUndoIn(tx: Transaction, importId: string) {
+  const e = alias(entries, "e");
+  const c = alias(categories, "c");
+  const sensitive = sql<boolean>`${sql.raw(sensitiveExpression("e", "c"))}`;
+  const [created, matched] = [
+    await tx
+      .select({ row: e, sensitive })
+      .from(e)
+      .leftJoin(c, eq(c.id, e.categoryId))
+      .where(and(eq(e.importId, importId), isNull(e.deletedAt)))
+      .orderBy(asc(e.position)),
+    await tx
+      .select({ row: e, sensitive })
+      .from(importRows)
+      .innerJoin(e, eq(e.id, importRows.matchEntryId))
+      .leftJoin(c, eq(c.id, e.categoryId))
+      .where(
+        and(
+          eq(importRows.importId, importId),
+          eq(importRows.matchFlagged, true),
+          isNull(e.deletedAt),
+          sql`'amount_to_review' = any(e.flags)`,
+        ),
+      )
+      .orderBy(asc(importRows.position)),
+  ];
+  const toUndo = (reconciled: boolean) => (found: (typeof created)[number]) => ({
+    entry: toEntry(found.row),
+    categoryIsSensitive: found.sensitive,
+    reconciled,
+  });
+  return [...created.map(toUndo(false)), ...matched.map(toUndo(true))];
+}
+
+/**
+ * Desfazer atômico dentro de uma transação já aberta com `app.tenant_id` (RF35.Obs1, RF37):
+ * trava assinatura, relê autoridade/sessão sob trava, trava o lote, verifica prazo e folha
+ * sobre todos os lançamentos (criados e conciliados), aplica exclusão/remoção de flag com
+ * versões e marca o lote como `undone` no mesmo commit.
+ */
+export async function undoIn(tx: Transaction, input: UndoImportInInput): Promise<UndoOutcome> {
+  const { tenantId, importId, viewer, guard } = input;
+  if (!UUID.test(importId)) return { ok: false, code: "not_found" };
+
+  const clock = guard?.clock ?? { now: () => input.now };
+  const snapshot = await lockAccount(tx, tenantId);
+
+  let membershipId = guard?.membershipId;
+  if (!membershipId) {
+    const [m] = await tx
+      .select({ id: memberships.id })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.tenantId, tenantId),
+          eq(memberships.userId, viewer.userId),
+          eq(memberships.status, "active"),
+          isNull(memberships.deactivatedAt),
+        ),
+      )
+      .for("share");
+    if (!m) throw new AccountAccessError("forbidden");
+    membershipId = m.id;
+  }
+
+  const batch = await lock(tx, importId);
+  const fallbackUnit = viewer.actor.units === "all" ? "all" : (viewer.actor.units[0] ?? "all");
+  const checkUnitId = guard?.unitId ?? batch?.unitId ?? fallbackUnit;
+  const authority = await accountAuthorityIn(tx, tenantId, {
+    kind: "panel",
+    membershipId,
+    userId: viewer.userId,
+    unitId: checkUnitId,
+  });
+  if ("kind" in authority) throw new AccountAccessError("forbidden");
+  const decision = decideAccountAction(
+    effectiveAccount(snapshot, clock.now()),
+    authority,
+    "business_write",
+  );
+  if (!decision.allowed) throw new AccountAccessError(decision.reason);
+
+  const expiry = guard?.sessionId
+    ? await assertPanelSessionIn(
+        tx,
+        tenantId,
+        { membershipId, userId: viewer.userId },
+        guard.sessionId,
+        clock,
+      )
+    : null;
+
+  if (!batch) return { ok: false, code: "not_found" };
+  if (
+    (authority.units !== "all" && !authority.units.includes(batch.unitId)) ||
+    (viewer.actor.units !== "all" && !viewer.actor.units.includes(batch.unitId))
+  ) {
+    return { ok: false, code: "not_found" };
+  }
+  // A unidade do lote precisa seguir ativa (especialmente quando o contexto do painel é "all").
+  await accountAuthorityIn(tx, tenantId, {
+    kind: "panel",
+    membershipId,
+    userId: viewer.userId,
+    unitId: batch.unitId,
+  });
+  if (!can(authority, "import:data", { unitId: batch.unitId })) {
+    return { ok: false, code: "forbidden" };
+  }
+  if (batch.status !== "completed" || batch.completedAt === null) {
+    return { ok: false, code: "invalid_state" };
+  }
+  const now = clock.now();
+  if (now.getTime() - batch.completedAt.getTime() > UNDO_WINDOW_DAYS * DAY_MS) {
+    return { ok: false, code: "undo_window_closed" };
+  }
+
+  const found = await entriesForUndoIn(tx, importId);
+  const allowed = found.every(({ entry, categoryIsSensitive }) =>
+    can(authority, "entry:delete", { unitId: entry.unitId, categoryIsSensitive }),
+  );
+  if (!allowed) return { ok: false, code: "import_has_restricted" };
+
+  const forbidSensitive = !can(authority, "entry:delete", { categoryIsSensitive: true });
+  const context = { actorId: viewer.userId, channel: "web" as const, at: now };
+  const changes: EntryChange[] = found.map(({ entry, reconciled }) => {
+    const change = reconciled
+      ? unflagEntry(entry, "amount_to_review", context)
+      : softDeleteEntry(entry, context, { reason: UNDO_REASON });
+    if (!change.ok) throw new Error(`desfazer recusado pelo domínio: ${change.error.code}`);
+    return change.value;
+  });
+
+  if (changes.length > 0) {
+    const applied = await applyChangesIn(tx, tenantId, changes, { forbidSensitive });
+    if (!applied) return { ok: false, code: "conflict" };
+  }
+
+  const marked = await tx
+    .update(imports)
+    .set({
+      status: "undone",
+      undoneBy: viewer.userId,
+      undoneAt: now,
+      version: batch.version + 1,
+    })
+    .where(and(eq(imports.id, importId), eq(imports.status, "completed")))
+    .returning({ id: imports.id });
+  if (marked.length !== 1) return { ok: false, code: "invalid_state" };
+
+  await assertStillWritableIn(tx, tenantId, authority, clock, expiry);
+  return { ok: true, removed: found.filter(({ reconciled }) => !reconciled).length };
+}
+
+async function existingForDuplicatesIn(
+  tx: Transaction,
+  viewer: ImportViewer,
+  unitId: string,
+  from: BusinessDate,
+  to: BusinessDate,
+  excludeImportId?: string,
+) {
+  const scope = entryScopeFor({
+    actor: viewer.actor,
+    userId: viewer.userId,
+    activeUnitId: unitId,
+  });
+  if (!scope.ok) return [];
+  const e = alias(entries, "e");
+  const c = alias(categories, "c");
+  return tx
+    .select({
+      entryId: e.id,
+      occurredOn: e.occurredOn,
+      amountCents: e.amountCents,
+      description: e.description,
+    })
+    .from(e)
+    .leftJoin(c, eq(c.id, e.categoryId))
+    .where(
+      sql.join(
+        [
+          sql`e.deleted_at is null`,
+          sql`e.occurred_on between ${from}::date and ${to}::date`,
+          ...(excludeImportId ? [sql`e.import_id is distinct from ${excludeImportId}::uuid`] : []),
+          ...scopeConditions(scope.value, "visible"),
+        ],
+        sql` and `,
+      ),
+    )
+    .orderBy(asc(e.id));
+}
+
+async function readPendingApplyRowsIn(tx: Transaction, importId: string) {
+  const stored = await tx
+    .select()
+    .from(importRows)
+    .where(
+      and(
+        eq(importRows.importId, importId),
+        or(eq(importRows.decision, "import"), eq(importRows.status, "duplicate")),
+        ne(importRows.status, "error"),
+      ),
+    )
+    .orderBy(asc(importRows.position));
+  const skippedDuplicates: ImportSkippedDuplicate[] = stored.flatMap((row) =>
+    row.decision === "skip" && row.occurredOn !== null && row.amountCents !== null
+      ? [
+          {
+            position: row.position,
+            status: "duplicate" as const,
+            occurredOn: row.occurredOn,
+            amountCents: row.amountCents,
+            description: row.description,
+          },
+        ]
+      : [],
+  );
+  const wanted = stored.filter((row) => row.decision === "import");
+  const rows: ImportRowForApply[] = wanted.map((row) => {
+    const { occurredOn, amountCents, direction } = row;
+    if (occurredOn === null || amountCents === null || direction === null) {
+      throw new Error("importRepo.claimForApply: linha incompleta");
+    }
+    return {
+      position: row.position,
+      occurredOn,
+      description: row.description,
+      amountCents,
+      direction: direction as ImportDirection,
+      categoryId: row.categoryId,
+      paymentMethodId: row.paymentMethodId,
+      salesChannelId: row.salesChannelId,
+      supplierName: row.supplierName,
+      orders: row.orders,
+      paidOn: row.paidOn,
+      flags: row.flags as EntryFlag[],
+      status: row.status as ImportRowForApply["status"],
+    };
+  });
+  return { rows, skippedDuplicates };
+}
+
 /** Adaptador de `ImportRepo`: papel `app`, sempre dentro de `withTenant` (regra 2). */
 export function createImportRepo(db: Database): ImportRepo {
   const inTenant = <T>(tenantId: string, fn: (tx: Transaction) => Promise<T>) =>
@@ -455,9 +778,9 @@ export function createImportRepo(db: Database): ImportRepo {
   }
 
   return {
-    async create(input) {
+    async create(input, inboundWrite) {
       return sanitized("create", () =>
-        inTenant(input.tenantId, async (tx) => {
+        withInboundWrite(db, input.tenantId, inboundWrite, [], async (tx) => {
           const [row] = await tx
             .insert(imports)
             .values({ ...input, status: input.status ?? "analyzing" })
@@ -589,12 +912,16 @@ export function createImportRepo(db: Database): ImportRepo {
       });
     },
 
-    async saveAnalysis(tenantId, importId, analysis) {
+    async saveAnalysis(tenantId, importId, analysis, guard) {
       return sanitized("saveAnalysis", () =>
         inTenant(tenantId, async (tx) => {
+          const authority = guard ? await assertImportGuardIn(tx, tenantId, guard, true) : null;
           const batch = await lock(tx, importId);
           if (batch?.status !== "analyzing" || batch.version !== analysis.expectedVersion) {
             return false;
+          }
+          if (guard && (batch.unitId !== guard.unitId || batch.createdBy !== guard.userId)) {
+            throw new AccountAccessError("forbidden");
           }
           await tx.delete(importRows).where(eq(importRows.importId, importId));
           for (const part of chunks(analysis.rows)) {
@@ -608,9 +935,37 @@ export function createImportRepo(db: Database): ImportRepo {
             ...analysis.counts,
             errorCode: analysis.errorCode,
           });
+          if (guard && authority) {
+            await assertStillWritableIn(tx, tenantId, authority, guard.clock);
+          }
           return true;
         }),
       );
+    },
+
+    async checkWritable(tenantId, guard) {
+      return inTenant(tenantId, async (tx) => {
+        try {
+          const snapshot = await readAccount(tx, tenantId);
+          const authority = await accountAuthorityIn(tx, tenantId, {
+            kind: "panel",
+            membershipId: guard.membershipId,
+            userId: guard.userId,
+            unitId: guard.unitId,
+          });
+          if ("kind" in authority || !can(authority, "import:data", { unitId: guard.unitId })) {
+            return false;
+          }
+          return decideAccountAction(
+            effectiveAccount(snapshot, guard.clock.now()),
+            authority,
+            "business_write",
+          ).allowed;
+        } catch (error) {
+          if (error instanceof AccountAccessError) return false;
+          throw error;
+        }
+      });
     },
 
     async setMapping(tenantId, importId, change, expectedVersion) {
@@ -812,40 +1167,8 @@ export function createImportRepo(db: Database): ImportRepo {
       to: BusinessDate,
       excludeImportId,
     ) {
-      const scope = entryScopeFor({
-        actor: viewer.actor,
-        userId: viewer.userId,
-        activeUnitId: unitId,
-      });
-      if (!scope.ok) return [];
-      // Os apelidos "e" e "c" são os que `scopeConditions` e `sensitiveExpression` esperam.
-      const e = alias(entries, "e");
-      const c = alias(categories, "c");
       return inTenant(tenantId, (tx) =>
-        tx
-          .select({
-            entryId: e.id,
-            occurredOn: e.occurredOn,
-            amountCents: e.amountCents,
-            description: e.description,
-          })
-          .from(e)
-          .leftJoin(c, eq(c.id, e.categoryId))
-          .where(
-            sql.join(
-              [
-                sql`e.deleted_at is null`,
-                sql`e.occurred_on between ${from}::date and ${to}::date`,
-                ...(excludeImportId
-                  ? [sql`e.import_id is distinct from ${excludeImportId}::uuid`]
-                  : []),
-                ...scopeConditions(scope.value, "visible"),
-              ],
-              sql` and `,
-            ),
-          )
-          // Ordem fixa: qual dos iguais cada linha consome não depende do banco.
-          .orderBy(asc(e.id)),
+        existingForDuplicatesIn(tx, viewer, unitId, from, to, excludeImportId),
       );
     },
 
@@ -948,11 +1271,15 @@ export function createImportRepo(db: Database): ImportRepo {
         : null;
     },
 
-    async apply(tenantId, importId, changes, newSuppliers, rowErrors = [], reconciliation) {
+    async apply(tenantId, importId, changes, newSuppliers, rowErrors = [], reconciliation, guard) {
       return sanitized("apply", () =>
         inTenant(tenantId, async (tx) => {
+          const authority = guard ? await assertImportGuardIn(tx, tenantId, guard) : null;
           const batch = await lock(tx, importId);
           if (batch?.status !== "importing") return { applied: false };
+          if (guard && (batch.unitId !== guard.unitId || batch.confirmedBy !== guard.userId)) {
+            throw new AccountAccessError("forbidden");
+          }
 
           const stored = await tx
             .select({ position: importRows.position })
@@ -1027,7 +1354,14 @@ export function createImportRepo(db: Database): ImportRepo {
               );
           }
 
-          await reconcileRows(tx, batch, reconciliation);
+          const effectiveRec =
+            authority && reconciliation
+              ? {
+                  viewer: { userId: reconciliation.viewer.userId, actor: authority },
+                  at: reconciliation.at,
+                }
+              : reconciliation;
+          await reconcileRows(tx, batch, effectiveRec);
 
           const [counts] = await tx
             .update(imports)
@@ -1043,44 +1377,168 @@ export function createImportRepo(db: Database): ImportRepo {
             .where(eq(imports.id, importId))
             .returning({ importedCount: imports.importedCount, errorCount: imports.errorCount });
           if (!counts) throw new Error("importRepo.apply: o lote sumiu durante a gravação");
+          if (guard && authority) {
+            await assertStillWritableIn(tx, tenantId, authority, guard.clock);
+          }
           return { applied: true, ...counts };
         }),
       );
     },
 
+    async applyAuthorized({ tenantId, importId, guard, prepare, afterEffect }) {
+      return sanitized("applyAuthorized", () =>
+        inTenant(tenantId, async (tx) => {
+          const authority = await assertImportGuardIn(tx, tenantId, guard);
+          const batch = await lock(tx, importId);
+          if (batch?.status !== "importing") return { applied: false };
+          if (batch.unitId !== guard.unitId || batch.confirmedBy !== guard.userId) {
+            throw new AccountAccessError("forbidden");
+          }
+
+          const { rows, skippedDuplicates } = await readPendingApplyRowsIn(tx, importId);
+          const catalog = await loadCatalogIn(tx, tenantId);
+          const unit = catalog.units.find((candidate) => candidate.id === batch.unitId);
+          if (unit?.status !== "active") throw new AccountAccessError("forbidden");
+
+          const viewer: ImportViewer = { userId: guard.userId, actor: authority };
+          const dates = rows.map((row) => row.occurredOn).sort();
+          const from = dates[0];
+          const to = dates.at(-1);
+          const existing =
+            from && to
+              ? await existingForDuplicatesIn(tx, viewer, batch.unitId, from, to, importId)
+              : [];
+
+          const at = guard.clock.now();
+          const { changes, newSuppliers, rowErrors } = prepare({
+            record: toRecord(batch),
+            rows,
+            skippedDuplicates,
+            catalog,
+            existing,
+            actor: authority,
+            at,
+          });
+
+          const saved = await tx
+            .select({ position: entries.position })
+            .from(entries)
+            .where(eq(entries.importId, importId));
+          const done = new Set(saved.map((row) => row.position));
+          const pending = new Set(
+            rows.map((row) => row.position).filter((position) => !done.has(position)),
+          );
+          const wanted = changes.filter((item) => pending.delete(item.position));
+          if (wanted.some((item) => item.change.entry.unitId !== batch.unitId)) {
+            throw new Error("importRepo.apply: lançamento de unidade diferente da do lote");
+          }
+          for (const item of rowErrors) pending.delete(item.position);
+          if (pending.size > 0) {
+            throw new Error("importRepo.apply: posição pendente sem lançamento nem recusa");
+          }
+
+          if (newSuppliers.length > 0) {
+            for (const part of chunks(newSuppliers)) {
+              await tx.insert(suppliers).values(
+                part.map((supplier) => ({
+                  id: supplier.id,
+                  tenantId,
+                  name: supplier.name,
+                  origin: "import" as const,
+                })),
+              );
+            }
+          }
+          for (const part of chunks(wanted)) {
+            await tx.insert(entries).values(
+              part.map((item) => ({
+                ...entryValues(item.change.entry, item.position),
+                tenantId,
+                importId,
+              })),
+            );
+            await tx.insert(entryVersions).values(part.map((item) => versionValues(item.change)));
+          }
+
+          const written = new Set([...done, ...wanted.map((item) => item.position)]);
+          const refused = rowErrors.filter((item) => !written.has(item.position));
+          for (const code of new Set(refused.map((item) => item.errorCode))) {
+            const positions = refused
+              .filter((item) => item.errorCode === code)
+              .map((item) => item.position);
+            await tx
+              .update(importRows)
+              .set({
+                status: "error",
+                errorCode: code,
+                decision: "skip",
+                matchEntryId: null,
+                matchKind: null,
+              })
+              .where(
+                and(eq(importRows.importId, importId), inArray(importRows.position, positions)),
+              );
+          }
+
+          await reconcileRows(tx, batch, { viewer, at });
+
+          const [counts] = await tx
+            .update(imports)
+            .set({
+              status: "completed",
+              completedAt: at,
+              version: batch.version + 1,
+              importedCount: sql<number>`(select count(*)::int from ${entries}
+                where ${entries.importId} = ${importId}::uuid)`,
+              duplicateCount: countRows(importId, "duplicate"),
+              errorCount: countRows(importId, "error"),
+            })
+            .where(eq(imports.id, importId))
+            .returning({ importedCount: imports.importedCount, errorCount: imports.errorCount });
+          if (!counts) throw new Error("importRepo.apply: o lote sumiu durante a gravação");
+          await assertStillWritableIn(tx, tenantId, authority, guard.clock);
+          await afterEffect?.();
+          return { applied: true, ...counts };
+        }),
+      );
+    },
+
+    async completeSavedNfe(tenantId, importId) {
+      if (!UUID.test(importId)) return false;
+      return sanitized("completeSavedNfe", () =>
+        inTenant(tenantId, async (tx) => {
+          const batch = await lock(tx, importId);
+          if (batch?.kind !== "nfe_xml") return false;
+          const [saved] = await tx
+            .select({ total: sql<number>`count(*)::int` })
+            .from(entries)
+            .where(eq(entries.importId, importId));
+          if (!saved || saved.total === 0) return false;
+          if (batch.status === "completed") return true;
+          if (batch.status !== "importing") return false;
+          await tx
+            .update(imports)
+            .set({
+              status: "completed",
+              completedAt: new Date(),
+              version: batch.version + 1,
+              importedCount: saved.total,
+              duplicateCount: 0,
+              errorCount: 0,
+            })
+            .where(eq(imports.id, importId));
+          return true;
+        }),
+      );
+    },
+
+    async undo(input) {
+      return inTenant(input.tenantId, (tx) => undoIn(tx, input));
+    },
+
     async entriesForUndo(tenantId, importId) {
       if (!UUID.test(importId)) return [];
-      const e = alias(entries, "e");
-      const c = alias(categories, "c");
-      const sensitive = sql<boolean>`${sql.raw(sensitiveExpression("e", "c"))}`;
-      const [created, matched] = await inTenant(tenantId, async (tx) => [
-        await tx
-          .select({ row: e, sensitive })
-          .from(e)
-          .leftJoin(c, eq(c.id, e.categoryId))
-          .where(and(eq(e.importId, importId), isNull(e.deletedAt)))
-          .orderBy(asc(e.position)),
-        await tx
-          .select({ row: e, sensitive })
-          .from(importRows)
-          .innerJoin(e, eq(e.id, importRows.matchEntryId))
-          .leftJoin(c, eq(c.id, e.categoryId))
-          .where(
-            and(
-              eq(importRows.importId, importId),
-              eq(importRows.matchFlagged, true),
-              isNull(e.deletedAt),
-              sql`'amount_to_review' = any(e.flags)`,
-            ),
-          )
-          .orderBy(asc(importRows.position)),
-      ]);
-      const toUndo = (reconciled: boolean) => (found: (typeof created)[number]) => ({
-        entry: toEntry(found.row),
-        categoryIsSensitive: found.sensitive,
-        reconciled,
-      });
-      return [...created.map(toUndo(false)), ...matched.map(toUndo(true))];
+      return inTenant(tenantId, (tx) => entriesForUndoIn(tx, importId));
     },
 
     async markUndone(tenantId, importId, userId) {

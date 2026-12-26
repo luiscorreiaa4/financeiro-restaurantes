@@ -1,8 +1,9 @@
 import type { PaymentMethodType, SalesChannelType } from "../registry/catalog-types";
 import { BRAZILIAN_STATES } from "../registry/unit";
+import { PLAN_CATALOG } from "../subscription/catalog";
 
 /** Teste de 14 dias. [PROVISÓRIO – P03] (RF01.R15). */
-export const TRIAL_DAYS = 14;
+export const TRIAL_DAYS = PLAN_CATALOG.trialDays;
 
 /** Versões vigentes dos documentos aceitos no cadastro (RF01.R13). */
 export const LEGAL_VERSIONS = {

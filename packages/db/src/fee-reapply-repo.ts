@@ -1,4 +1,13 @@
-import type { Entry, FeeReapplicationCatalog, SalesChannelType } from "@app/core";
+import {
+  type Actor,
+  can,
+  decideAccountAction,
+  type Entry,
+  type EntryChange,
+  effectiveAccount,
+  type FeeReapplicationCatalog,
+  type SalesChannelType,
+} from "@app/core";
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import {
   auditLog,
@@ -6,12 +15,15 @@ import {
   FEE_REAPPLICATIONS_ACTIVE_TARGET_UNIQUE,
   FEE_REAPPLICATIONS_CLIENT_REQUEST_UNIQUE,
   feeReapplications,
+  memberships,
   paymentMethods,
   salesChannels,
 } from "../schema";
+import { accountAuthorityIn } from "./account-write";
 import { type Database, type Transaction, withTenant } from "./client";
-import { toEntry } from "./entry-store";
+import { applyChangesIn, toEntry } from "./entry-store";
 import { isUniqueViolation } from "./panel-entry-writer";
+import { AccountAccessError, lockAccount, readAccount } from "./subscription-repo";
 
 /**
  * Linha `queued` mais velha que isto é órfã (a API caiu entre o commit e o enqueue): o job de
@@ -70,6 +82,29 @@ export interface FeeReapplyBatch {
   catalog: FeeReapplicationCatalog;
 }
 
+export type FeeReapplyStopCode = "not_allowed" | "target_not_found" | "rate_changed";
+
+export type FeeReapplyCommitResult =
+  | { readonly outcome: "applied" }
+  | { readonly outcome: "stale_entries" }
+  | { readonly outcome: "stopped"; readonly errorCode: FeeReapplyStopCode }
+  | { readonly outcome: "not_running" };
+
+export type FeeReapplyDoneResult =
+  | { readonly outcome: "done" }
+  | { readonly outcome: "stopped"; readonly errorCode: FeeReapplyStopCode }
+  | { readonly outcome: "not_running" };
+
+export interface FeeReapplyCommitInput {
+  readonly record: FeeReapplicationRecord;
+  readonly membershipId: string;
+  readonly changes: readonly EntryChange[];
+  readonly progress: FeeReapplicationTotals;
+  readonly clock: { readonly now: () => Date };
+  /** Gancho determinístico para testes: roda após efeitos e antes do commit. */
+  readonly afterEffect?: () => Promise<void>;
+}
+
 /** Reaplicação de taxa (F6a, RF08 e RF09): linha de controle, estados e leitura dos lotes. */
 export interface FeeReapplyRepo {
   /** Taxa atual do alvo; `null` se o alvo não existe na empresa (RLS) ou é de outro tipo. */
@@ -115,6 +150,29 @@ export interface FeeReapplyRepo {
   markDone(tenantId: string, id: string): Promise<boolean>;
   /** queued ou running -> failed. Só código curto, nunca mensagem de erro. */
   markFailed(tenantId: string, id: string, errorCode: string): Promise<boolean>;
+  /**
+   * Valida assinatura, autor e taxa sob trava, aplica `changes` e soma `progress` numa única
+   * transação (resiste a suspensão concorrente, rollback e reentrega).
+   */
+  commitBatch?(tenantId: string, input: FeeReapplyCommitInput): Promise<FeeReapplyCommitResult>;
+  /** Conclui a reaplicação revalidando assinatura, autor e taxa sob trava. */
+  commitDone?(
+    tenantId: string,
+    input: {
+      readonly record: FeeReapplicationRecord;
+      readonly membershipId: string;
+      readonly clock: { readonly now: () => Date };
+    },
+  ): Promise<FeeReapplyDoneResult>;
+  /** Verificação leve com relógio injetado antes de iniciar leitura dos lotes. */
+  checkAuthor?(
+    tenantId: string,
+    input: {
+      readonly userId: string;
+      readonly membershipId: string;
+      readonly clock: { readonly now: () => Date };
+    },
+  ): Promise<boolean>;
 }
 
 type Row = typeof feeReapplications.$inferSelect;
@@ -142,21 +200,78 @@ async function targetRate(
   tx: Transaction,
   kind: FeeTargetKind,
   id: string,
+  forShare = false,
 ): Promise<FeeTargetRate | null> {
   if (kind === "payment_method") {
-    const [row] = await tx
+    const query = tx
       .select({ bp: paymentMethods.feePercentBp, fixed: paymentMethods.feeFixedCents })
       .from(paymentMethods)
       .where(eq(paymentMethods.id, id))
       .limit(1);
+    const [row] = await (forShare ? query.for("share") : query);
     return row ? { feePercentBp: row.bp, feeFixedCents: row.fixed } : null;
   }
-  const [row] = await tx
+  const query = tx
     .select({ bp: salesChannels.feePercentBp })
     .from(salesChannels)
     .where(eq(salesChannels.id, id))
     .limit(1);
+  const [row] = await (forShare ? query.for("share") : query);
   return row ? { feePercentBp: row.bp, feeFixedCents: 0 } : null;
+}
+
+class FeeBatchStoppedError extends Error {
+  constructor(readonly errorCode: FeeReapplyStopCode) {
+    super(errorCode);
+  }
+}
+
+async function authorizeFeeIn(
+  tx: Transaction,
+  tenantId: string,
+  input: {
+    readonly userId: string;
+    readonly membershipId: string;
+    readonly clock: { readonly now: () => Date };
+  },
+): Promise<Actor | null> {
+  const snapshot = await lockAccount(tx, tenantId);
+  let membershipId = input.membershipId;
+  if (!membershipId) {
+    const [m] = await tx
+      .select({ id: memberships.id })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.tenantId, tenantId),
+          eq(memberships.userId, input.userId),
+          eq(memberships.status, "active"),
+          isNull(memberships.deactivatedAt),
+        ),
+      )
+      .for("share");
+    if (!m) return null;
+    membershipId = m.id;
+  }
+  let authority: Awaited<ReturnType<typeof accountAuthorityIn>>;
+  try {
+    authority = await accountAuthorityIn(tx, tenantId, {
+      kind: "panel",
+      membershipId,
+      userId: input.userId,
+      unitId: "all",
+    });
+  } catch (error) {
+    if (error instanceof AccountAccessError) return null;
+    throw error;
+  }
+  if ("kind" in authority || !can(authority, "catalog:manage")) return null;
+  const decision = decideAccountAction(
+    effectiveAccount(snapshot, input.clock.now()),
+    authority,
+    "business_write",
+  );
+  return decision.allowed ? authority : null;
 }
 
 async function loadCatalog(tx: Transaction): Promise<FeeReapplicationCatalog> {
@@ -410,6 +525,138 @@ export function createFeeReapplyRepo(db: Database): FeeReapplyRepo {
           .returning({ id: feeReapplications.id }),
       );
       return rows.length === 1;
+    },
+
+    async checkAuthor(tenantId, input) {
+      return withTenant(db, tenantId, async (tx) => {
+        try {
+          const snapshot = await readAccount(tx, tenantId);
+          const authority = await accountAuthorityIn(tx, tenantId, {
+            kind: "panel",
+            membershipId: input.membershipId,
+            userId: input.userId,
+            unitId: "all",
+          });
+          if ("kind" in authority || !can(authority, "catalog:manage")) return false;
+          return decideAccountAction(
+            effectiveAccount(snapshot, input.clock.now()),
+            authority,
+            "business_write",
+          ).allowed;
+        } catch (error) {
+          if (error instanceof AccountAccessError) return false;
+          throw error;
+        }
+      });
+    },
+
+    async commitBatch(tenantId, input) {
+      const { record, membershipId, changes, progress, clock, afterEffect } = input;
+      try {
+        return await withTenant(db, tenantId, async (tx) => {
+          const actor = await authorizeFeeIn(tx, tenantId, {
+            userId: record.createdBy,
+            membershipId,
+            clock,
+          });
+          if (!actor) return { outcome: "stopped", errorCode: "not_allowed" } as const;
+
+          const [row] = await tx
+            .select({ status: feeReapplications.status })
+            .from(feeReapplications)
+            .where(eq(feeReapplications.id, record.id))
+            .for("update");
+          if (row?.status !== "running") return { outcome: "not_running" } as const;
+
+          const rate = await targetRate(tx, record.targetKind, record.targetId, true);
+          if (rate === null) {
+            return { outcome: "stopped", errorCode: "target_not_found" } as const;
+          }
+          if (
+            rate.feePercentBp !== record.feePercentBp ||
+            rate.feeFixedCents !== record.feeFixedCents
+          ) {
+            return { outcome: "stopped", errorCode: "rate_changed" } as const;
+          }
+
+          if (changes.length > 0) {
+            const applied = await applyChangesIn(tx, tenantId, changes);
+            if (!applied) return { outcome: "stale_entries" } as const;
+          }
+          if (progress.matched + progress.updated + progress.skipped > 0) {
+            const updated = await tx
+              .update(feeReapplications)
+              .set({
+                matched: sql`coalesce(${feeReapplications.matched}, 0) + ${progress.matched}`,
+                updated: sql`coalesce(${feeReapplications.updated}, 0) + ${progress.updated}`,
+                skipped: sql`coalesce(${feeReapplications.skipped}, 0) + ${progress.skipped}`,
+              })
+              .where(
+                and(eq(feeReapplications.id, record.id), eq(feeReapplications.status, "running")),
+              )
+              .returning({ id: feeReapplications.id });
+            if (updated.length !== 1) return { outcome: "not_running" } as const;
+          }
+
+          const finalDecision = decideAccountAction(
+            effectiveAccount(await readAccount(tx, tenantId), clock.now()),
+            actor,
+            "business_write",
+          );
+          if (!finalDecision.allowed) throw new FeeBatchStoppedError("not_allowed");
+
+          await afterEffect?.();
+          return { outcome: "applied" } as const;
+        });
+      } catch (error) {
+        if (error instanceof FeeBatchStoppedError) {
+          return { outcome: "stopped", errorCode: error.errorCode } as const;
+        }
+        throw error;
+      }
+    },
+
+    async commitDone(tenantId, input) {
+      const { record, membershipId, clock } = input;
+      return withTenant(db, tenantId, async (tx) => {
+        const actor = await authorizeFeeIn(tx, tenantId, {
+          userId: record.createdBy,
+          membershipId,
+          clock,
+        });
+        if (!actor) return { outcome: "stopped", errorCode: "not_allowed" } as const;
+
+        const [row] = await tx
+          .select({ status: feeReapplications.status })
+          .from(feeReapplications)
+          .where(eq(feeReapplications.id, record.id))
+          .for("update");
+        if (row?.status !== "running") return { outcome: "not_running" } as const;
+
+        const rate = await targetRate(tx, record.targetKind, record.targetId, true);
+        if (rate === null) return { outcome: "stopped", errorCode: "target_not_found" } as const;
+        if (
+          rate.feePercentBp !== record.feePercentBp ||
+          rate.feeFixedCents !== record.feeFixedCents
+        ) {
+          return { outcome: "stopped", errorCode: "rate_changed" } as const;
+        }
+
+        const updated = await tx
+          .update(feeReapplications)
+          .set({
+            status: "done",
+            matched: sql`coalesce(${feeReapplications.matched}, 0)`,
+            updated: sql`coalesce(${feeReapplications.updated}, 0)`,
+            skipped: sql`coalesce(${feeReapplications.skipped}, 0)`,
+            finishedAt: sql`now()`,
+          })
+          .where(and(eq(feeReapplications.id, record.id), eq(feeReapplications.status, "running")))
+          .returning({ id: feeReapplications.id });
+        return updated.length === 1
+          ? ({ outcome: "done" } as const)
+          : ({ outcome: "not_running" } as const);
+      });
     },
   };
 }

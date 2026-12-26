@@ -65,7 +65,7 @@ Tudo o que ficou para testar à mão quando o desenvolvimento básico fechar, na
 | E14b-3 | Planilha real anonimizada (Matheus) | E14b | [andamento §5](andamento.md#da-e14-importações-e-xml-de-nf-e-04122026) |
 | E14b-4 | Roteiro à mão da E14b (Luís) | E14b | [andamento §5](andamento.md#da-e14-importações-e-xml-de-nf-e-04122026) |
 | E14b-6 | Lotes que podem ficar parados, sem varredura | E10 | [andamento §5](andamento.md#da-e14-importações-e-xml-de-nf-e-04122026) |
-| E14b-7 | WhatsApp não recusa conta somente leitura (RF37) | F11 | [andamento §5](andamento.md#da-e14-importações-e-xml-de-nf-e-04122026) |
+| E14b-7 | WhatsApp não recusa conta somente leitura (RF37) | F9 | [andamento §5](andamento.md#da-e14-importações-e-xml-de-nf-e-04122026) |
 | E14b-8 | Separador decimal mapeado errado arredonda sem erro | F13 | [andamento §5](andamento.md#da-e14-importações-e-xml-de-nf-e-04122026) |
 | E14b-10 | Linha com erro sem categoria pode reabrir salários a quem perdeu o acesso à folha: decidir | Decisão | [andamento §5](andamento.md#da-e14-importações-e-xml-de-nf-e-04122026) |
 | E14b-11 | Limites que restam na leitura de arquivo e na duplicidade simultânea | E10 | [andamento §5](andamento.md#da-e14-importações-e-xml-de-nf-e-04122026) |

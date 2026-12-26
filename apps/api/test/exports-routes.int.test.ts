@@ -7,7 +7,7 @@ import {
 } from "@app/core/contracts";
 import { uuidv7 } from "@app/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type AuthHarness, START, startAuthHarness } from "./support/auth-harness";
+import { type AuthHarness, START, seedTrial, startAuthHarness } from "./support/auth-harness";
 import {
   EXPORT_ROUTE_MATRIX,
   type ExportMatrixFixture,
@@ -52,6 +52,7 @@ async function addTenant(name: string, unitNames: string[], status = "active") {
     name,
     status,
   ]);
+  await seedTrial(h.db, tenantId);
   const unitIds: string[] = [];
   for (const unitName of unitNames) {
     const id = uuidv7();
@@ -729,6 +730,37 @@ describe("GET /api/exports/:id/download", () => {
       expect(new Uint8Array(late.rawPayload)).not.toEqual(FILE_BYTES);
     } finally {
       h.clock.reset();
+    }
+  });
+});
+
+describe("dreno do encerramento no download (RF37.R6)", () => {
+  it("proteção já perdida quando a admissão volta: 500 e o arquivo não é lido", async () => {
+    const enter = h.gate.enter;
+    const get = h.exports.store.get;
+    let reads = 0;
+    let released = 0;
+    h.exports.store.get = async (key) => {
+      reads += 1;
+      return get(key);
+    };
+    h.gate.enter = async () => ({
+      signal: AbortSignal.abort(),
+      release: async () => {
+        released += 1;
+        return false;
+      },
+    });
+    try {
+      const url = downloadUrl(who.owner, tenantA, FIXTURE.exportIds.owner);
+      const response = await call(who.owner, "GET", url, { xContext: null });
+      expect(response.statusCode, response.body).toBe(500);
+      expect(response.json()).toEqual({ code: "internal" });
+      expect(reads).toBe(0);
+      expect(released).toBe(1);
+    } finally {
+      h.gate.enter = enter;
+      h.exports.store.get = get;
     }
   });
 });

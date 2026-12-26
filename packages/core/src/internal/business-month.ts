@@ -54,6 +54,20 @@ export function businessMonthRange(
   };
 }
 
+/** Intervalo `[from, to)` de instantes. */
+export interface InstantRange {
+  readonly from: Date;
+  readonly to: Date;
+}
+
+/**
+ * Mês da cota de consultas (RF21.R3) em que o instante cai: o de São Paulo, em qualquer unidade. É a
+ * única definição, a mesma do canal, do dono e da equipe.
+ */
+export function quotaMonthAt(now: Date): InstantRange {
+  return businessMonthRange(currentBusinessMonth(now));
+}
+
 /** Mês de negócio (`AAAA-MM`) em que o instante cai. */
 export function currentBusinessMonth(now: Date, timeZone = BUSINESS_TIME_ZONE): string {
   const { year, month } = zoneParts(now.getTime(), timeZone);

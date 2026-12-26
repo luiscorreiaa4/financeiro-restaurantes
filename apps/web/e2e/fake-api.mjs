@@ -6,8 +6,23 @@ import { answerImports, lastUploadBytes, resetImports } from "./fake-imports.mjs
 import { answerInternal, answerSupportAccess, resetInternal } from "./fake-internal.mjs";
 import { answerReports } from "./fake-reports.mjs";
 import { answerSettings, createdUnits, resetSettings, taxConfigFor } from "./fake-settings.mjs";
+import {
+  accessOf,
+  answerOutside,
+  answerOwnedList,
+  answerSubscription,
+  isSubscriptionPath,
+  keptMemberships,
+  membershipIdFor,
+  OWNED_IDS,
+  ownedCompanies,
+  resetSubscription,
+  subscriptionRoute,
+} from "./fake-subscription.mjs";
 
 const port = Number(process.env.FAKE_API_PORT ?? 4010);
+/** Origem do painel: a única aceita nas escritas da assinatura (F9). */
+const PANEL_ORIGIN = "http://localhost:3100";
 
 // Valores fixos de acesso (espelham o contrato da API real, sem a regra).
 const SESSION_COOKIE = "better-auth.session_token";
@@ -36,6 +51,8 @@ function sessionValue(req) {
   for (const part of (req.headers.cookie ?? "").split(/;\s*/)) {
     if (!part.startsWith(prefix)) continue;
     const value = part.slice(prefix.length);
+    // Persona da assinatura errada ou sem o UUID não entra: nunca vira o dono padrão por engano.
+    if (value.startsWith(SUBSCRIPTION_PREFIX) && !subscriptionPersona(value)) return null;
     if (value === SESSION_VALUE || value.startsWith(`${SESSION_VALUE}-`)) return value;
   }
   return null;
@@ -94,6 +111,18 @@ function passwordProblem(password) {
   return null;
 }
 
+/** Corpo JSON das rotas da F9. Vazio ou quebrado o servidor recusa com 400 antes da sessão. */
+async function readStrictJson(req) {
+  const raw = await readRaw(req);
+  const isJson = (req.headers["content-type"] ?? "").startsWith("application/json");
+  if (!isJson) return { ok: true, value: undefined };
+  try {
+    return { ok: true, value: JSON.parse(raw.toString("utf8")) };
+  } catch {
+    return { ok: false };
+  }
+}
+
 /** Corpo bruto da requisição (o arquivo enviado em POST /api/imports). */
 function readRaw(req) {
   return new Promise((resolve) => {
@@ -146,6 +175,7 @@ const ACTIONS_BY_ROLE = {
     "user:view",
     "user:manage",
     "tax:configure",
+    "subscription:manage",
     "support:grant",
     "usage:view",
     "panel:access",
@@ -174,6 +204,11 @@ const ACTIONS_BY_ROLE = {
   ],
 };
 
+// Depois de D90 a API só deixa estas (`LIMITED_ACTIONS` de panel-routes.ts), nesta ordem.
+const LIMITED_ACTIONS = ["panel:access", "subscription:manage", "support:grant"];
+
+// A situação da conta (`accountStatus`) não mora aqui: sai do estado da assinatura (`seed`), para o
+// `/api/me`, as outras rotas e a tela da assinatura lerem sempre a mesma.
 function company(tenantId, name, role, units, extra = {}) {
   const allUnits = extra.allUnits ?? true;
   const accessible = extra.unitIds ?? units.map((u) => u.id);
@@ -182,7 +217,8 @@ function company(tenantId, name, role, units, extra = {}) {
     name,
     cnpj: extra.cnpj ?? null,
     role,
-    accountStatus: extra.accountStatus ?? "active",
+    membershipId: extra.membershipId ?? membershipIdFor(tenantId),
+    seed: extra.seed ?? "regular",
     allUnits,
     unitIds: accessible,
     units: units.filter((u) => accessible.includes(u.id)),
@@ -207,14 +243,78 @@ const PERSONAS = {
     company(T1, "Bistrô Demo", "accountant", [MATRIZ, FILIAL], { cnpj: "12345678000190" }),
     company(T2, "Pizzaria Sul", "accountant", [CENTRO], { cnpj: "98765432000110" }),
   ],
-  readonly: [company(T1, "Bistrô Demo", "owner", [MATRIZ], { accountStatus: "read_only" })],
+  readonly: [company(T1, "Bistrô Demo", "owner", [MATRIZ], { seed: "trialExpired" })],
 };
 const DEFAULT_PERSONA = [company(T1, "Bistrô Demo", "owner", [MATRIZ])];
 
-function personaCompanies(req) {
+// Personas da assinatura (F9): `sessao-falsa-assinatura-<nome>-<uuid>`, com o UUID obrigatório. O
+// estado de cada uma é só da sessão dela.
+const SUBSCRIPTION_PREFIX = `${SESSION_VALUE}-assinatura-`;
+const ORION = "0190a000-0000-7000-8000-000000000021";
+const CEDRO = "0190a000-0000-7000-8000-000000000022";
+const THREE_UNITS = [MATRIZ, FILIAL, CENTRO];
+const bistro = (seed, units = [MATRIZ]) => [company(T1, "Bistrô Demo", "owner", units, { seed })];
+const orion = (membershipId) =>
+  company(ORION, "Orion Alimentos", "owner", [], { membershipId, seed: "overdue" });
+const oneUnit = { allUnits: false, unitIds: [U1] };
+const SUBSCRIPTION_PERSONAS = {
+  teste: bistro("trial"),
+  vencida: bistro("trialExpired"),
+  contrato: bistro("longHistory", THREE_UNITS),
+  pendente: bistro("pending", THREE_UNITS),
+  reducao: bistro("scheduled", THREE_UNITS),
+  atraso: bistro("overdue"),
+  cancelada: bistro("canceled"),
+  "d91-pronta": bistro("limitedReady"),
+  "d91-preparo": bistro("limitedPreparing"),
+  "d91-reversao": bistro("limitedBare"),
+  "dono-gerente": [
+    company(T1, "Bistrô Demo", "owner", [MATRIZ]),
+    company(T2, "Pizzaria Sul", "manager", [CENTRO]),
+  ],
+  // `owner_no_unit`: duas empresas, nenhuma com unidade ativa.
+  "sem-unidade": [
+    orion(OWNED_IDS.orion),
+    company(CEDRO, "Cedro Cozinha", "owner", [], {
+      membershipId: OWNED_IDS.cedro,
+      seed: "canceled",
+    }),
+  ],
+  "com-orion": [company(T1, "Bistrô Demo", "owner", [MATRIZ]), orion(OWNED_IDS.orionOfSession)],
+  gerente: [company(T1, "Bistrô Demo", "manager", [MATRIZ], oneUnit)],
+  lancador: [company(T1, "Bistrô Demo", "staff", [MATRIZ], oneUnit)],
+  contador: [company(T1, "Bistrô Demo", "accountant", [MATRIZ])],
+  "contador-vencida": [
+    company(T1, "Bistrô Demo", "accountant", [MATRIZ], { seed: "trialExpired" }),
+  ],
+};
+const UUID_SUFFIX = /^(.+)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Todos os vínculos da persona da assinatura, inclusive os perdidos no meio; nulo se não é uma. */
+function subscriptionPersona(value) {
+  if (!value?.startsWith(SUBSCRIPTION_PREFIX)) return null;
+  const name = UUID_SUFFIX.exec(value.slice(SUBSCRIPTION_PREFIX.length))?.[1];
+  return name !== undefined && Object.hasOwn(SUBSCRIPTION_PERSONAS, name)
+    ? SUBSCRIPTION_PERSONAS[name]
+    : null;
+}
+
+/** Vínculos da sessão, com ou sem unidade ativa. */
+function memberships(req) {
   const value = sessionValue(req) ?? "";
+  const persona = subscriptionPersona(value);
+  if (persona) return keptMemberships(value, persona);
   const name = value.startsWith(`${SESSION_VALUE}-`) ? value.slice(SESSION_VALUE.length + 1) : "";
   return PERSONAS[name] ?? DEFAULT_PERSONA;
+}
+
+/** Empresas que servem ao painel, com a situação de agora. Cancelada, só o dono a lê (RF37.R6). */
+function personaCompanies(req) {
+  const value = sessionValue(req) ?? "";
+  return memberships(req)
+    .filter((c) => c.unitIds.length > 0)
+    .map((c) => ({ ...c, ...accessOf(value, c) }))
+    .filter((c) => c.accountStatus !== "canceled" || c.role === "owner");
 }
 
 function cookieValue(req, name) {
@@ -276,6 +376,10 @@ function isTurning(value) {
 
 function restrictedReason(req) {
   const value = sessionValue(req) ?? "";
+  if (subscriptionPersona(value)) {
+    if (personaCompanies(req).length > 0) return null;
+    return memberships(req).length > 0 ? "owner_no_unit" : "no_membership";
+  }
   if (promoted.has(value)) return null;
   if (turnedRestricted.has(value)) return "owner_no_unit";
   const name = value.startsWith(`${SESSION_VALUE}-`) ? value.slice(SESSION_VALUE.length + 1) : "";
@@ -297,6 +401,63 @@ function isPersona(req, persona) {
 // Rotas de tenant e de perfil recusam a sessão restrita e a interna com 401 (RNF02).
 function hasFullSession(req) {
   return hasSession(req) && restrictedReason(req) === null && !isPersona(req, "interno");
+}
+
+/**
+ * Guardas das rotas de contexto, na ordem de `requirePanelContext` e `requireTenantRoute`: sessão
+ * completa, acesso limitado de depois de D90, cookie de contexto e `X-Context`.
+ */
+function panelContext(req, { allowLimited = false, isDownload = false } = {}) {
+  const denied = (status, body) => ({ denied: { status, body } });
+  if (!hasFullSession(req)) return denied(401, UNAUTHORIZED);
+  const { company, unitId, source } = resolveContext(req);
+  if (company.limitedAccess && !allowLimited) return denied(403, { code: "forbidden" });
+  if (source === "invalid_cookie") return denied(403, { code: "context_invalid" });
+  // Download é navegação do navegador: não leva X-Context.
+  if (!isDownload && req.headers["x-context"] !== `${company.tenantId}.${unitId}`)
+    return denied(409, { code: "context_changed" });
+  return { company, unitId };
+}
+
+/** Rotas da assinatura (F9), nas duas famílias. */
+async function answerSubscriptionRoute(req, method, url, pathname) {
+  if (method !== "GET" && req.headers.origin !== PANEL_ORIGIN)
+    return { status: 403, body: { code: "origin_forbidden" } };
+  const route = subscriptionRoute(method, pathname);
+  if (!route) return { status: 404, body: { code: "not_found" } };
+  const body = method === "GET" ? { ok: true } : await readStrictJson(req);
+  if (!body.ok) return { status: 400, body: { code: "invalid_request" } };
+  if (!hasSession(req)) return { status: 401, body: UNAUTHORIZED };
+  const session = sessionValue(req);
+
+  if (route.family === "session") {
+    const context = panelContext(req, {
+      allowLimited: route.allowLimited,
+      isDownload: route.operation === "download",
+    });
+    if (context.denied) return context.denied;
+    if (context.company.role !== "owner") return { status: 403, body: { code: "forbidden" } };
+    return answerSubscription(session, context.company, route, url, body.value);
+  }
+
+  // Pelo vínculo: sem contexto. As personas restritas de antes da F9 não têm empresa nenhuma.
+  const reason = restrictedReason(req);
+  const loose = reason === "no_membership" || isPersona(req, "interno");
+  const known = loose || (reason !== null && !subscriptionPersona(session)) ? [] : memberships(req);
+  if (route.operation === "list") {
+    return loose ? { status: 403, body: { code: "forbidden" } } : answerOwnedList(session, known);
+  }
+  const target = ownedCompanies(known).find((c) => c.membershipId === route.membershipId);
+  if (!target) return { status: 404, body: { code: "not_found" } };
+  return answerSubscription(session, target, route, url, body.value);
+}
+
+/** Resposta de um módulo: JSON em `body`, ou o arquivo em `raw` com os cabeçalhos dele. */
+function sendAnswer(res, answer) {
+  if (answer.raw === undefined) return send(res, answer.status, answer.body);
+  res.statusCode = answer.status;
+  for (const [k, v] of Object.entries(answer.headers ?? {})) res.setHeader(k, v);
+  return res.end(answer.raw);
 }
 
 function meBody(req) {
@@ -327,7 +488,9 @@ function meBody(req) {
       allUnits: company.allUnits,
       unitIds: company.unitIds,
       accountStatus: company.accountStatus,
-      allowedActions: ACTIONS_BY_ROLE[company.role],
+      allowedActions: company.limitedAccess
+        ? LIMITED_ACTIONS.filter((action) => ACTIONS_BY_ROLE[company.role].includes(action))
+        : ACTIONS_BY_ROLE[company.role],
     },
     contextSource: source,
   };
@@ -387,14 +550,8 @@ createServer(async (req, res) => {
   if (method === "GET" && url === "/api/units") {
     if (isExpiring(sessionValue(req))) expiredSessions.add(sessionValue(req));
     if (isTurning(sessionValue(req))) turnedRestricted.add(sessionValue(req));
-    if (!hasFullSession(req)) {
-      return send(res, 401, UNAUTHORIZED);
-    }
-    const { company, unitId, source } = resolveContext(req);
-    if (source === "invalid_cookie") return send(res, 403, { code: "context_invalid" });
-    if (req.headers["x-context"] !== `${company.tenantId}.${unitId}`) {
-      return send(res, 409, { code: "context_changed" });
-    }
+    const { denied, company } = panelContext(req);
+    if (denied) return sendAnswer(res, denied);
     return send(res, 200, { units: [...company.units, ...createdUnits(company.tenantId)] });
   }
 
@@ -403,24 +560,16 @@ createServer(async (req, res) => {
   const { pathname } = new URL(url, "http://localhost");
   if (pathname.startsWith("/api/entries") || pathname === "/api/trash") {
     const body = method === "GET" ? {} : await readJson(req);
-    if (!hasFullSession(req)) return send(res, 401, UNAUTHORIZED);
-    const { company, unitId, source } = resolveContext(req);
-    if (source === "invalid_cookie") return send(res, 403, { code: "context_invalid" });
-    if (req.headers["x-context"] !== `${company.tenantId}.${unitId}`) {
-      return send(res, 409, { code: "context_changed" });
-    }
+    const { denied, company, unitId } = panelContext(req);
+    if (denied) return sendAnswer(res, denied);
     const answer = answerEntries(method, url, body, company, unitId);
     return send(res, answer.status, answer.body);
   }
 
   // Cota de consultas pelo WhatsApp (F10c, RF21.R3): só o dono (usage:view); o dado é fixo, acima de 80%.
   if (method === "GET" && pathname === "/api/usage/queries") {
-    if (!hasFullSession(req)) return send(res, 401, UNAUTHORIZED);
-    const { company, unitId, source } = resolveContext(req);
-    if (source === "invalid_cookie") return send(res, 403, { code: "context_invalid" });
-    if (req.headers["x-context"] !== `${company.tenantId}.${unitId}`) {
-      return send(res, 409, { code: "context_changed" });
-    }
+    const { denied, company } = panelContext(req);
+    if (denied) return sendAnswer(res, denied);
     if (!ACTIONS_BY_ROLE[company.role].includes("usage:view")) {
       return send(res, 403, { code: "forbidden" });
     }
@@ -429,12 +578,8 @@ createServer(async (req, res) => {
 
   // Relatórios do dashboard (F4, RF27): as mesmas checagens de sessão e contexto das rotas de lançamentos.
   if (pathname.startsWith("/api/reports/")) {
-    if (!hasFullSession(req)) return send(res, 401, UNAUTHORIZED);
-    const { company, unitId, source } = resolveContext(req);
-    if (source === "invalid_cookie") return send(res, 403, { code: "context_invalid" });
-    if (req.headers["x-context"] !== `${company.tenantId}.${unitId}`) {
-      return send(res, 409, { code: "context_changed" });
-    }
+    const { denied, company } = panelContext(req);
+    if (denied) return sendAnswer(res, denied);
     const answer = answerReports(method, url, company, taxConfigFor(company.tenantId));
     return send(res, answer.status, answer.body);
   }
@@ -442,21 +587,11 @@ createServer(async (req, res) => {
   // Exportações (F5, RF29): mesmas checagens de sessão e contexto. O download sai como texto (`raw`).
   if (pathname.startsWith("/api/exports")) {
     const body = method === "GET" ? {} : await readJson(req);
-    if (!hasFullSession(req)) return send(res, 401, UNAUTHORIZED);
-    const { company, unitId, source } = resolveContext(req);
-    if (source === "invalid_cookie") return send(res, 403, { code: "context_invalid" });
     // O download é navegação do navegador (sem X-Context), como na API real (T11): só as rotas de fetch o exigem.
     const isDownload = method === "GET" && /^\/api\/exports\/[^/]+\/download$/.test(pathname);
-    if (!isDownload && req.headers["x-context"] !== `${company.tenantId}.${unitId}`) {
-      return send(res, 409, { code: "context_changed" });
-    }
-    const answer = answerExports(method, url, body);
-    if (answer.raw !== undefined) {
-      res.statusCode = answer.status;
-      for (const [k, v] of Object.entries(answer.headers ?? {})) res.setHeader(k, v);
-      return res.end(answer.raw);
-    }
-    return send(res, answer.status, answer.body);
+    const { denied } = panelContext(req, { isDownload });
+    if (denied) return sendAnswer(res, denied);
+    return sendAnswer(res, answerExports(method, url, body));
   }
 
   // Importações (F13b, RF35, RF31): mesmas checagens de sessão e contexto. O envio do arquivo chega
@@ -464,15 +599,12 @@ createServer(async (req, res) => {
   if (pathname.startsWith("/api/imports")) {
     const isUpload = method === "POST" && pathname === "/api/imports";
     const body = isUpload ? await readRaw(req) : method === "GET" ? {} : await readJson(req);
-    if (!hasFullSession(req)) return send(res, 401, UNAUTHORIZED);
-    const { company, unitId, source } = resolveContext(req);
-    if (source === "invalid_cookie") return send(res, 403, { code: "context_invalid" });
-    if (req.headers["x-context"] !== `${company.tenantId}.${unitId}`) {
-      return send(res, 409, { code: "context_changed" });
-    }
+    const { denied, company } = panelContext(req);
+    if (denied) return sendAnswer(res, denied);
     const requestId = req.headers["x-client-request-id"];
     const answer = answerImports(method, url, body, {
       role: company.role,
+      readOnly: company.accountStatus !== "active",
       requestId: typeof requestId === "string" ? requestId : undefined,
     });
     return send(res, answer.status, answer.body);
@@ -481,17 +613,28 @@ createServer(async (req, res) => {
   // Configurações (F6a, RF05, RF08, RF09): mesmas checagens de sessão e contexto das exportações.
   if (pathname.startsWith("/api/settings")) {
     const body = method === "GET" ? {} : await readJson(req);
-    if (!hasFullSession(req)) return send(res, 401, UNAUTHORIZED);
-    const { company, unitId, source } = resolveContext(req);
-    if (source === "invalid_cookie") return send(res, 403, { code: "context_invalid" });
-    if (req.headers["x-context"] !== `${company.tenantId}.${unitId}`) {
-      return send(res, 409, { code: "context_changed" });
-    }
-    const answer =
-      pathname === "/api/settings/support-access"
-        ? answerSupportAccess(method, company)
-        : answerSettings(method, url, body, company);
+    const isSupport = pathname === "/api/settings/support-access";
+    const { denied, company } = panelContext(req, { allowLimited: isSupport });
+    if (denied) return sendAnswer(res, denied);
+    const answer = isSupport
+      ? answerSupportAccess(method, company)
+      : answerSettings(method, url, body, company);
     return send(res, answer.status, answer.body);
+  }
+
+  // Assinatura e pacote do dono (F9), pela sessão completa ou pelo vínculo sem unidade.
+  if (isSubscriptionPath(pathname)) {
+    return sendAnswer(res, await answerSubscriptionRoute(req, method, url, pathname));
+  }
+
+  // Rotas de teste da assinatura: o que acontece fora da tela. Não ficam em /api.
+  if (method === "POST" && pathname.startsWith("/__subscription/")) {
+    const body = await readJson(req);
+    const session = sessionValue(req);
+    if (session === null) return send(res, 401, UNAUTHORIZED);
+    const everyone = subscriptionPersona(session) ?? memberships(req);
+    const action = pathname.slice("/__subscription/".length);
+    return sendAnswer(res, answerOutside(session, everyone, action, body));
   }
 
   // Rotas da sessão restrita (A5): só com sessão restrita; sem contexto de empresa.
@@ -506,13 +649,15 @@ createServer(async (req, res) => {
     return send(res, 200, { bytes: lastUploadBytes() });
   }
 
-  // Rota de teste: volta os lançamentos, os fornecedores, as exportações e as configurações ao estado inicial.
+  // Rota de teste: volta os lançamentos, os fornecedores, as exportações, as configurações e as
+  // assinaturas ao estado inicial.
   if (method === "POST" && url === "/__reset") {
     resetEntries();
     resetExports();
     resetImports();
     resetSettings();
     resetInternal();
+    resetSubscription();
     res.statusCode = 204;
     return res.end();
   }
@@ -741,6 +886,7 @@ createServer(async (req, res) => {
   }
 
   send(res, 404, { error: "not_found" });
-}).listen(port, () => {
-  console.log(`API falsa em http://localhost:${port}`);
+}).listen(port, function () {
+  // Com `FAKE_API_PORT=0` o sistema escolhe a porta (teste de contrato da assinatura).
+  console.log(`API falsa em http://localhost:${this.address().port}`);
 });

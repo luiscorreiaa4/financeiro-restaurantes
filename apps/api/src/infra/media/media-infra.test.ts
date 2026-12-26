@@ -1,11 +1,13 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import QRCode from "qrcode";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createLocalExportStore } from "../exports/local-export-store";
 import { createDevFileMediaDownloader, mediaTypeOfFile } from "./dev-file-media-downloader";
 import { CONVERTED_BITS_PER_SECOND, createFfmpegAudioConverter } from "./ffmpeg-audio-converter";
 import {
+  createGatedMediaStore,
   createInMemoryMediaStore,
   createLocalMediaStore,
   LocalMediaStoreInProductionError,
@@ -58,6 +60,108 @@ describe("armazenamento de mídia", () => {
     expect(() => createLocalMediaStore({ directory: dir, nodeEnv: "production" })).toThrow(
       LocalMediaStoreInProductionError,
     );
+  });
+});
+
+describe("área da empresa no encerramento (RF37.R6)", () => {
+  const OTHER = "0190a000-0000-7000-8000-000000000002";
+  const bytes = new Uint8Array([1]);
+  const areas = {
+    mídia: () => ({
+      area: createLocalMediaStore({ directory: dir, nodeEnv: "test" }),
+      folder: (tenant: string) => join(dir, "store", tenant),
+      prefix: (tenant: string) => `${tenant}/`,
+    }),
+    exportações: () => ({
+      area: createLocalExportStore(dir, "test"),
+      folder: (tenant: string) => join(dir, "exports", tenant),
+      prefix: (tenant: string) => `exports/${tenant}/`,
+    }),
+  };
+
+  it.each(["mídia", "exportações"] as const)(
+    "%s em disco: lista e remove auxiliar, temporário, subpasta e órfão, só da empresa",
+    async (name) => {
+      const { area, folder, prefix } = areas[name]();
+      expect(await area.list(TENANT)).toEqual([]);
+      for (const tenant of [TENANT, OTHER, `${TENANT}0`]) {
+        await mkdir(join(folder(tenant), "tmp"), { recursive: true });
+        for (const file of ["a.ogg", "a.ogg.type", "orfao.type", join("tmp", "parcial")])
+          await writeFile(join(folder(tenant), file), "x");
+      }
+      const keys = await area.list(TENANT);
+      expect(keys.sort()).toEqual(
+        ["a.ogg", "a.ogg.type", "orfao.type", "tmp/parcial"].map((file) => prefix(TENANT) + file),
+      );
+      for (const key of [
+        `${prefix(OTHER)}a.ogg`,
+        `${prefix(TENANT)}../${OTHER}/a.ogg`,
+        `${prefix(TENANT)}tmp/../../${OTHER}/a.ogg`,
+        `${prefix(TENANT)}..\\${OTHER}\\a.ogg`,
+        prefix(TENANT),
+        `${prefix(TENANT)}\0`,
+      ])
+        await expect(area.purge({ tenantId: TENANT, key }), key).rejects.toThrow();
+      for (const tenantId of ["..", "", `${TENANT}/tmp`, `../exports/${OTHER}`])
+        await expect(area.list(tenantId), tenantId).rejects.toThrow();
+
+      for (const key of keys) await area.purge({ tenantId: TENANT, key });
+      await area.purge({ tenantId: TENANT, key: `${prefix(TENANT)}a.ogg` });
+      expect(await area.list(TENANT)).toEqual([]);
+      expect(await area.list(OTHER)).toHaveLength(4);
+      expect(await readFile(join(folder(`${TENANT}0`), "a.ogg"), "utf8")).toBe("x");
+    },
+  );
+
+  it.each(["mídia", "exportações"] as const)(
+    "%s em disco: remove o link sem tocar no destino e recusa pasta da empresa que é link",
+    async (name) => {
+      const { area, folder, prefix } = areas[name]();
+      const outside = join(dir, "fora");
+      await mkdir(outside);
+      await writeFile(join(outside, "alheio.txt"), "intacto");
+      await mkdir(folder(TENANT), { recursive: true });
+      // `junction` dispensa privilégio no Windows; em outros sistemas é um link comum.
+      await symlink(outside, join(folder(TENANT), "atalho"), "junction");
+      expect(await area.list(TENANT)).toEqual([`${prefix(TENANT)}atalho`]);
+      await expect(
+        area.purge({ tenantId: TENANT, key: `${prefix(TENANT)}atalho/alheio.txt` }),
+      ).rejects.toThrow();
+      await area.purge({ tenantId: TENANT, key: `${prefix(TENANT)}atalho` });
+      expect(await area.list(TENANT)).toEqual([]);
+
+      await symlink(outside, folder(OTHER), "junction");
+      await expect(area.list(OTHER)).rejects.toThrow();
+      await expect(
+        area.purge({ tenantId: OTHER, key: `${prefix(OTHER)}alheio.txt` }),
+      ).rejects.toThrow();
+      expect(await readFile(join(outside, "alheio.txt"), "utf8")).toBe("intacto");
+    },
+  );
+
+  it("mídia em memória: lista só a empresa e remove item a item", async () => {
+    const store = createInMemoryMediaStore();
+    const { key } = await store.put({ tenantId: TENANT, bytes, contentType: "text/csv" });
+    const other = await store.put({ tenantId: OTHER, bytes, contentType: "text/csv" });
+    expect(await store.list(TENANT)).toEqual([key]);
+    await expect(store.purge({ tenantId: TENANT, key: other.key })).rejects.toThrow();
+    await store.purge({ tenantId: TENANT, key });
+    expect(await store.list(TENANT)).toEqual([]);
+    expect(await store.list(OTHER)).toEqual([other.key]);
+  });
+
+  it("gravação que perdeu o registro no meio é desfeita e falha", async () => {
+    const store = createInMemoryMediaStore();
+    const gate = (kept: boolean) => ({
+      enter: async () => ({ signal: new AbortController().signal, release: async () => kept }),
+    });
+    const input = { tenantId: TENANT, bytes, contentType: "text/csv" };
+    await expect(createGatedMediaStore(store, gate(false)).put(input)).rejects.toThrow(
+      "file_gate_lost",
+    );
+    expect(store.files.size).toBe(0);
+    await createGatedMediaStore(store, gate(true)).put(input);
+    expect(store.files.size).toBe(1);
   });
 });
 

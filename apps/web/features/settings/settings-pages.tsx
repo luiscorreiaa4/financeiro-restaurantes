@@ -72,6 +72,12 @@ const CARDS = [
     action: "support:grant",
   },
   {
+    href: "/configuracoes/assinatura",
+    title: "Assinatura",
+    text: "Plano, faturas e situação da conta (só o dono).",
+    action: "subscription:manage",
+  },
+  {
     href: "/configuracoes/primeiros-passos",
     title: "Primeiros passos",
     text: "Assistente de configuração inicial.",

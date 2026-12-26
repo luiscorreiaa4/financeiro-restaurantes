@@ -12,6 +12,7 @@ import {
   memberSettingsSchema,
 } from "@app/core/contracts";
 import type { MemberRecord, MembersRepo } from "@app/db";
+import { createMembersRepo, type Transaction } from "@app/db";
 import type { FastifyError, FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { createCreateMember } from "../../modules/members/create-member";
@@ -21,7 +22,7 @@ import {
   type MembersDeps,
   OWNER_SCOPE,
 } from "../../modules/members/shared";
-import { createUpdateMember } from "../../modules/members/update-member";
+import { ContactRejected, createUpdateMember } from "../../modules/members/update-member";
 import {
   decoratePanelRequest,
   type PanelDeps,
@@ -29,6 +30,8 @@ import {
   requirePermission,
   requireTenantRoute,
   requireWritable,
+  sendAccountDenial,
+  withPanelWrite,
 } from "../panel/panel-context";
 
 export type MembersRoutesDeps = PanelDeps &
@@ -38,11 +41,6 @@ export type MembersRoutesDeps = PanelDeps &
     readonly email: Pick<EmailSender, "sendMemberInvite">;
     /** Link do login do painel (de `APP_URL`, nunca da requisição). */
     readonly loginUrl: string;
-    /** Encerra as sessões do usuário (`null` = todas). Reduzir acesso e desativar encerram (CA09). */
-    readonly deleteSessionsExcept: (
-      userId: string,
-      keepSessionId: string | null,
-    ) => Promise<number>;
   };
 
 const idSchema = z.uuid();
@@ -126,6 +124,8 @@ export const membersRoutes: FastifyPluginAsync<{ deps: MembersRoutesDeps }> = as
   if (!app.hasRequestDecorator("session")) app.decorateRequest("session", null);
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (sendAccountDenial(error, reply)) return reply;
+    if (error instanceof ContactRejected) return sendContact(reply, error.issue);
     const status =
       error.statusCode !== undefined && error.statusCode < 500 ? error.statusCode : 500;
     if (status >= 500) {
@@ -138,15 +138,13 @@ export const membersRoutes: FastifyPluginAsync<{ deps: MembersRoutesDeps }> = as
     return reply.code(status).send({ code: "invalid_request" });
   });
 
-  const memberDeps: MembersDeps = {
-    appDb: deps.appDb,
-    members: deps.members,
+  const memberDeps = (tx: Transaction) => ({
+    appDb: tx,
+    members: createMembersRepo(tx, deps.planCatalog),
     directory: deps.directory,
     productPhoneE164: deps.productPhoneE164,
     now: () => deps.clock.now(),
-  };
-  const createMember = createCreateMember(memberDeps);
-  const updateMember = createUpdateMember(memberDeps);
+  });
 
   const read = [requirePanelContext(deps), requireTenantRoute(), requirePermission("user:view")];
   const write = [
@@ -209,18 +207,6 @@ export const membersRoutes: FastifyPluginAsync<{ deps: MembersRoutesDeps }> = as
     }
   }
 
-  async function endSessions(request: FastifyRequest, userId: string) {
-    try {
-      await deps.deleteSessionsExcept(userId, null);
-    } catch (error) {
-      // A gravação já valeu; sem a sessão apagada o painel ainda recalcula o acesso a cada pedido.
-      request.log.error(
-        { errorName: error instanceof Error ? error.name : typeof error },
-        "falha ao encerrar sessões do colaborador",
-      );
-    }
-  }
-
   app.get("/api/settings/members", { preHandler: read }, async (request, reply) => {
     const parsed = listQuerySchema.safeParse(request.query);
     if (!parsed.success) return reply.code(400).send({ code: "invalid_request" });
@@ -246,7 +232,9 @@ export const membersRoutes: FastifyPluginAsync<{ deps: MembersRoutesDeps }> = as
     const parsed = memberInputSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ code: "invalid_request" });
     const caller = callerOf(request);
-    const outcome = await createMember(caller, parsed.data);
+    const outcome = await withPanelWrite(request, deps, (tx) =>
+      createCreateMember(memberDeps(tx))(caller, parsed.data),
+    );
     if (outcome.kind !== "ok") return sendFailure(reply, outcome);
     const { record, inviteEmail } = outcome.value;
     const tenantName = caller.tenantName ?? "";
@@ -279,10 +267,9 @@ export const membersRoutes: FastifyPluginAsync<{ deps: MembersRoutesDeps }> = as
     const id = idOf(request);
     if (id === null) return reply.code(404).send({ code: "not_found" });
     const caller = callerOf(request);
-    // Sessões encerradas assim que o vínculo é gravado, mesmo que o contato falhe depois (CA09).
-    const outcome = await updateMember(caller, id, parsed.data, async (written) => {
-      if (written.reducedAccess) await endSessions(request, written.userId);
-    });
+    const outcome = await withPanelWrite(request, deps, (tx) =>
+      createUpdateMember(memberDeps(tx))(caller, id, parsed.data),
+    );
     if (outcome.kind !== "ok") return sendFailure(reply, outcome);
     const { record } = outcome.value;
     return present(await shield(caller.tenantId, record));
@@ -296,14 +283,17 @@ export const membersRoutes: FastifyPluginAsync<{ deps: MembersRoutesDeps }> = as
     const id = idOf(request);
     if (id === null) return reply.code(404).send({ code: "not_found" });
     const { tenantId, actorId } = callerOf(request);
-    const current = await deps.members.get(tenantId, id, OWNER_SCOPE);
-    if (current === null || !isListable(current))
-      return reply.code(404).send({ code: "not_found" });
-    const result = await deps.members.setStatus(tenantId, id, action, actorId);
-    if (result === null) return reply.code(404).send({ code: "not_found" });
+    const applied = await withPanelWrite(request, deps, async (tx) => {
+      const { members } = memberDeps(tx);
+      const current = await members.get(tenantId, id, OWNER_SCOPE);
+      if (!current || !isListable(current)) return null;
+      const result = await members.setStatus(tenantId, id, action, actorId);
+      if (!result) return null;
+      return { result, record: await members.get(tenantId, id, OWNER_SCOPE) };
+    });
+    if (!applied) return reply.code(404).send({ code: "not_found" });
+    const { result, record } = applied;
     if (!result.ok) return sendDomainError(reply, result.error);
-    if (action === "deactivated") await endSessions(request, current.userId);
-    const record = await deps.members.get(tenantId, id, OWNER_SCOPE);
     if (record === null) return reply.code(404).send({ code: "not_found" });
     return present(await shield(tenantId, record));
   }

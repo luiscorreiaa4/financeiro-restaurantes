@@ -4,7 +4,7 @@ import type { DomainError } from "../errors/domain-errors";
 import { fail } from "../errors/domain-errors";
 import type { Result } from "../errors/result";
 import { ok } from "../errors/result";
-import { WHATSAPP_QUERIES_PER_MONTH } from "../media/limits";
+import { PLAN_CATALOG, type SubscriptionPlan } from "../subscription/catalog";
 import { AI_COST_DEFAULTS, type CostLimits } from "./cost-limits";
 
 /** Sobreposição por empresa (`tenant_limit_overrides`); cada campo nulo usa o padrão. */
@@ -24,14 +24,17 @@ export const NO_OVERRIDES: { readonly [K in keyof LimitOverrides]-?: number | nu
 export type EffectiveLimits = CostLimits & { readonly queriesPerMonth: number };
 
 /** O mínimo de mensagens do alerta por mensagem faz parte da P20 e não é ajustável. */
-export function effectiveLimits(overrides: LimitOverrides | null): EffectiveLimits {
+export function effectiveLimits(
+  overrides: LimitOverrides | null,
+  plan: SubscriptionPlan = "trial",
+): EffectiveLimits {
   return {
     monthlyLimitUsdMicros:
       overrides?.monthlyLimitUsdMicros ?? AI_COST_DEFAULTS.monthlyLimitUsdMicros,
     perMessageRefUsdMicros:
       overrides?.perMessageRefUsdMicros ?? AI_COST_DEFAULTS.perMessageRefUsdMicros,
     perMessageMinMessages: AI_COST_DEFAULTS.perMessageMinMessages,
-    queriesPerMonth: overrides?.queriesPerMonth ?? WHATSAPP_QUERIES_PER_MONTH,
+    queriesPerMonth: overrides?.queriesPerMonth ?? PLAN_CATALOG.plans[plan].queriesPerMonth,
   };
 }
 

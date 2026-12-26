@@ -3,10 +3,12 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/client";
-import { ImportDetailView } from "./import-detail-screen";
+import { meFixture } from "@/lib/api/me-fixture";
+import { ImportDetailScreen, ImportDetailView } from "./import-detail-screen";
 import { IMPORT_ACTION_ERROR_TEXTS, IMPORT_ERROR_TEXTS } from "./import-texts";
 import type { ImportsApi } from "./imports-api";
 import {
+  entrySummaryFixture,
   fakeImportsApi,
   fileFixture,
   importDetailFixture,
@@ -19,6 +21,11 @@ import {
 } from "./imports-test-helpers";
 
 const ID = importId(1);
+
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useParams: () => ({ id: "0193a1b2-0000-7000-8000-000000000001" }),
+}));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -34,10 +41,15 @@ function detailWith(
 function renderView(
   detail: ImportDetailResponse | (() => Promise<ImportDetailResponse>),
   api: Partial<ImportsApi> = {},
+  readOnly = false,
 ) {
   const detailFn = typeof detail === "function" ? detail : () => Promise.resolve(detail);
   const view = renderWithQuery(
-    <ImportDetailView scope={scopeOf(fakeImportsApi({ detail: detailFn, ...api }))} id={ID} />,
+    <ImportDetailView
+      scope={scopeOf(fakeImportsApi({ detail: detailFn, ...api }))}
+      id={ID}
+      readOnly={readOnly}
+    />,
   );
   return { user: userEvent.setup(), ...view };
 }
@@ -463,5 +475,175 @@ describe("página do lote: erros de leitura", () => {
     await user.click(screen.getByRole("button", { name: "Tentar de novo" }));
     expect(await screen.findByText("Gravando os lançamentos…")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("página do lote: conta que não grava (RF37.R3, R6)", () => {
+  const WRITE_CONTROLS =
+    /aplicar mapeamento|confirmar importação|desfazer|importar|pular|conciliar$|conciliar com este/i;
+  const NEAR = importId(501);
+  const CANDIDATE = importId(502);
+  const ROWS = [
+    importRowFixture({ position: 0, description: "Compra de hortifruti" }),
+    importRowFixture({
+      position: 1,
+      description: "Gás do mês",
+      matchKind: "near",
+      matchEntryId: NEAR,
+      decision: "reconcile",
+    }),
+    importRowFixture({
+      position: 2,
+      description: "Aluguel",
+      candidateEntryIds: [CANDIDATE],
+      decision: "skip",
+    }),
+  ];
+
+  /** A tela inteira, com a sessão e a API HTTP: devolve o que ela pediu, em ordem alfabética. */
+  function openScreen(
+    account: Partial<ReturnType<typeof meFixture>["context"]>,
+    detail: ImportDetailResponse,
+  ) {
+    const requests: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      requests.push(`${init?.method ?? "GET"} ${url}`);
+      const body = url.includes("/rows")
+        ? { rows: ROWS, nextCursor: null }
+        : url.includes("/api/entries/")
+          ? entrySummaryFixture({ description: `Lançamento ${url.slice(-3)}` })
+          : detail;
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    const me = meFixture({ context: { ...meFixture().context, ...account } });
+    const view = renderWithQuery(<ImportDetailScreen me={me} />);
+    return { ...view, requests };
+  }
+
+  const STATUSES = [
+    "analyzing",
+    "importing",
+    "failed",
+    "awaiting_confirmation",
+    "completed",
+    "undone",
+  ] as const;
+  const ACCOUNTS = [
+    { name: "ativa", account: { accountStatus: "active" }, writes: true },
+    { name: "somente leitura", account: { accountStatus: "read_only" }, writes: false },
+    { name: "cancelada (dono)", account: { accountStatus: "canceled" }, writes: false },
+  ] as const;
+
+  const cases = STATUSES.flatMap((status) =>
+    ACCOUNTS.flatMap((entry) =>
+      [true, false].map((canSeeRows) => ({ status, canSeeRows, ...entry })),
+    ),
+  );
+
+  it.each(cases)("$status, conta $name, canSeeRows $canSeeRows", async (testCase) => {
+    const { status, account, writes, canSeeRows } = testCase;
+    openScreen(
+      account,
+      detailWith(
+        {
+          ...COMPLETED,
+          status,
+          canSeeRows,
+          mapping: canSeeRows ? mappingFixture() : null,
+          errorCode: status === "failed" ? "mapping_needed" : null,
+        },
+        canSeeRows && status === "awaiting_confirmation" ? { file: fileFixture() } : {},
+      ),
+    );
+    // O resumo continua igual em qualquer conta.
+    await waitFor(() => expect(fieldValue("Arquivo")).toBe("extrato-novembro.ofx"));
+    expect(fieldValue("Enviada por")).toBe("Carlos Gerente");
+    if (status === "awaiting_confirmation" && canSeeRows) {
+      await screen.findByText("Compra de hortifruti");
+    }
+
+    const controls = [...screen.queryAllByRole("button"), ...screen.queryAllByRole("link")]
+      .map((element) => element.textContent ?? "")
+      .filter((text) => WRITE_CONTROLS.test(text) || text === "Enviar outro arquivo");
+    const expectsControls =
+      writes &&
+      (status === "failed" ||
+        status === "completed" ||
+        (status === "awaiting_confirmation" && canSeeRows));
+    if (expectsControls) expect(controls.length).toBeGreaterThan(0);
+    else expect(controls).toEqual([]);
+    if (!writes) expect(screen.queryByText("Mapeamento das colunas")).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("link", { name: "Ver lançamentos importados" })).toHaveLength(
+      status === "completed" && canSeeRows ? 1 : 0,
+    );
+  });
+
+  it("a leitura da prévia é a mesma nas duas contas: totais, problemas, linhas, conciliação e pedidos à API", async () => {
+    const detail = detailWith(
+      { status: "awaiting_confirmation", kind: "bank_statement" },
+      {
+        totals: [{ month: "2026-12", direction: "expense", count: 3, totalCents: 777_700 }],
+        problems: [importRowFixture({ position: 9, status: "error", errorCode: "invalid_date" })],
+      },
+    );
+
+    async function readings(accountStatus: "active" | "read_only") {
+      const { requests, unmount } = openScreen({ accountStatus }, detail);
+      expect(await screen.findByText("Compra de hortifruti")).toBeInTheDocument();
+      expect(await screen.findByText("Lançamento 501")).toBeInTheDocument();
+      expect(await screen.findByText("Lançamento 502")).toBeInTheDocument();
+      expect(screen.getByText("R$ 7.777,00")).toBeInTheDocument();
+      expect(screen.getByText(/Linha 10/)).toBeInTheDocument();
+      expect(screen.getByLabelText("Situação das linhas")).toBeEnabled();
+      unmount();
+      vi.restoreAllMocks();
+      return [...requests].sort();
+    }
+
+    expect(await readings("read_only")).toEqual(await readings("active"));
+  });
+
+  it("em somente leitura a decisão de cada linha aparece como texto", async () => {
+    openScreen({ accountStatus: "read_only" }, detailWith({ status: "awaiting_confirmation" }));
+    const rowOf = async (text: string) =>
+      (await screen.findByText(text)).closest("li") as HTMLElement;
+    expect(await rowOf("Compra de hortifruti")).toHaveTextContent("Decisão: Importar");
+    expect(await rowOf("Gás do mês")).toHaveTextContent("Decisão: Conciliar");
+    expect(await rowOf("Aluguel")).toHaveTextContent("Decisão: Não importar");
+  });
+
+  it("em somente leitura o candidato já escolhido fica identificado", async () => {
+    const chosen = importRowFixture({
+      candidateEntryIds: [NEAR, CANDIDATE],
+      matchEntryId: CANDIDATE,
+      decision: "reconcile",
+    });
+    renderView(
+      detailWith({ status: "awaiting_confirmation" }),
+      {
+        rows: () => Promise.resolve({ rows: [chosen], nextCursor: null }),
+        entrySummary: (id) =>
+          Promise.resolve(entrySummaryFixture({ description: `Lançamento ${id.slice(-3)}` })),
+      },
+      true,
+    );
+    const option = (text: string) => screen.findByText(text).then((el) => el.closest("li"));
+    expect(await option("Lançamento 502")).toHaveTextContent("Escolhido");
+    expect(await option("Lançamento 501")).not.toHaveTextContent("Escolhido");
+  });
+
+  it("gerente sem VER_FOLHA continua sem as linhas nas duas contas", async () => {
+    for (const accountStatus of ["active", "read_only"] as const) {
+      const { requests, unmount } = openScreen(
+        { role: "manager", accountStatus },
+        detailWith({ status: "awaiting_confirmation", canSeeRows: false }),
+      );
+      expect(await screen.findByText(/não pode conferir as linhas/)).toBeInTheDocument();
+      expect(screen.queryByText("Linhas")).not.toBeInTheDocument();
+      expect(requests.filter((r) => /rows|entries/.test(r))).toEqual([]);
+      unmount();
+      vi.restoreAllMocks();
+    }
   });
 });

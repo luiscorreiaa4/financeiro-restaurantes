@@ -207,11 +207,11 @@ export const internalRoutes: FastifyPluginAsync<{ deps: InternalRoutesDeps }> = 
     const body = internalLimitsBodySchema.safeParse(request.body);
     if (!body.success) return fail(reply, 422, "invalid_request");
     // Escrita e trilha na mesma transação: sem trilha gravada, o limite não fica.
-    const result = await deps.limits.set(id, body.data, actorOf(request).userId);
+    const result = await deps.limits.setWithPlan(id, body.data, actorOf(request).userId);
     if (result === null) return fail(reply, 404, "not_found");
     return internalLimitsSchema.parse({
       overrides: result.after,
-      effective: effectiveLimits(result.after),
+      effective: effectiveLimits(result.after, result.plan),
     });
   });
 
@@ -221,7 +221,7 @@ export const internalRoutes: FastifyPluginAsync<{ deps: InternalRoutesDeps }> = 
     if (!body.success) return fail(reply, 422, "invalid_request");
     const result = await deps.trial.extend(
       id,
-      { days: body.data.days, now: deps.clock.now() },
+      { days: body.data.days, now: () => deps.clock.now() },
       actorOf(request).userId,
     );
     if (result.kind === "not_found") return fail(reply, 404, "not_found");

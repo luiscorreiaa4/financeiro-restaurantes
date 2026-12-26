@@ -9,7 +9,7 @@ import {
   SIGNUP_DEFAULTS,
   type SignupInput,
 } from "@app/core";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { accounts, authAudit } from "../schema/auth";
 import { paymentMethods, salesChannels } from "../schema/catalog";
 import { referralCodes } from "../schema/referral";
@@ -123,6 +123,11 @@ async function insertCompany(
     referralCodeId: rows.referralCodeId,
     createdAt: now,
   });
+
+  // O INSERT gerado pelo ORM também nomearia as colunas comerciais sem GRANT.
+  await tx.execute(
+    sql`insert into subscriptions(id,tenant_id,created_at) values(${uuidv7()},${ids.tenantId},${now})`,
+  );
 
   const channelIds = new Map<string, string>();
   await tx.insert(salesChannels).values(

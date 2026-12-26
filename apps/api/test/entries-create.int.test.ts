@@ -1,7 +1,7 @@
 import { type EntryDetail, entryDetailSchema } from "@app/core/contracts";
 import { uuidv7 } from "@app/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type AuthHarness, startAuthHarness } from "./support/auth-harness";
+import { type AuthHarness, seedTrial, startAuthHarness } from "./support/auth-harness";
 
 const PASSWORD = "senhaForte1";
 const CTX = "__Secure-fr_ctx";
@@ -43,6 +43,7 @@ const admin = (sql: string, params: unknown[] = []) => h.db.admin.query(sql, par
 async function addTenant(name: string, units: Array<[string, string?, string?]>) {
   const tenantId = uuidv7();
   await admin("insert into tenants (id, name, status) values ($1, $2, 'active')", [tenantId, name]);
+  await seedTrial(h.db, tenantId);
   const ids: string[] = [];
   for (const [unitName, timezone, status] of units) {
     const id = uuidv7();

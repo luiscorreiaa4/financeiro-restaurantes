@@ -17,4 +17,16 @@ describe("índice das configurações", () => {
     render(<SettingsIndex me={meWith(["catalog:view", "user:view"])} />);
     expect(screen.queryByRole("link", { name: /Acesso do suporte/ })).toBeNull();
   });
+
+  it("quem tem subscription:manage vê o cartão de assinatura", () => {
+    render(<SettingsIndex me={meWith(["catalog:view", "subscription:manage"])} />);
+    expect(screen.getByRole("link", { name: /Assinatura/ }).getAttribute("href")).toBe(
+      "/configuracoes/assinatura",
+    );
+  });
+
+  it("quem não tem subscription:manage não vê o cartão de assinatura", () => {
+    render(<SettingsIndex me={meWith(["catalog:view", "user:view"])} />);
+    expect(screen.queryByRole("link", { name: /Assinatura/ })).toBeNull();
+  });
 });

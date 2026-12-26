@@ -55,14 +55,4 @@ export type MemberOutcome<T> =
 /** Visão do dono, com contato (só o dono escreve). */
 export const OWNER_SCOPE = { unitIds: "all", includeContact: true } as const;
 
-/** Violação de unicidade (23505) em qualquer nível da cadeia de causas do driver. */
-export function isUniqueViolation(error: unknown): boolean {
-  let current: unknown = error;
-  for (let depth = 0; depth < 4 && current != null; depth += 1) {
-    if ((current as { code?: unknown }).code === "23505") return true;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
-}
-
 export type { MemberRecord };

@@ -1,7 +1,13 @@
-import { type LimitOverrides, NO_OVERRIDES } from "@app/core";
+import {
+  effectiveLimits,
+  type LimitOverrides,
+  NO_OVERRIDES,
+  PAID_PLANS,
+  type SubscriptionPlan,
+} from "@app/core";
 import { eq, sql } from "drizzle-orm";
 import { tenantLimitOverrides, tenants } from "../schema";
-import { type Database, withTenant } from "./client";
+import { type Database, type Transaction, withTenant } from "./client";
 import { createInternalAuditStore } from "./internal-audit-store";
 import { isUuid, uuidv7 } from "./uuid";
 
@@ -10,11 +16,34 @@ export type LimitOverridesValue = { readonly [K in keyof LimitOverrides]-?: numb
 
 type Row = typeof tenantLimitOverrides.$inferSelect;
 
+/** Legado sem plano reconhecido fica com a cota padrão de teste. */
+export function quotaPlan(plan: string | undefined): SubscriptionPlan {
+  return PAID_PLANS.find((value) => value === plan) ?? "trial";
+}
+
 const toValue = (row: Row): LimitOverridesValue => ({
   monthlyLimitUsdMicros: row.aiCostLimitUsdMicros,
   perMessageRefUsdMicros: row.costPerMessageRefUsdMicros,
   queriesPerMonth: row.whatsappQueriesPerMonth,
 });
+
+async function readQuotaSource(tx: Transaction, tenantId: string) {
+  const [row] = await tx
+    .select({
+      plan: tenants.plan,
+      queriesPerMonth: tenantLimitOverrides.whatsappQueriesPerMonth,
+    })
+    .from(tenants)
+    .leftJoin(tenantLimitOverrides, eq(tenants.id, tenantLimitOverrides.tenantId))
+    .where(eq(tenants.id, tenantId));
+  return { plan: quotaPlan(row?.plan), queriesPerMonth: row?.queriesPerMonth ?? null };
+}
+
+/** Cota de consultas em vigor, lida na transação de quem admite (RF21.R3). */
+export async function readQueryQuota(tx: Transaction, tenantId: string): Promise<number> {
+  const source = await readQuotaSource(tx, tenantId);
+  return effectiveLimits(source, source.plan).queriesPerMonth;
+}
 
 /**
  * Limites próprios da empresa para o canal (RF21), pelo papel `app` sob RLS: o worker lê só a
@@ -22,6 +51,9 @@ const toValue = (row: Row): LimitOverridesValue => ({
  */
 export function createTenantLimitsStore(db: Database) {
   return {
+    quotaSource(tenantId: string) {
+      return withTenant(db, tenantId, (tx) => readQuotaSource(tx, tenantId));
+    },
     /** `null` quando a empresa não tem linha: tudo no padrão. */
     async get(tenantId: string): Promise<LimitOverridesValue | null> {
       const [row] = await withTenant(db, tenantId, (tx) =>
@@ -39,15 +71,15 @@ export function createTenantLimitsStore(db: Database) {
 export function createTenantLimitsAdmin(db: Database) {
   return {
     /** `null` quando a empresa não existe. */
-    async set(
-      tenantId: string,
-      next: LimitOverridesValue,
-      actorUserId: string,
-    ): Promise<{ before: LimitOverridesValue; after: LimitOverridesValue } | null> {
+    async set(tenantId: string, next: LimitOverridesValue, actorUserId: string) {
+      const result = await this.setWithPlan(tenantId, next, actorUserId);
+      return result && { before: result.before, after: result.after };
+    },
+    async setWithPlan(tenantId: string, next: LimitOverridesValue, actorUserId: string) {
       if (!isUuid(tenantId)) return null;
       return db.transaction(async (tx) => {
         const [tenant] = await tx
-          .select({ id: tenants.id })
+          .select({ plan: tenants.plan })
           .from(tenants)
           .where(eq(tenants.id, tenantId));
         if (!tenant) return null;
@@ -82,7 +114,7 @@ export function createTenantLimitsAdmin(db: Database) {
           tenantId,
           metadata: { before, after },
         });
-        return { before, after };
+        return { before, after, plan: quotaPlan(tenant.plan) };
       });
     },
   };

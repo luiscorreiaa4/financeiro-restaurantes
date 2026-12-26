@@ -1,7 +1,10 @@
-import type { QueryDimension } from "@app/core";
+import { businessMonthRange, type QueryDimension, quotaMonthAt } from "@app/core";
 import { entryListQuerySchema, type Period } from "@app/core/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase, createPool, type Database, withTenant } from "../src/client";
+import { createInternalReader } from "../src/internal-reader";
+import { createMessageReprocessAdmin } from "../src/message-reprocess";
+import { createOutboundMessageRepo, type NewOutboundMessage } from "../src/outbound-message-repo";
 import { reportReader } from "../src/report-reader";
 import { createSuppliersSettingsRepo } from "../src/suppliers-settings-repo";
 import { uuidv7 } from "../src/uuid";
@@ -86,6 +89,26 @@ afterAll(async () => {
   await db?.stop();
 });
 
+/** A cota sempre nasce com a entrega pendente. */
+const recorded = <T extends { queryKind?: "summary" | "my_entries" | "item_price" }>(
+  input: T,
+  now: () => Date = () => new Date(),
+) => ({
+  ...input,
+  usage: [],
+  clock: { now },
+  delivery: {
+    id: uuidv7(),
+    outcome: "report" as const,
+    today: "2026-10-20",
+    query: {
+      query: (input.queryKind ?? "summary") as "summary",
+      period: { kind: "today" as const },
+      unit: { kind: "current" as const },
+    },
+  },
+});
+
 describe("createWhatsappQueryStore", () => {
   it("record duas vezes com a mesma mensagem grava uma linha, sem erro", async () => {
     const store = createWhatsappQueryStore(appDb);
@@ -95,24 +118,34 @@ describe("createWhatsappQueryStore", () => {
       inboundMessageId: inboundA1,
       queryKind: "summary" as const,
     };
-    await store.record({ id: uuidv7(), ...input });
-    await store.record({ id: uuidv7(), ...input });
+    await store.record(recorded({ id: uuidv7(), ...input }));
+    await store.record(recorded({ id: uuidv7(), ...input }));
+    await store.charge(tenantA, inboundA1);
+    await store.charge(tenantA, inboundA1);
     const r = await db.admin.query<{ n: number }>(
       "select count(*)::int n from whatsapp_queries where inbound_message_id = $1",
       [inboundA1],
     );
     expect(r.rows[0]?.n).toBe(1);
+    const delivery = await db.admin.query(
+      "select status from pending_questions where inbound_message_id = $1",
+      [inboundA1],
+    );
+    expect(delivery.rows).toEqual([{ status: "answered" }]);
   });
 
   it("record aceita os tipos novos", async () => {
     const store = createWhatsappQueryStore(appDb);
-    await store.record({
-      id: uuidv7(),
-      tenantId: tenantB,
-      userId: userB,
-      inboundMessageId: inboundB,
-      queryKind: "item_price",
-    });
+    await store.record(
+      recorded({
+        id: uuidv7(),
+        tenantId: tenantB,
+        userId: userB,
+        inboundMessageId: inboundB,
+        queryKind: "item_price" as const,
+      }),
+    );
+    await store.charge(tenantB, inboundB);
     const r = await db.admin.query<{ k: string }>(
       "select query_kind k from whatsapp_queries where inbound_message_id = $1",
       [inboundB],
@@ -120,25 +153,66 @@ describe("createWhatsappQueryStore", () => {
     expect(r.rows[0]?.k).toBe("item_price");
   });
 
-  it("countSince conta só a empresa e só a partir de since", async () => {
+  it("R17 A4 vaga admitida de novo conta no mês da nova admissão", async () => {
     const store = createWhatsappQueryStore(appDb);
-    await store.record({
-      id: uuidv7(),
-      tenantId: tenantA,
-      userId: staff,
-      inboundMessageId: inboundA2,
-      queryKind: "my_entries",
+    let at = new Date("2026-10-20T12:00:00Z");
+    const input = recorded(
+      {
+        id: uuidv7(),
+        tenantId: tenantA,
+        userId: owner,
+        inboundMessageId: inboundA2,
+        queryKind: "summary" as const,
+      },
+      () => at,
+    );
+    await db.admin.query("delete from whatsapp_queries where inbound_message_id=$1", [inboundA2]);
+    await db.admin.query("delete from pending_questions where inbound_message_id=$1", [inboundA2]);
+    await store.record(input);
+    at = new Date("2026-11-29T12:00:00Z");
+    expect(await store.record(input)).toBe(true);
+    await store.charge(tenantA, inboundA2);
+    const { rows } = await db.admin.query(
+      "select created_at from whatsapp_queries where inbound_message_id=$1",
+      [inboundA2],
+    );
+    expect(rows).toEqual([{ created_at: at }]);
+    // A linha volta para agora: o próximo teste conta as consultas do último minuto.
+    await db.admin.query(
+      "update whatsapp_queries set created_at=now() where inbound_message_id=$1",
+      [inboundA2],
+    );
+  });
+
+  it("countCharged conta só a empresa e só o período", async () => {
+    const store = createWhatsappQueryStore(appDb);
+    await store.record(
+      recorded({
+        id: uuidv7(),
+        tenantId: tenantA,
+        userId: staff,
+        inboundMessageId: inboundA2,
+        queryKind: "my_entries" as const,
+      }),
+    );
+    await store.record(
+      recorded({
+        id: uuidv7(),
+        tenantId: tenantB,
+        userId: userB,
+        inboundMessageId: inboundB,
+        queryKind: "summary" as const,
+      }),
+    );
+    await store.charge(tenantA, inboundA2);
+    await store.charge(tenantB, inboundB);
+    const from = (offset: number) => ({
+      from: new Date(Date.now() + offset),
+      to: new Date(Date.now() + 120_000),
     });
-    await store.record({
-      id: uuidv7(),
-      tenantId: tenantB,
-      userId: userB,
-      inboundMessageId: inboundB,
-      queryKind: "summary",
-    });
-    expect(await store.countSince(tenantA, new Date(Date.now() - 60_000))).toBe(2);
-    expect(await store.countSince(tenantA, new Date(Date.now() + 60_000))).toBe(0);
-    expect(await store.countSince(tenantB, new Date(Date.now() - 60_000))).toBe(1);
+    expect(await store.countCharged(tenantA, from(-60_000))).toBe(2);
+    expect(await store.countCharged(tenantA, from(60_000))).toBe(0);
+    expect(await store.countCharged(tenantB, from(-60_000))).toBe(1);
   });
 
   it("myEntries do lançador traz só os dele, com totais", async () => {
@@ -165,6 +239,449 @@ describe("createWhatsappQueryStore", () => {
     );
     expect(got.rows.map((r) => r.amountCents)).toEqual([10000]);
     expect(got.totals).toEqual({ count: 1, revenueCents: 10000, expenseCents: 0 });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// R18: a cota é admitida, cobrada e lida pela mesma regra.
+// ---------------------------------------------------------------------------------------------
+
+/** Empresa nova, com um usuário. */
+async function company(plan = "trial") {
+  const tenantId = uuidv7();
+  const userId = uuidv7();
+  await db.admin.query("insert into tenants (id, name, plan) values ($1, 'Cota', $2)", [
+    tenantId,
+    plan,
+  ]);
+  await db.admin.query("insert into users (id, name, email) values ($1, 'Pessoa', $2)", [
+    userId,
+    `${userId}@ex.com`,
+  ]);
+  return { tenantId, userId };
+}
+type Company = Awaited<ReturnType<typeof company>>;
+
+/** Mensagem que o worker já pegou, como toda que chega à admissão. */
+async function claimed({ tenantId, userId }: Company) {
+  const id = uuidv7();
+  await inbound(id, tenantId, userId, "2026-11-10T12:00:00Z");
+  await setStatus(id, "processing");
+  return id;
+}
+const setStatus = (id: string, status: string) =>
+  db.admin.query("update inbound_messages set status=$2 where id=$1", [id, status]);
+
+const setQuota = ({ tenantId, userId }: Company, queries: number) =>
+  db.admin.query(
+    `insert into tenant_limit_overrides (id, tenant_id, whatsapp_queries_per_month, updated_by)
+     values ($1, $2, $3, $4)
+     on conflict (tenant_id) do update set whatsapp_queries_per_month = excluded.whatsapp_queries_per_month`,
+    [uuidv7(), tenantId, queries, userId],
+  );
+
+const quotaStore = () => createWhatsappQueryStore(appDb);
+const MID_NOVEMBER = () => new Date("2026-11-10T12:00:00Z");
+const admit = (c: Company, inboundMessageId: string, now = MID_NOVEMBER) =>
+  quotaStore().record(
+    recorded({ id: uuidv7(), ...c, inboundMessageId, queryKind: "summary" as const }, now),
+  );
+
+/** O que cada leitor real vê no mês `AAAA-MM`. */
+async function seenIn({ tenantId }: Company, month = "2026-11") {
+  const range = businessMonthRange(month);
+  const report = await createInternalReader(createDatabase(db.internal)).usageByMonth(month);
+  return {
+    owner: await quotaStore().countCharged(tenantId, range),
+    team: report.items.find((item) => item.tenant.id === tenantId)?.queriesUsed,
+    admission: await quotaStore().countOccupied(tenantId, range),
+  };
+}
+const nobody = { owner: 0, team: 0, admission: 0 };
+const everyone = { owner: 1, team: 1, admission: 1 };
+const reserved = { owner: 0, team: 0, admission: 1 };
+
+const outbound = () => createOutboundMessageRepo({ ingest: createDatabase(db.ingest), app: appDb });
+const reply = (over: Partial<NewOutboundMessage>): NewOutboundMessage => ({
+  waMessageId: `out.${uuidv7()}`,
+  toWaId: "5511900000000",
+  text: "Resumo",
+  purpose: "report",
+  tenantId: null,
+  inboundMessageId: null,
+  repliedToWaMessageId: null,
+  ...over,
+});
+const outputs = async (inboundMessageId: string) =>
+  (
+    await db.admin.query("select id from outbound_messages where inbound_message_id=$1", [
+      inboundMessageId,
+    ])
+  ).rowCount;
+
+/**
+ * Outra conexão segura a vez da empresa. Com `waiting` conexões paradas nela, confirma `change` e
+ * solta: tudo o que as admissões lerem depois da espera já é o valor novo.
+ */
+async function whileWaiting<T>(
+  { tenantId }: Company,
+  attempts: () => Promise<T>[],
+  change: () => Promise<unknown> = async () => {},
+): Promise<T[]> {
+  const blocker = await db.admin.connect();
+  let running: Promise<T>[] = [];
+  try {
+    const { rows } = await blocker.query("select pg_backend_pid() pid");
+    await blocker.query("begin");
+    await blocker.query("select pg_advisory_xact_lock(hashtext($1))", [`quota:${tenantId}`]);
+    running = attempts();
+    await expect
+      .poll(
+        async () =>
+          (
+            await db.admin.query(
+              `select 1 from pg_stat_activity a
+                where wait_event = 'advisory' and $1 = any(pg_blocking_pids(a.pid))`,
+              [rows[0].pid],
+            )
+          ).rowCount,
+      )
+      .toBe(running.length);
+    await change();
+  } finally {
+    await blocker.query("commit");
+    blocker.release();
+  }
+  return Promise.all(running);
+}
+
+describe("R18 F4 a resposta registrada e a cobrança são uma coisa só", () => {
+  it("R18 F4 registrar o relatório cobra na mesma transação, sem chamar charge", async () => {
+    const c = await company();
+    const id = await claimed(c);
+    expect(await admit(c, id)).toBe(true);
+    expect(await seenIn(c)).toEqual(reserved);
+    await outbound().save(reply({ tenantId: c.tenantId, inboundMessageId: id }));
+    expect(await seenIn(c)).toEqual(everyone);
+    await setStatus(id, "failed");
+    expect(await seenIn(c)).toEqual(everyone);
+    await quotaStore().charge(c.tenantId, id);
+    expect(await seenIn(c)).toEqual(everyone);
+  });
+
+  it("R18 F4 cobrança que falha desfaz a saída, e a repetição grava as duas", async () => {
+    const c = await company();
+    const id = await claimed(c);
+    await admit(c, id);
+    const save = () => outbound().save(reply({ tenantId: c.tenantId, inboundMessageId: id }));
+    await db.admin.query(
+      "alter table whatsapp_queries add constraint r18_down check (false) not valid",
+    );
+    try {
+      await expect(save()).rejects.toThrow();
+    } finally {
+      await db.admin.query("alter table whatsapp_queries drop constraint r18_down");
+    }
+    expect(await outputs(id)).toBe(0);
+    expect(await seenIn(c)).toEqual(reserved);
+    await save();
+    expect(await outputs(id)).toBe(1);
+    expect(await seenIn(c)).toEqual(everyone);
+  });
+
+  it("R18 F4 saída repetida é recusada sem cobrar de novo", async () => {
+    const c = await company();
+    const id = await claimed(c);
+    await admit(c, id);
+    const save = () => outbound().save(reply({ tenantId: c.tenantId, inboundMessageId: id }));
+    await save();
+    await expect(save()).rejects.toThrow();
+    expect(await outputs(id)).toBe(1);
+    expect(await seenIn(c)).toEqual(everyone);
+  });
+
+  it("R18 F4 outra saída da mesma mensagem não cobra", async () => {
+    const c = await company();
+    const id = await claimed(c);
+    await admit(c, id);
+    for (const purpose of ["notice", "question"] as const)
+      await outbound().save(reply({ purpose, tenantId: c.tenantId, inboundMessageId: id }));
+    expect(await outputs(id)).toBe(2);
+    expect(await seenIn(c)).toEqual(reserved);
+  });
+
+  it("R18 F4 relatório sem empresa ou sem mensagem é guardado e não cobra ninguém", async () => {
+    const c = await company();
+    const id = await claimed(c);
+    await admit(c, id);
+    const orphans = [reply({ inboundMessageId: id }), reply({ tenantId: c.tenantId }), reply({})];
+    for (const orphan of orphans) await outbound().save(orphan);
+    const { rowCount } = await db.admin.query(
+      "select 1 from outbound_messages where wa_message_id = any($1)",
+      [orphans.map((orphan) => orphan.waMessageId)],
+    );
+    expect(rowCount).toBe(3);
+    expect(
+      (await db.admin.query("select 1 from whatsapp_queries where tenant_id=$1", [c.tenantId]))
+        .rowCount,
+    ).toBe(0);
+  });
+
+  it("R18 F4 a saída de uma empresa não cobra a outra", async () => {
+    const [a, b] = [await company(), await company()];
+    const [fromA, fromB] = [await claimed(a), await claimed(b)];
+    await admit(a, fromA);
+    await admit(b, fromB);
+    await outbound().save(reply({ tenantId: a.tenantId, inboundMessageId: fromA }));
+    expect(await seenIn(a)).toEqual(everyone);
+    expect(await seenIn(b)).toEqual(reserved);
+    await expect(
+      outbound().save(reply({ tenantId: a.tenantId, inboundMessageId: fromB })),
+    ).rejects.toThrow();
+    expect(await outputs(fromB)).toBe(0);
+    expect(await seenIn(b)).toEqual(reserved);
+  });
+});
+
+describe("R18 F5 a admissão lê o limite, o uso e o mês depois da espera", () => {
+  it.each([
+    { before: 1, after: 0, admitted: false },
+    { before: 0, after: 1, admitted: true },
+  ])(
+    "R18 F5 limite de $before para $after durante a espera",
+    async ({ before, after, admitted }) => {
+      const c = await company();
+      await setQuota(c, before);
+      const id = await claimed(c);
+      const got = await whileWaiting(
+        c,
+        () => [admit(c, id)],
+        () => setQuota(c, after),
+      );
+      expect(got).toEqual([admitted]);
+      expect(await seenIn(c)).toEqual(admitted ? reserved : nobody);
+    },
+  );
+
+  it("R18 F5 plano trocado durante a espera, sem limite da equipe", async () => {
+    const c = await company("professional");
+    await db.admin.query(
+      `with m as (
+         insert into inbound_messages (id, tenant_id, user_id, wa_message_id, type, raw, status)
+         select gen_random_uuid(), $1, $2, 'r18.' || gen_random_uuid(), 'text', '{}', 'processed'
+           from generate_series(1, 300) g returning id)
+       insert into whatsapp_queries (id, tenant_id, user_id, inbound_message_id, query_kind, created_at)
+       select gen_random_uuid(), $1, $2, id, 'summary', $3 from m`,
+      [c.tenantId, c.userId, MID_NOVEMBER()],
+    );
+    const [first, second] = [await claimed(c), await claimed(c)];
+    expect(await admit(c, first)).toBe(true);
+    const got = await whileWaiting(
+      c,
+      () => [admit(c, second)],
+      () => db.admin.query("update tenants set plan='essential' where id=$1", [c.tenantId]),
+    );
+    expect(got).toEqual([false]);
+  });
+
+  it("R18 F5 o limite da equipe prevalece sobre o do plano, inclusive zero", async () => {
+    const c = await company("professional");
+    await setQuota(c, 0);
+    expect(await admit(c, await claimed(c))).toBe(false);
+    await setQuota(c, 1);
+    expect(await admit(c, await claimed(c))).toBe(true);
+    expect(await admit(c, await claimed(c))).toBe(false);
+  });
+
+  it("R18 F5 duas admissões na mesma espera disputam a última vaga: entra uma", async () => {
+    const c = await company();
+    await setQuota(c, 1);
+    const ids = [await claimed(c), await claimed(c)];
+    const got = await whileWaiting(c, () => ids.map((id) => admit(c, id)));
+    expect(got.toSorted()).toEqual([false, true]);
+    expect(await seenIn(c)).toEqual(reserved);
+  });
+
+  it("R18 F5 retentativa que esperou enquanto a vaga solta era ocupada não entra", async () => {
+    const c = await company();
+    await setQuota(c, 1);
+    const [first, other] = [await claimed(c), await claimed(c)];
+    await admit(c, first);
+    // A resposta não saiu (janela fechada, acesso perdido): a vaga se soltou.
+    await db.admin.query(
+      `update pending_questions set draft = draft || '{"unanswered":true}' where inbound_message_id=$1`,
+      [first],
+    );
+    expect(await seenIn(c)).toEqual(nobody);
+    const [admitted] = await whileWaiting(
+      c,
+      () => [admit(c, first)],
+      async () => {
+        // A outra ocupou a vaga e respondeu antes de a retentativa ter a vez.
+        await db.admin.query(
+          `insert into whatsapp_queries (id, tenant_id, user_id, inbound_message_id, query_kind, created_at)
+           values ($1, $2, $3, $4, 'summary', $5)`,
+          [uuidv7(), c.tenantId, c.userId, other, MID_NOVEMBER()],
+        );
+      },
+    );
+    expect(admitted).toBe(false);
+    expect(await seenIn(c)).toEqual(everyone);
+  });
+
+  it("R18 F5 mensagem devolvida à fila pela equipe só ocupa vaga quando for admitida", async () => {
+    const c = await company();
+    await setQuota(c, 1);
+    const [failed, holder] = [await claimed(c), await claimed(c)];
+    await admit(c, failed);
+    await setStatus(failed, "failed");
+    expect(await admit(c, holder)).toBe(true);
+    await setStatus(failed, "received");
+    expect(await seenIn(c)).toEqual(reserved);
+    // Quem já tinha a vaga não a perde para a que ainda espera na fila.
+    expect(await admit(c, holder)).toBe(true);
+    await setStatus(failed, "processing");
+    expect(await admit(c, failed)).toBe(false);
+  });
+
+  /** A equipe devolve à fila, pelo caminho real (F10), e o worker pega a mensagem. */
+  async function requeuedAndClaimed({ userId }: Company, id: string) {
+    const admin = createMessageReprocessAdmin({
+      internal: createDatabase(db.internal),
+      ingest: createDatabase(db.ingest),
+      app: appDb,
+    });
+    expect((await admin.requeueFailed(id, userId)).kind).toBe("requeued");
+    await setStatus(id, "processing");
+  }
+
+  it("R18 F5 duas retentativas da equipe já pegas não se recusam: a primeira a chegar entra", async () => {
+    const c = await company();
+    const [first, second] = [await claimed(c), await claimed(c)];
+    for (const id of [first, second]) {
+      expect(await admit(c, id)).toBe(true);
+      await setStatus(id, "failed");
+    }
+    await setQuota(c, 1);
+    await requeuedAndClaimed(c, first);
+    await requeuedAndClaimed(c, second);
+    expect(await seenIn(c)).toEqual(nobody);
+    expect(await admit(c, first)).toBe(true);
+    expect(await seenIn(c)).toEqual(reserved);
+    expect(await admit(c, second)).toBe(false);
+    expect(await seenIn(c)).toEqual(reserved);
+    // Admitida, a retentativa comum do job não perde a vaga.
+    expect(await admit(c, first)).toBe(true);
+  });
+
+  it("R18 F5 recusada na readmissão, a entrega antiga não segura a vaga que se abre", async () => {
+    const c = await company();
+    const [refused, holder] = [await claimed(c), await claimed(c)];
+    expect(await admit(c, refused)).toBe(true);
+    expect(await admit(c, holder)).toBe(true);
+    await setQuota(c, 1);
+    expect(await admit(c, refused)).toBe(false);
+    await setStatus(holder, "failed");
+    expect(await seenIn(c)).toEqual(nobody);
+    expect(await admit(c, await claimed(c))).toBe(true);
+  });
+
+  it("R18 F5 resposta já registrada continua contando uma vez depois da devolução à fila", async () => {
+    const c = await company();
+    const id = await claimed(c);
+    await admit(c, id);
+    await outbound().save(reply({ tenantId: c.tenantId, inboundMessageId: id }));
+    await setStatus(id, "failed");
+    await requeuedAndClaimed(c, id);
+    expect(await seenIn(c)).toEqual(everyone);
+    await setQuota(c, 1);
+    expect(await admit(c, id)).toBe(true);
+    expect(await admit(c, await claimed(c))).toBe(false);
+    expect(await seenIn(c)).toEqual(everyone);
+  });
+
+  it("R18 F5 a espera de uma empresa não segura a outra", async () => {
+    const [a, b] = [await company(), await company()];
+    const [fromA, fromB] = [await claimed(a), await claimed(b)];
+    let other: boolean | undefined;
+    const got = await whileWaiting(
+      a,
+      () => [admit(a, fromA)],
+      async () => {
+        other = await admit(b, fromB);
+      },
+    );
+    expect(other).toBe(true);
+    expect(got).toEqual([true]);
+  });
+});
+
+describe("R18 L3 a consulta conta no mesmo mês para todos", () => {
+  it.each([
+    { at: "2026-11-01T02:59:59.999Z", month: "2026-10", other: "2026-11" },
+    { at: "2026-11-01T03:00:00.000Z", month: "2026-11", other: "2026-10" },
+    { at: "2026-12-01T02:59:59.999Z", month: "2026-11", other: "2026-12" },
+    { at: "2026-12-01T03:00:00.000Z", month: "2026-12", other: "2026-11" },
+  ])("R18 L3 admitida em $at conta em $month", async ({ at, month, other }) => {
+    const c = await company();
+    const id = await claimed(c);
+    await admit(c, id, () => new Date(at));
+    expect(await seenIn(c, month)).toEqual(reserved);
+    expect(await seenIn(c, other)).toEqual(nobody);
+    await outbound().save(reply({ tenantId: c.tenantId, inboundMessageId: id }));
+    expect(await seenIn(c, month)).toEqual(everyone);
+    expect(await seenIn(c, other)).toEqual(nobody);
+  });
+
+  it("R18 L3 a consulta do primeiro instante do mês ocupa a última vaga dele", async () => {
+    const c = await company();
+    await setQuota(c, 1);
+    const start = () => new Date("2026-11-01T03:00:00.000Z");
+    const id = await claimed(c);
+    expect(await admit(c, id, start)).toBe(true);
+    expect(await admit(c, await claimed(c), start)).toBe(false);
+    await outbound().save(reply({ tenantId: c.tenantId, inboundMessageId: id }));
+    expect(await admit(c, await claimed(c), start)).toBe(false);
+  });
+
+  it("R18 L3 retentativa em outro mês sai do antigo e ocupa vaga no novo", async () => {
+    const c = await company();
+    const id = await claimed(c);
+    await admit(c, id, () => new Date("2026-12-01T02:59:59.999Z"));
+    await admit(c, id, () => new Date("2026-12-01T03:00:00.000Z"));
+    expect(await seenIn(c, "2026-11")).toEqual(nobody);
+    expect(await seenIn(c, "2026-12")).toEqual(reserved);
+    await outbound().save(reply({ tenantId: c.tenantId, inboundMessageId: id }));
+    expect(await seenIn(c, "2026-11")).toEqual(nobody);
+    expect(await seenIn(c, "2026-12")).toEqual(everyone);
+  });
+
+  it("R18 L3 admissão que atravessa a virada na espera usa a cota do mês novo", async () => {
+    const c = await company();
+    await setQuota(c, 1);
+    let at = new Date("2026-12-01T02:59:59.999Z");
+    const used = await claimed(c);
+    await admit(c, used, () => at);
+    await outbound().save(reply({ tenantId: c.tenantId, inboundMessageId: used }));
+    // Novembro está cheio: só cabe porque a vez chegou em dezembro.
+    const id = await claimed(c);
+    const [admitted] = await whileWaiting(
+      c,
+      () => [admit(c, id, () => at)],
+      async () => {
+        at = new Date("2026-12-01T03:00:00.000Z");
+      },
+    );
+    expect(admitted).toBe(true);
+    await outbound().save(reply({ tenantId: c.tenantId, inboundMessageId: id }));
+    expect(await seenIn(c, "2026-11")).toEqual(everyone);
+    expect(await seenIn(c, "2026-12")).toEqual(everyone);
+    const { rows } = await db.admin.query(
+      "select created_at from whatsapp_queries where inbound_message_id=$1",
+      [id],
+    );
+    expect(rows).toEqual([{ created_at: at }]);
+    expect(quotaMonthAt(at).from).toEqual(at);
   });
 });
 

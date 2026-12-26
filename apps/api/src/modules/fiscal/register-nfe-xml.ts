@@ -16,6 +16,7 @@ import {
   type NfeRecipientError,
   normalizeName,
   ok,
+  type PanelWriteProof,
   planNfeEntries,
   RECENT_WINDOW_MS,
   type RecentEntry,
@@ -48,6 +49,12 @@ export interface RegisterNfeDeps {
   readonly store: EntryStore;
   /** Sem categorizador (ou com falha da IA), todos os itens vão para "Outras despesas". */
   readonly itemCategorizer: ItemCategorizer | null;
+  /**
+   * Consultada na última espera antes de cada chamada do categorizador (canal, RF37.Obs3).
+   * `beforeRefusal` mede o que já foi gasto. O painel não a passa: a autorização dele é a da
+   * própria requisição.
+   */
+  readonly aiAllowed?: (beforeRefusal?: () => Promise<void>) => Promise<boolean>;
   readonly clock: Clock;
   /** UUID v7. */
   readonly newId: () => string;
@@ -77,6 +84,8 @@ export type RegisterNfeInput = {
     | { readonly kind: "inbound"; readonly inboundMessageId: string }
     | { readonly kind: "import"; readonly importId: string };
   readonly channel: "whatsapp" | "import";
+  /** Guarda definitiva na gravação quando a origem é o painel. */
+  readonly panelWrite?: PanelWriteProof;
 };
 
 export type RegisterNfeErrorCode =
@@ -88,7 +97,9 @@ export type RegisterNfeErrorCode =
   /** Chave com letras (CNPJ alfanumérico, NT 2025.001): ainda não aceita (F1b-17). */
   | "alphanumeric_key"
   | "unit_inactive"
-  | "category_not_allowed";
+  | "category_not_allowed"
+  /** `aiAllowed` negou (só no canal): nada foi gravado e a pessoa já foi avisada. */
+  | "ai_not_allowed";
 
 export interface RegisterNfeError {
   readonly code: RegisterNfeErrorCode;
@@ -176,15 +187,26 @@ export async function registerNfeXml(
 
   // Categorização: só descrição e NCM saem daqui, nunca valores. Falha da IA = sem categoria.
   const usage: AiUsageRecord[] = [];
+  const recordUsage = () =>
+    usage.length > 0
+      ? store.recordAiUsage({ tenantId, inboundMessageId, usage })
+      : Promise.resolve();
+  const { aiAllowed } = deps;
   const allowed = categorizableLeaves(catalog);
   let categoryNames: (string | null)[] = nfe.items.map(() => null);
   if (deps.itemCategorizer && allowed.length > 0) {
-    const categorized = await deps.itemCategorizer.categorize({
+    const request: Parameters<ItemCategorizer["categorize"]>[0] = {
       kind: "expense",
       items: nfe.items.map((item) => ({ description: item.description, ncm: item.ncm })),
       categories: allowed,
       onUsage: (record) => usage.push(record),
-    });
+      ...(aiAllowed ? { mayCallAgain: () => aiAllowed(recordUsage) } : {}),
+    };
+    if (aiAllowed && !(await aiAllowed())) return fail("ai_not_allowed");
+    const categorized = await deps.itemCategorizer.categorize(request);
+    if (!categorized.ok && categorized.error.code === "ai_call_denied") {
+      return fail("ai_not_allowed");
+    }
     if (categorized.ok && categorized.value.length === nfe.items.length) {
       const byKey = new Map(allowed.map((name) => [normalizeName(name), name]));
       categoryNames = categorized.value.map((name) =>
@@ -192,10 +214,6 @@ export async function registerNfeXml(
       );
     }
   }
-  const recordUsage = () =>
-    usage.length > 0
-      ? store.recordAiUsage({ tenantId, inboundMessageId, usage })
-      : Promise.resolve();
 
   const ready = planNfeEntries({ nfe, categoryNames, catalog });
   const supplier = resolveSupplierByDocument(catalog, nfe.issuer);
@@ -251,6 +269,8 @@ export async function registerNfeXml(
       tenantId,
       userId: actor.userId,
       inboundMessageId,
+      clock,
+      ...(input.panelWrite ? { panelWrite: input.panelWrite } : {}),
       ...(origin.kind === "import" ? { importId: origin.importId } : {}),
       entries: changes,
       newSuppliers:

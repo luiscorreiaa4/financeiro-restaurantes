@@ -227,6 +227,8 @@ export function lastUploadBytes() {
 
 const NOT_FOUND = { status: 404, body: { code: "not_found" } };
 const FORBIDDEN = { status: 403, body: { code: "forbidden" } };
+// Conta que não grava (RF37.R3 e R6): lê tudo e não envia, mapeia, decide, confirma nem desfaz.
+const READ_ONLY = { status: 403, body: { code: "account_read_only" } };
 const reply = (status, body) => ({ status, body });
 
 const canImport = (role) => role === "owner" || role === "manager";
@@ -391,12 +393,13 @@ function nfeItem(id, fileName, fields) {
   });
 }
 
-function upload(query, bytes, role, requestId) {
+function upload(query, bytes, role, requestId, readOnly) {
   state.lastUploadBytes = bytes.length;
   const kind = query.get("kind");
   const fileName = query.get("fileName") ?? "arquivo";
   const allowed = kind === "nfe_xml" ? canSendXml(role) : canImport(role);
   if (!allowed) return FORBIDDEN;
+  if (readOnly) return READ_ONLY;
   if (bytes.length > DOCUMENT_MAX_BYTES) return reply(413, { code: "file_too_large" });
   if (bytes.length === 0) return reply(422, { code: "empty_file" });
 
@@ -452,12 +455,13 @@ function upload(query, bytes, role, requestId) {
 
 /**
  * Responde uma rota de /api/imports*. `body` é o JSON já lido, ou o Buffer do arquivo no
- * POST /api/imports. `ctx` traz o papel do ator e a chave de tentativa do cabeçalho.
+ * POST /api/imports. `ctx` traz o papel do ator, a chave de tentativa do cabeçalho e `readOnly`
+ * quando a conta não grava. Como na API, a permissão é conferida antes da situação da conta.
  */
 export function answerImports(method, url, body, ctx) {
   const parsed = new URL(url, "http://localhost");
   const path = parsed.pathname;
-  const { role, requestId } = ctx;
+  const { role, requestId, readOnly = false } = ctx;
 
   if (method === "POST" && path === "/api/imports") {
     return upload(
@@ -465,9 +469,11 @@ export function answerImports(method, url, body, ctx) {
       Buffer.isBuffer(body) ? body : Buffer.alloc(0),
       role,
       requestId,
+      readOnly,
     );
   }
   if (!canImport(role)) return FORBIDDEN;
+  if (method !== "GET" && readOnly) return READ_ONLY;
   if (method === "GET" && path === "/api/imports") return list(role);
 
   const rows = /^\/api\/imports\/([^/]+)\/rows$/.exec(path);

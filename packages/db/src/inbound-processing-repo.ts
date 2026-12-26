@@ -16,6 +16,14 @@ export function createInboundProcessingRepo(db: Database): InboundProcessingRepo
         .where(and(eq(inboundMessages.id, id), inArray(inboundMessages.status, CLAIMABLE)))
         .returning({
           id: inboundMessages.id,
+          receivedAt: inboundMessages.receivedAt,
+          arrivalUserId: inboundMessages.arrivalUserId,
+          arrivalSnapshot: inboundMessages.arrivalSnapshot,
+          tenantId: inboundMessages.tenantId,
+          userId: inboundMessages.userId,
+          routedMembershipId: inboundMessages.routedMembershipId,
+          writeBlocked: inboundMessages.writeBlocked,
+          processingCode: inboundMessages.error,
           waMessageId: inboundMessages.waMessageId,
           waId: inboundMessages.waId,
           waUserId: inboundMessages.waUserId,
@@ -64,14 +72,28 @@ export function createInboundProcessingRepo(db: Database): InboundProcessingRepo
     },
 
     async markFailed(id, errorCode) {
-      const rows = await db
+      // A rota pode ter confirmado o efeito depois do claim, inclusive se markProcessed caiu.
+      const [row] = await db
         .update(inboundMessages)
-        .set({ status: "failed", error: errorCode, updatedAt: sql`now()` })
+        .set({
+          status: "failed",
+          error: sql`case when ${terminalInbound} then error else ${errorCode} end`,
+          updatedAt: sql`now()`,
+        })
         .where(and(eq(inboundMessages.id, id), inArray(inboundMessages.status, CLAIMABLE)))
-        .returning({ id: inboundMessages.id });
-      return rows.length > 0;
+        .returning({
+          delivered: sql<boolean>`coalesce(${terminalInbound},false) or exists (
+          select 1 from outbound_messages where inbound_message_id = ${id}::uuid
+        )`,
+        });
+      return row?.delivered ? "delivery" : !!row;
     },
   };
 }
 
 const CLAIMABLE = ["received", "processing"];
+
+/** Efeito ou impedimento já gravado. Só a conclusão de processamento limpa o código. */
+export const terminalInbound = sql`error in ('InboundUndo','InboundEdit')
+  or (write_blocked and error in
+    ('InboundTrial','InboundBlocked','InboundUnknown','InboundLimited','InboundAmbiguous'))`;

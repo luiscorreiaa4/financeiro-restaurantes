@@ -437,10 +437,17 @@ describe("análise e gravação (RF35)", () => {
       "Feira Nova",
     ]);
     let reads = 0;
+    const realApplyAuthorized = w.analyzeDeps.imports.applyAuthorized;
+    if (!realApplyAuthorized) throw new Error("applyAuthorized ausente");
     const apply = createApplyImport({
       ...w.analyzeDeps,
-      store: {
-        loadCatalog: async (id) => (reads++ === 0 ? stale : w.analyzeDeps.store.loadCatalog(id)),
+      imports: {
+        ...w.analyzeDeps.imports,
+        applyAuthorized: (input) =>
+          realApplyAuthorized({
+            ...input,
+            prepare: (ctx) => input.prepare(reads++ === 0 ? { ...ctx, catalog: stale } : ctx),
+          }),
       },
     });
     await expect(apply(job, { retryCount: 0, retryLimit: 1 })).rejects.toThrow();

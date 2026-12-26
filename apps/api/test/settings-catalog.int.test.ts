@@ -5,7 +5,7 @@ import {
 } from "@app/core/contracts";
 import { uuidv7 } from "@app/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type AuthHarness, startAuthHarness } from "./support/auth-harness";
+import { type AuthHarness, seedTrial, startAuthHarness } from "./support/auth-harness";
 import { CATALOG_ROUTE_MATRIX, PERSONAS, type Persona } from "./support/route-matrix";
 
 const PASSWORD = "senhaForte1";
@@ -41,6 +41,7 @@ async function addTenant(name: string, unitNames: string[], status = "active") {
     name,
     status,
   ]);
+  await seedTrial(h.db, tenantId);
   const unitIds: string[] = [];
   for (const unitName of unitNames) {
     const id = uuidv7();

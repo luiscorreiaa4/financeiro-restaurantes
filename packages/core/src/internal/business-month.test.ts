@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { businessMonthRange, currentBusinessMonth, monthStartInstant } from "./business-month";
+import {
+  businessMonthRange,
+  currentBusinessMonth,
+  monthStartInstant,
+  quotaMonthAt,
+} from "./business-month";
 
 describe("mês de negócio em America/Sao_Paulo", () => {
   it("começa à meia-noite de São Paulo, aceitando data ou AAAA-MM", () => {
@@ -27,5 +32,13 @@ describe("mês de negócio em America/Sao_Paulo", () => {
   it("o mês corrente vira à meia-noite de São Paulo, não à de UTC", () => {
     expect(currentBusinessMonth(new Date("2026-03-01T02:59:59Z"))).toBe("2026-02");
     expect(currentBusinessMonth(new Date("2026-03-01T03:00:00Z"))).toBe("2026-03");
+  });
+
+  it("R18 L3 o mês da cota começa no próprio instante da virada e termina no seguinte", () => {
+    const start = new Date("2026-12-01T03:00:00.000Z");
+    const november = quotaMonthAt(new Date(start.getTime() - 1));
+    const december = quotaMonthAt(start);
+    expect(november.to).toEqual(start);
+    expect(december.from).toEqual(start);
   });
 });

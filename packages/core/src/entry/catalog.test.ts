@@ -101,6 +101,17 @@ describe("pickUnit (DE-25)", () => {
     expect(pickUnit({ ...base, accessibleIds: ["u1", "u2"] })).toBe("u1");
   });
 
+  it("inativa na chegada vale como citada, dica ou padrão, mesmo já reativada", () => {
+    const access = { accessibleIds: ["u1"], inactiveIds: ["u2"] };
+    expect(pickUnit({ ...base, ...access, citedUnitId: "u2", defaultUnitId: "u1" })).toBe("u2");
+    expect(pickUnit({ ...base, ...access, hint: "litoral", defaultUnitId: "u1" })).toBe("u2");
+    expect(pickUnit({ ...base, ...access, defaultUnitId: "u2" })).toBe("u2");
+  });
+
+  it("inativa na chegada nunca é escolhida por falta de outra", () => {
+    expect(pickUnit({ ...base, accessibleIds: [], inactiveIds: ["u2"] })).toBeNull();
+  });
+
   it("unidade padrão inativa é devolvida para o lançamento ser recusado (RF04.R5)", () => {
     const inactive = unit({ ...PRAIA, status: "inactive" });
     const picked = pickUnit({
@@ -110,6 +121,14 @@ describe("pickUnit (DE-25)", () => {
       accessibleIds: ["u1", "u2"],
     });
     expect(picked).toBe("u2");
+  });
+
+  it("dica de unidade de acesso inativada é devolvida para recusar, sem cair em outra", () => {
+    const inactive = unit({ ...PRAIA, status: "inactive" });
+    const input = { ...base, catalog: catalog([MATRIZ, inactive]), hint: "litoral" };
+    expect(pickUnit({ ...input, defaultUnitId: "u1", accessibleIds: ["u1", "u2"] })).toBe("u2");
+    // Fora do acesso continua sem efeito.
+    expect(pickUnit({ ...input, defaultUnitId: "u1", accessibleIds: ["u1"] })).toBe("u1");
   });
 
   it("sem nenhuma unidade de acesso devolve nulo", () => {

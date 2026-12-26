@@ -27,7 +27,9 @@ function normalize(text: string): string {
 }
 
 /**
- * Seletor de empresa e de unidade (RF02.R6). Cada um só aparece havendo mais de uma opção.
+ * Seletor de empresa e de unidade (RF02.R6). Cada um só aparece havendo mais de uma opção. O link
+ * "Todas as empresas" aparece sempre: a empresa do dono sem unidade ativa não entra no seletor e só
+ * se chega a ela por `/empresas` (RNF02.R8, DD-55).
  * "Todas as unidades" só para quem tem todas (`allUnits`). Trocar grava o cookie de contexto
  * (POST /api/context) e faz uma troca suave, sem recarregar o documento (RF02.CA05): volta à
  * mesma rota sem a query string (filtros e `?entry=` valem só na empresa anterior) e
@@ -94,7 +96,6 @@ export function ContextSwitcher({ me, api }: { me: FullMe; api?: ApiClient }) {
   ];
   const showCompanies = me.companies.length > 1;
   const showUnits = unitOptions.length > 1;
-  if (!showCompanies && !showUnits) return null;
 
   const query = normalize(search.trim());
   const companies = me.companies.filter(
@@ -135,14 +136,14 @@ export function ContextSwitcher({ me, api }: { me: FullMe; api?: ApiClient }) {
               </option>
             ))}
           </select>
-          <Link
-            href="/empresas"
-            className="w-fit text-xs underline pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center"
-          >
-            Todas as empresas
-          </Link>
         </div>
       )}
+      <Link
+        href="/empresas"
+        className="w-fit text-xs underline pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+      >
+        Todas as empresas
+      </Link>
       {showUnits && (
         <select
           aria-label="Unidade"

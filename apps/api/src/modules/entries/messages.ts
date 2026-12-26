@@ -169,6 +169,12 @@ export function discardedText(descriptions: readonly string[]): string {
   return `Deixei de lado o lançamento ${descriptions.length > 1 ? "de " : "do(a) "}${descriptions.join(", ")}.`;
 }
 
+/**
+ * O descarte dito numa retomada em que a pessoa já não tem o recorte de quando ele aconteceu: sem
+ * citar o item. `[PROVISÓRIO – P08]`
+ */
+export const DISCARDED_UNNAMED_TEXT = "Deixei de lado o lançamento que esperava a sua resposta.";
+
 export function unresolvedText(
   kinds: readonly ("category" | "payment_method" | "sales_channel")[],
 ): string {
@@ -288,6 +294,10 @@ export const PDF_SEND_XML_TEXT =
 export function importReceivedText(place: string, url: string, kind: ImportKind): string {
   const received = kind === "bank_statement" ? "o extrato" : "a planilha";
   return `📄 Recebi ${received} (${place}). Nada foi lançado ainda: confira e confirme no painel.\n${url}`;
+}
+/** Arquivo que a análise recusou antes de o recebimento ser avisado. `[PROVISÓRIO – P08]` */
+export function importFailedText(url: string): string {
+  return `Recebi o seu arquivo, mas não consegui importar. Nada foi lançado: veja o motivo no painel.\n${url}`;
 }
 /** `[PROVISÓRIO – P08]` */
 export const IMPORT_NOT_ALLOWED_TEXT =

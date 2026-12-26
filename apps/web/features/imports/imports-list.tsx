@@ -1,6 +1,6 @@
 "use client";
 
-import { timestampToBR } from "@app/core";
+import { accountAllows, timestampToBR } from "@app/core";
 import type { ImportItem } from "@app/core/contracts";
 import Link from "next/link";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -20,6 +20,8 @@ import { type ImportsScope, useImportList, useImportsScope } from "./use-imports
 
 export const EMPTY_MESSAGE =
   "Nenhuma importação ainda. Você pode importar uma planilha de lançamentos, um relatório de vendas ou um extrato bancário (OFX ou CSV).";
+
+const EMPTY_READ_ONLY_MESSAGE = "Nenhuma importação ainda.";
 
 const NUMBER = new Intl.NumberFormat("pt-BR");
 
@@ -84,8 +86,17 @@ function ImportCard({ item }: { item: ImportItem }) {
   );
 }
 
-/** Lista dos lotes do ator, do mais novo ao mais antigo, com "Carregar mais" (RF35). */
-export function ImportsList({ scope }: { scope: ImportsScope }) {
+/**
+ * Lista dos lotes do ator, do mais novo ao mais antigo, com "Carregar mais" (RF35). Em conta que
+ * não grava (`readOnly`, RF37.R3 e R6) a lista continua e "Nova importação" some.
+ */
+export function ImportsList({
+  scope,
+  readOnly = false,
+}: {
+  scope: ImportsScope;
+  readOnly?: boolean;
+}) {
   const imports = useImportList(scope);
   const isClient = useIsClient();
   const items = imports.data?.pages.flatMap((page) => page.items) ?? [];
@@ -94,9 +105,11 @@ export function ImportsList({ scope }: { scope: ImportsScope }) {
     <section className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-semibold">Importações</h1>
-        <Link href="/importacoes/nova" className={buttonVariants({ size: "sm" })}>
-          Nova importação
-        </Link>
+        {!readOnly && (
+          <Link href="/importacoes/nova" className={buttonVariants({ size: "sm" })}>
+            Nova importação
+          </Link>
+        )}
       </div>
       {imports.isPending || !isClient ? (
         <div role="status" className="flex flex-col gap-2">
@@ -113,7 +126,7 @@ export function ImportsList({ scope }: { scope: ImportsScope }) {
         </div>
       ) : items.length === 0 ? (
         <div className="rounded-lg border p-6 text-center text-sm text-muted-foreground">
-          <p>{EMPTY_MESSAGE}</p>
+          <p>{readOnly ? EMPTY_READ_ONLY_MESSAGE : EMPTY_MESSAGE}</p>
         </div>
       ) : (
         <>
@@ -145,5 +158,6 @@ export function ImportsList({ scope }: { scope: ImportsScope }) {
 /** Página `/importacoes`: liga a lista à API do navegador e ao contexto ativo. */
 export function ImportsScreen({ me }: { me: FullMe }) {
   const scope = useImportsScope(me);
-  return <ImportsList scope={scope} />;
+  const { accountStatus, role } = me.context;
+  return <ImportsList scope={scope} readOnly={!accountAllows(accountStatus, role).write} />;
 }

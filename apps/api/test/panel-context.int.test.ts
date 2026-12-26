@@ -1,7 +1,7 @@
 import { createDatabase, createPool, uuidv7 } from "@app/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
-import { type AuthHarness, setCookies, startAuthHarness } from "./support/auth-harness";
+import { type AuthHarness, seedTrial, setCookies, startAuthHarness } from "./support/auth-harness";
 
 const PASSWORD = "senhaForte1";
 const CTX = "__Secure-fr_ctx";
@@ -35,6 +35,7 @@ async function addTenant(unitNames: string[] = ["Matriz"], status = "active"): P
     `Empresa ${tenantId.slice(-4)}`,
     status,
   ]);
+  await seedTrial(h.db, tenantId);
   const unitIds: string[] = [];
   for (const name of unitNames) {
     const id = uuidv7();
@@ -863,7 +864,7 @@ describe("modo restrito (DD-33, RNF02)", () => {
       user.userId,
     ]);
     await h.db.admin.query(
-      "delete from units where tenant_id = (select tenant_id from memberships where user_id = $1)",
+      "update units set status='inactive' where tenant_id = (select tenant_id from memberships where user_id = $1)",
       [user.userId],
     );
     expect((await me(session)).statusCode).toBe(401);

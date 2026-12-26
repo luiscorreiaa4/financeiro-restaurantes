@@ -89,14 +89,17 @@ function Problems({ problems }: { problems: ImportDetailResponse["problems"] }) 
 
 /**
  * Prévia do lote que aguarda confirmação (RF35.R3): totais por mês e direção (do servidor), os
- * problemas, as linhas com a decisão de cada uma e o "Confirmar". Só para quem vê as linhas.
+ * problemas, as linhas com a decisão de cada uma e o "Confirmar". Só para quem vê as linhas. Com
+ * `readOnly`, a conferência continua, sem decidir nem confirmar.
  */
 export function ImportPreview({
   scope,
   detail,
+  readOnly = false,
 }: {
   scope: ImportsScope;
   detail: ImportDetailResponse;
+  readOnly?: boolean;
 }) {
   const { item } = detail;
   const confirmImport = useConfirmImport(scope, item.id);
@@ -127,17 +130,20 @@ export function ImportPreview({
         scope={scope}
         importId={item.id}
         enabled={item.canSeeRows && !isImportBusy(item)}
+        readOnly={readOnly}
       />
       {error !== null && (
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
       )}
-      <div>
-        <Button disabled={confirmImport.isPending} onClick={() => void confirm()}>
-          Confirmar importação
-        </Button>
-      </div>
+      {!readOnly && (
+        <div>
+          <Button disabled={confirmImport.isPending} onClick={() => void confirm()}>
+            Confirmar importação
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

@@ -253,6 +253,27 @@
       "when": 1797524819180,
       "tag": "0035_f10_referral",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797885046398,
+      "tag": "0036_f9_subscription",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797915384657,
+      "tag": "0037_f9_member_contact",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798161078390,
+      "tag": "0038_f9_closure",
+      "breakpoints": true
     }
   ]
 }

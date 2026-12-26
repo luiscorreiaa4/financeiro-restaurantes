@@ -113,7 +113,11 @@ export function AppShell({ children, me }: { children: ReactNode; me: FullMe }) 
           <UserMenu name={me.name} className="flex items-center gap-2" showInstall={false} />
         </header>
 
-        <AccountBanner status={me.context.accountStatus} userRole={me.context.role} />
+        <AccountBanner
+          status={me.context.accountStatus}
+          userRole={me.context.role}
+          allowedActions={me.context.allowedActions}
+        />
         {!online && (
           <p role="status" className="border-b bg-muted px-4 py-2 text-sm">
             Sem conexão. Os dados podem estar desatualizados e nada pode ser salvo até a internet

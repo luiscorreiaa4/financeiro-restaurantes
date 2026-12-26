@@ -1,5 +1,4 @@
 import {
-  type Actor,
   type AiUsageRecord,
   type CatalogSnapshot,
   type Clock,
@@ -11,6 +10,7 @@ import {
   fallbackCategoryId,
   IMPORT_MAX_ROWS,
   IMPORT_PREVIEW_LIMITS,
+  type ImportAuthorGuard,
   type ImportDirection,
   type ImportPreview,
   type ImportRecord,
@@ -31,11 +31,11 @@ import {
   reconcile,
   supplierIndex,
 } from "@app/core";
-import type { PanelAccessStore } from "@app/db";
+import { AccountAccessError, type PanelAccessStore } from "@app/db";
 import type { JobLogger } from "../../infra/logger";
 import { describeError } from "../inbound/process-inbound";
 import { buildImportEntry } from "./build-entry";
-import { loadImportActor } from "./import-access";
+import { loadImportAuthority } from "./import-access";
 import { failImport, handleImportError } from "./job-failure";
 import {
   type ImportErrorCode,
@@ -58,6 +58,8 @@ export interface AnalyzeImportDeps {
   /** UUID v7. */
   readonly newId: () => string;
   readonly logger: JobLogger;
+  /** Gancho determinístico só para testes: roda antes da transação `saveAnalysis`. */
+  readonly beforeSave?: () => Promise<void>;
 }
 
 /** Folhas ativas e não sensíveis do tipo: é tudo o que a IA pode escolher (nunca a folha). */
@@ -243,35 +245,58 @@ export function createAnalyzeImport(
     const { tenantId, unitId } = record;
     const fail = (code: ImportErrorCode) => failImport(deps, record, "analyzing", code);
 
-    const actor: Actor | null = await loadImportActor(deps.access, {
+    const authority = await loadImportAuthority(deps.access, {
       tenantId,
       unitId,
       userId: record.createdBy,
     });
-    if (!actor) return fail("not_allowed");
+    if (!authority) return fail("not_allowed");
+    const { actor, membershipId } = authority;
+    const guard: ImportAuthorGuard = {
+      userId: record.createdBy,
+      membershipId,
+      unitId,
+      clock: deps.clock,
+      expected: actor,
+    };
+    if (deps.imports.checkWritable && !(await deps.imports.checkWritable(tenantId, guard))) {
+      return fail("not_allowed");
+    }
 
     const file = await deps.media.get(record.fileKey);
     if (!file) return fail("file_not_found");
 
-    const save = (analysis: {
+    const save = async (analysis: {
       rowCount: number;
       preview: ImportPreview | null;
       mapping: ColumnMapping | null;
       mappingSource: "ai" | "user" | null;
       rows: readonly ImportRowDraft[];
       errorCode: ImportErrorCode | null;
-    }) => {
+    }): Promise<ImportJobOutcome> => {
+      await deps.beforeSave?.();
       const { rowCount, rows, ...rest } = analysis;
-      return deps.imports.saveAnalysis(tenantId, record.id, {
-        ...rest,
-        expectedVersion: record.version,
-        rows,
-        counts: {
-          rowCount,
-          duplicateCount: rows.filter((row) => row.status === "duplicate").length,
-          errorCount: rows.filter((row) => row.status === "error").length,
-        },
-      });
+      try {
+        const done = await deps.imports.saveAnalysis(
+          tenantId,
+          record.id,
+          {
+            ...rest,
+            expectedVersion: record.version,
+            rows,
+            counts: {
+              rowCount,
+              duplicateCount: rows.filter((row) => row.status === "duplicate").length,
+              errorCount: rows.filter((row) => row.status === "error").length,
+            },
+          },
+          guard,
+        );
+        return done ? "done" : "skipped";
+      } catch (error) {
+        if (error instanceof AccountAccessError) return fail("not_allowed");
+        throw error;
+      }
     };
 
     let data: readonly SourceRow[];
@@ -329,7 +354,7 @@ export function createAnalyzeImport(
           onUsage,
         });
         if (!suggested.ok) {
-          const done = await save({
+          return save({
             rowCount: data.length,
             preview,
             mapping: null,
@@ -337,7 +362,6 @@ export function createAnalyzeImport(
             rows: [],
             errorCode: "mapping_needed",
           });
-          return done ? "done" : "skipped";
         }
         mapping = { ...suggested.value, headerRow };
       }
@@ -457,14 +481,13 @@ export function createAnalyzeImport(
             new Set([...same.values()].map((found) => found.entryId)),
           )
         : marked;
-    const done = await save({
+    return save({
       rowCount: data.length,
       preview,
       ...saved,
       rows,
       errorCode: null,
     });
-    return done ? "done" : "skipped";
   }
 
   return async (payload, attempt) => {

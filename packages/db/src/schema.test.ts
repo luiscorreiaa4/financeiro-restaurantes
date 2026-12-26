@@ -7,7 +7,7 @@ import * as schema from "../schema";
 const tables = Object.values(schema).filter((value) => is(value, PgTable)) as PgTable[];
 
 describe("schema do banco (checagens estáticas, sem Postgres)", () => {
-  it("define as 39 tabelas do modelo de dados", () => {
+  it("define as 50 tabelas do modelo de dados", () => {
     expect(tables.map(getTableName).sort()).toEqual(
       [
         "accounts",
@@ -35,6 +35,17 @@ describe("schema do banco (checagens estáticas, sem Postgres)", () => {
         "sales_channels",
         "sessions",
         "signup_verifications",
+        "subscription_commands",
+        "subscription_effects",
+        "subscription_events",
+        "subscription_intervals",
+        "subscription_invoices",
+        "subscription_packages",
+        "subscription_parts",
+        "subscription_purges",
+        "subscription_quotes",
+        "subscription_routing",
+        "subscriptions",
         "suppliers",
         "support_access_grants",
         "support_access_views",

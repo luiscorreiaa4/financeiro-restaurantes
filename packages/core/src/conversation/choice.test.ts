@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChoice, ChoiceDraftSchema, parseChoiceAnswer } from "./choice";
+import { availableChoices, buildChoice, ChoiceDraftSchema, parseChoiceAnswer } from "./choice";
 
 const ITEMS = [
   { id: "a", label: "Matriz" },
@@ -36,6 +36,20 @@ describe("parseChoiceAnswer", () => {
 
   it.each(["0", "3", "praia", "", "1 2", "-1", "1.5"])("a resposta %j é inválida", (answer) => {
     expect(parseChoiceAnswer(draft, answer)).toEqual({ kind: "invalid" });
+  });
+});
+
+describe("availableChoices", () => {
+  const { draft } = buildChoice("unit", ITEMS);
+
+  it("omite a opção perdida, mantém o número da restante e usa o nome atual", () => {
+    expect(availableChoices(draft.options, [{ id: "b", label: "Praia Nova" }])).toEqual([
+      { n: 2, id: "b", label: "Praia Nova" },
+    ]);
+  });
+
+  it("não acrescenta opção que não estava na lista enviada", () => {
+    expect(availableChoices(draft.options, [{ id: "c", label: "Outra" }])).toEqual([]);
   });
 });
 
