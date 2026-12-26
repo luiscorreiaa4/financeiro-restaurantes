@@ -1,5 +1,5 @@
 import { randomBytes, scrypt } from "node:crypto";
-import { ACCOUNTANT_PAYROLL_NOTICE_ACTION, SIGNUP_DEFAULTS } from "@app/core";
+import { ACCOUNTANT_PAYROLL_NOTICE_ACTION, SIGNUP_DEFAULTS, TRIAL_DAYS } from "@app/core";
 import { eq } from "drizzle-orm";
 import {
   accounts,
@@ -8,6 +8,7 @@ import {
   membershipUnits,
   paymentMethods,
   salesChannels,
+  subscriptions,
   tenants,
   units,
   users,
@@ -77,13 +78,19 @@ const id = (n: number) => `0190a000-0000-7000-8000-${String(n).padStart(12, "0")
 export async function seedDevData(db: Database, nodeEnv: string): Promise<void> {
   if (nodeEnv === "production") throw new DevSeedInProductionError();
 
-  await db
-    .insert(tenants)
-    .values([
-      { id: DEMO, name: "Restaurante Demo" },
-      { id: DEMO_2, name: "Restaurante Demo 2" },
-    ])
-    .onConflictDoNothing();
+  await db.transaction(async (tx) => {
+    const trialStartedAt = new Date();
+    const trialEndsAt = new Date(trialStartedAt.getTime() + TRIAL_DAYS * 86_400_000);
+    const added = await tx
+      .insert(tenants)
+      .values([
+        { id: DEMO, name: "Restaurante Demo", trialStartedAt, trialEndsAt },
+        { id: DEMO_2, name: "Restaurante Demo 2", trialStartedAt, trialEndsAt },
+      ])
+      .onConflictDoNothing()
+      .returning({ tenantId: tenants.id });
+    if (added.length) await tx.insert(subscriptions).values(added);
+  });
 
   await db
     .insert(units)

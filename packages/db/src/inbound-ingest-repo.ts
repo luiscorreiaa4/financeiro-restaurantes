@@ -4,8 +4,9 @@ import type {
   NewStatusEvent,
   StoredInboundMessage,
 } from "@app/core";
-import { inArray } from "drizzle-orm";
-import { inboundMessages, whatsappStatusEvents } from "../schema";
+import { normalizeBrazilianPhone } from "@app/core";
+import { inArray, sql } from "drizzle-orm";
+import { inboundMessages, users, whatsappStatusEvents } from "../schema";
 import type { Database } from "./client";
 
 /**
@@ -63,8 +64,17 @@ export function createInboundIngestRepo(db: Database): InboundIngestRepo {
   };
 }
 
-function toRow(message: NewInboundMessage): typeof inboundMessages.$inferInsert {
+function toRow(message: NewInboundMessage) {
+  const phone = message.waId === null ? null : normalizeBrazilianPhone(message.waId);
+  // Uma busca indexada na própria instrução de INSERT. Com duas variantes cadastradas,
+  // remover uma delas depois da chegada não pode resolver a ambiguidade retroativamente.
+  const arrivalUserId = phone?.ok
+    ? sql`(select (array_agg(${users.id}))[1] from ${users}
+    where ${inArray(users.phoneE164, [...phone.value.lookupCandidates])}
+    having count(*)=1)`
+    : null;
   return {
+    arrivalUserId,
     waMessageId: message.waMessageId,
     waId: message.waId,
     waUserId: message.waUserId,

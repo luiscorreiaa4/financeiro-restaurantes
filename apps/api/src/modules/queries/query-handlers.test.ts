@@ -8,6 +8,7 @@ import {
   NO_REPORT_ACCESS_TEXT,
   type OutboundPurpose,
   ok,
+  type PendingQuestionRecord,
   type PeriodSums,
   type QueryBreakdownRow,
   type QueryInterpreter,
@@ -66,13 +67,36 @@ function membership(overrides: Partial<SenderMembership> = {}): SenderMembership
   };
 }
 
+/** Anota cada chamada, na ordem em que começa. */
+const tracked = <T extends object>(steps: string[], name: string, target: T): T =>
+  new Proxy(target, {
+    get(object, key) {
+      const member = Reflect.get(object, key);
+      if (typeof member !== "function") return member;
+      return (...input: unknown[]) => {
+        steps.push(`${name}.${String(key)}`);
+        return member.apply(object, input);
+      };
+    },
+  });
+
 function setup(
   options: {
     sender?: Partial<SenderMembership>;
     count?: number;
     /** Cota efetiva da empresa; sem ela vale a padrão. */
     quota?: number;
+    /** `false`: a vaga foi tomada entre a conferência e a admissão. */
+    admitted?: boolean;
     hasReport?: boolean;
+    canStillRead?: boolean;
+    revalidateRead?: () => Promise<boolean>;
+    findOpenPendingQuestion?: () => Promise<PendingQuestionRecord | null>;
+    countOccupied?: () => Promise<number>;
+    charge?: () => Promise<void>;
+    recordAiUsage?: (input: Parameters<EntryStore["recordAiUsage"]>[0]) => Promise<void>;
+    refuse?: () => Promise<void>;
+    record?: (input: Parameters<WhatsappQueryStore["record"]>[0]) => Promise<boolean>;
     interpreted?: ReturnType<QueryInterpreter["interpret"]>;
     query?: WhatsappQuery;
     extraUnit?: { id: string; name: string };
@@ -83,15 +107,18 @@ function setup(
     itemTotal?: (period: { from: string; to: string }) => number;
     monthlyRows?: readonly QueryMonthRow[];
     priceResult?: ItemPriceResult;
+    aiAllowed?: boolean;
   } = {},
 ) {
   const calls = {
     interpret: 0,
+    refusals: 0,
     periodSums: [] as { excludeSensitive: boolean }[],
     myEntries: [] as { scope: unknown; query: { createdBy?: string } }[],
     records: [] as unknown[],
     registers: [] as Record<string, unknown>[],
     usage: [] as unknown[],
+    charges: 0,
     replies: [] as { text: string; purpose: OutboundPurpose }[],
     todayArgs: [] as (string | undefined)[],
     breakdown: [] as Parameters<WhatsappQueryStore["breakdown"]>[1][],
@@ -99,6 +126,8 @@ function setup(
     monthly: [] as Parameters<WhatsappQueryStore["monthly"]>[1][],
     itemPrices: [] as Parameters<WhatsappQueryStore["itemPrices"]>[1][],
     quotaFor: [] as string[],
+    /** Toda chamada a armazém, cota, contexto e IA, em ordem. */
+    steps: [] as string[],
   };
   const catalog = {
     categories: [],
@@ -128,16 +157,32 @@ function setup(
         : []),
     ],
   } as unknown as CatalogSnapshot;
-  const store = {
+  const unexpected = (): never => {
+    throw new Error("operação de lançamento inesperada na consulta");
+  };
+  const store: EntryStore = {
+    findRecentEntries: unexpected,
+    findEntriesByInbound: unexpected,
+    findLatestActiveBatch: unexpected,
+    applyChanges: unexpected,
+    setConfirmation: unexpected,
+    findFiscalDocument: unexpected,
+    loadInboundText: unexpected,
+    closeUnsentQuestion: unexpected,
+    closePendingQuestion: unexpected,
+    sumAiUsageForUser: unexpected,
+    findOpenPendingQuestion: () =>
+      options.findOpenPendingQuestion ? options.findOpenPendingQuestion() : Promise.resolve(null),
     loadCatalog: async () => catalog,
     hasOutbound: async () => options.hasReport ?? false,
-    recordAiUsage: async (input: unknown) => {
+    recordAiUsage: async (input) => {
       calls.usage.push(input);
+      await options.recordAiUsage?.(input);
     },
-    register: async (input: Record<string, unknown>) => {
-      calls.registers.push(input);
+    register: async (input) => {
+      calls.registers.push({ ...input });
     },
-  } as unknown as EntryStore;
+  };
   const queries: WhatsappQueryStore = {
     periodSums: async (_t, input) => {
       calls.periodSums.push({ excludeSensitive: input.excludeSensitive });
@@ -164,9 +209,17 @@ function setup(
       if (!options.priceResult) throw new Error("não usado");
       return options.priceResult;
     },
-    countSince: async () => options.count ?? 0,
+    countCharged: unexpected,
+    countOccupied: () =>
+      options.countOccupied ? options.countOccupied() : Promise.resolve(options.count ?? 0),
     record: async (input) => {
       calls.records.push(input);
+      if (options.record) return options.record(input);
+      return options.admitted ?? true;
+    },
+    charge: () => {
+      calls.charges += 1;
+      return options.charge ? options.charge() : Promise.resolve();
     },
   };
   const interpreter: QueryInterpreter = {
@@ -187,9 +240,9 @@ function setup(
     },
   };
   const handlers = createQueryHandlers({
-    store,
-    queries,
-    interpreter,
+    store: tracked(calls.steps, "store", store),
+    queries: tracked(calls.steps, "queries", queries),
+    interpreter: tracked(calls.steps, "ai", interpreter),
     clock: {
       now: () => new Date("2026-12-10T15:00:00Z"),
       today: (tz?: string) => {
@@ -202,12 +255,57 @@ function setup(
     logger: { info: () => {}, warn: () => {}, error: () => {} },
     quotaFor: async (tenantId) => {
       calls.quotaFor.push(tenantId);
+      calls.steps.push("quotaFor");
       return options.quota ?? WHATSAPP_QUERIES_PER_MONTH;
     },
   });
-  const context = {
-    message: { id: "in-1", type: "text", text: SECRET },
-    sender: membership(options.sender),
+  const sender = membership(options.sender);
+  const context: RouteContext = {
+    message: {
+      id: "in-1",
+      type: "text",
+      text: SECRET,
+      receivedAt: new Date("2026-12-10T14:59:00Z"),
+      arrivalUserId: USER,
+      tenantId: TENANT,
+      userId: USER,
+      routedMembershipId: sender.membershipId,
+      writeBlocked: false,
+      processingCode: null,
+      waMessageId: "wa-in-1",
+      waId: null,
+      waUserId: null,
+      replyToWaMessageId: null,
+      media: null,
+    },
+    account: {
+      tenantId: TENANT,
+      refusal: null,
+      canRead: true,
+      committed: false,
+      noticePending: false,
+    },
+    revalidateRead: () =>
+      options.revalidateRead
+        ? options.revalidateRead()
+        : Promise.resolve(options.canStillRead ?? true),
+    discardUnsentQuestion: async () => {},
+    choiceApplied: unexpected,
+    noticeDiscarded: unexpected,
+    mediaAllowed: unexpected,
+    // Como o roteador: negada, mede o que já foi gasto e avisa por conta própria.
+    aiAllowed: async (beforeRefusal) => {
+      if (options.aiAllowed ?? true) return true;
+      await beforeRefusal?.();
+      return false;
+    },
+    placesNow: unexpected,
+    replyChoices: unexpected,
+    refuse: async () => {
+      calls.refusals += 1;
+      await options.refuse?.();
+    },
+    sender,
     defaultUnitId: UNIT,
     tenantCount: 1,
     citedUnitId: null,
@@ -216,12 +314,429 @@ function setup(
       calls.replies.push({ text, purpose });
       return "wa-1";
     },
+    conclude: async () => {
+      throw new Error("a consulta não conclui por este caminho");
+    },
+    replyChange: async () => {
+      throw new Error("a consulta não altera lançamento");
+    },
     ack: async () => {},
-  } as unknown as RouteContext;
-  return { handlers, context, calls };
+  };
+  return { handlers, context: tracked(calls.steps, "context", context), calls };
 }
 
 describe("consultas do WhatsApp", () => {
+  it("perda de acesso após a interpretação mede a IA sem registrar cota nem enviar relatório", async () => {
+    const { handlers, context, calls } = setup({ canStillRead: false });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    expect(calls.interpret).toBe(1);
+    expect(calls.usage).toEqual([
+      { tenantId: TENANT, inboundMessageId: "in-1", usage: [{ model: "m" }] },
+    ]);
+    expect(calls.refusals).toBe(1);
+    expect(calls.records).toEqual([]);
+    expect(calls.registers).toEqual([]);
+    expect(calls.replies).toEqual([]);
+  });
+
+  it.each([
+    ["relatório", undefined],
+    ["pergunta", Promise.resolve(ok({ kind: "ask" as const, question: "De qual período?" }))],
+  ] as const)(
+    "falha na revalidação da consulta (%s): aguarda a medição que também falha, preserva o erro original e não recusa",
+    async (_kind, interpreted) => {
+      const outage = new Error("queda na leitura da autorização");
+      const measurementSteps: string[] = [];
+      const { handlers, context, calls } = setup({
+        ...(interpreted ? { interpreted } : {}),
+        revalidateRead: async () => {
+          throw outage;
+        },
+        recordAiUsage: async () => {
+          measurementSteps.push("início");
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          measurementSteps.push("fim");
+          throw new Error("queda na medição");
+        },
+      });
+      await expect(
+        handlers.freeForm(context, { text: SECRET, usage: [{ model: "x" } as AiUsageRecord] }),
+      ).rejects.toBe(outage);
+      expect(measurementSteps).toEqual(["início", "fim"]);
+      expect(calls.usage).toEqual([
+        {
+          tenantId: TENANT,
+          inboundMessageId: "in-1",
+          usage: [{ model: "x" }, { model: "m" }],
+        },
+      ]);
+      expect(calls.refusals).toBe(0);
+      expect(calls.records).toEqual([]);
+      expect(calls.registers).toEqual([]);
+      expect(calls.replies).toEqual([]);
+    },
+  );
+
+  it("falha na revalidação da consulta (lançamento síncrono): aguarda a medição e preserva o erro original", async () => {
+    const outage = new Error("queda síncrona na autorização");
+    const measurementSteps: string[] = [];
+    const { handlers, context, calls } = setup({
+      // Sem async de propósito: lança antes de devolver a promessa.
+      revalidateRead: () => {
+        throw outage;
+      },
+      recordAiUsage: async () => {
+        measurementSteps.push("início");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        measurementSteps.push("fim");
+        throw new Error("queda na medição");
+      },
+    });
+    await expect(
+      handlers.freeForm(context, { text: SECRET, usage: [{ model: "x" } as AiUsageRecord] }),
+    ).rejects.toBe(outage);
+    expect(measurementSteps).toEqual(["início", "fim"]);
+    expect(calls.usage).toEqual([
+      {
+        tenantId: TENANT,
+        inboundMessageId: "in-1",
+        usage: [{ model: "x" }, { model: "m" }],
+      },
+    ]);
+    expect(calls.refusals).toBe(0);
+    expect(calls.records).toEqual([]);
+    expect(calls.registers).toEqual([]);
+    expect(calls.replies).toEqual([]);
+  });
+
+  it("controle de revalidação da consulta: sem uso pendente não fabrica registro quando a revalidação falha", async () => {
+    const outage = new Error("queda na leitura da autorização");
+    const { handlers, context, calls } = setup({
+      revalidateRead: async () => {
+        throw outage;
+      },
+    });
+    await expect(handlers.shortcut(context, { period: "today", all: false })).rejects.toBe(outage);
+    expect(calls.usage).toEqual([]);
+    expect(calls.refusals).toBe(0);
+    expect(calls.records).toEqual([]);
+    expect(calls.registers).toEqual([]);
+    expect(calls.replies).toEqual([]);
+  });
+
+  it("controle de revalidação da consulta: recusa normal com falha no aviso não duplica a medição", async () => {
+    const refusalError = new Error("queda no aviso de recusa");
+    const { handlers, context, calls } = setup({
+      canStillRead: false,
+      refuse: async () => {
+        throw refusalError;
+      },
+    });
+    await expect(
+      handlers.freeForm(context, { text: SECRET, usage: [{ model: "x" } as AiUsageRecord] }),
+    ).rejects.toBe(refusalError);
+    expect(calls.usage).toHaveLength(1);
+    expect(calls.refusals).toBe(1);
+    expect(calls.records).toEqual([]);
+    expect(calls.replies).toEqual([]);
+  });
+
+  it("controle de revalidação da consulta: gravação que falha mede uma vez e preserva o erro", async () => {
+    const writeError = new Error("queda na gravação");
+    const { handlers, context, calls } = setup({
+      record: async () => {
+        throw writeError;
+      },
+    });
+    await expect(
+      handlers.freeForm(context, { text: SECRET, usage: [{ model: "x" } as AiUsageRecord] }),
+    ).rejects.toBe(writeError);
+    expect(calls.usage).toEqual([
+      {
+        tenantId: TENANT,
+        inboundMessageId: "in-1",
+        usage: [{ model: "x" }, { model: "m" }],
+      },
+    ]);
+    expect(calls.refusals).toBe(0);
+    expect(calls.replies).toEqual([]);
+  });
+
+  it("B4 leituras IA · busca de pergunta em ask() (promessa rejeitada com falha secundária na medição): aguarda a medição do vetor completo e preserva o erro original", async () => {
+    const outage = new Error("queda na leitura de pergunta aberta");
+    const measurementSteps: string[] = [];
+    const { handlers, context, calls } = setup({
+      interpreted: Promise.resolve(ok({ kind: "ask" as const, question: "De qual período?" })),
+      findOpenPendingQuestion: async () => {
+        throw outage;
+      },
+      recordAiUsage: async () => {
+        measurementSteps.push("início");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        measurementSteps.push("fim");
+        throw new Error("queda na medição");
+      },
+    });
+    await expect(
+      handlers.freeForm(context, { text: SECRET, usage: [{ model: "x" } as AiUsageRecord] }),
+    ).rejects.toBe(outage);
+    expect(measurementSteps).toEqual(["início", "fim"]);
+    expect(calls.interpret).toBe(1);
+    expect(calls.usage).toEqual([
+      {
+        tenantId: TENANT,
+        inboundMessageId: "in-1",
+        usage: [{ model: "x" }, { model: "m" }],
+      },
+    ]);
+    expect(calls.refusals).toBe(0);
+    expect(calls.records).toEqual([]);
+    expect(calls.registers).toEqual([]);
+    expect(calls.replies).toEqual([]);
+    expect(calls.charges).toBe(0);
+  });
+
+  it("B4 leituras IA · busca de pergunta em ask() (lançamento síncrono): aguarda a medição e preserva o erro original", async () => {
+    const outage = new Error("queda síncrona na leitura de pergunta aberta");
+    const measurementSteps: string[] = [];
+    const { handlers, context, calls } = setup({
+      interpreted: Promise.resolve(ok({ kind: "ask" as const, question: "De qual período?" })),
+      // Sem async de propósito: lança antes de devolver a promessa.
+      findOpenPendingQuestion: () => {
+        throw outage;
+      },
+      recordAiUsage: async () => {
+        measurementSteps.push("início");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        measurementSteps.push("fim");
+      },
+    });
+    await expect(
+      handlers.freeForm(context, { text: SECRET, usage: [{ model: "x" } as AiUsageRecord] }),
+    ).rejects.toBe(outage);
+    expect(measurementSteps).toEqual(["início", "fim"]);
+    expect(calls.interpret).toBe(1);
+    expect(calls.usage).toEqual([
+      {
+        tenantId: TENANT,
+        inboundMessageId: "in-1",
+        usage: [{ model: "x" }, { model: "m" }],
+      },
+    ]);
+    expect(calls.refusals).toBe(0);
+    expect(calls.records).toEqual([]);
+    expect(calls.registers).toEqual([]);
+    expect(calls.replies).toEqual([]);
+    expect(calls.charges).toBe(0);
+  });
+
+  it("B4 leituras IA · contagem preliminar de ocupação (promessa rejeitada com falha secundária na medição): mede só a extração sem chamar interpretador", async () => {
+    const outage = new Error("queda na contagem preliminar de ocupação");
+    const measurementSteps: string[] = [];
+    const { handlers, context, calls } = setup({
+      countOccupied: async () => {
+        throw outage;
+      },
+      recordAiUsage: async () => {
+        measurementSteps.push("início");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        measurementSteps.push("fim");
+        throw new Error("queda na medição");
+      },
+    });
+    await expect(
+      handlers.freeForm(context, { text: SECRET, usage: [{ model: "x" } as AiUsageRecord] }),
+    ).rejects.toBe(outage);
+    expect(measurementSteps).toEqual(["início", "fim"]);
+    expect(calls.interpret).toBe(0);
+    expect(calls.usage).toEqual([
+      {
+        tenantId: TENANT,
+        inboundMessageId: "in-1",
+        usage: [{ model: "x" }],
+      },
+    ]);
+    expect(calls.refusals).toBe(0);
+    expect(calls.records).toEqual([]);
+    expect(calls.registers).toEqual([]);
+    expect(calls.replies).toEqual([]);
+    expect(calls.charges).toBe(0);
+  });
+
+  it("B4 leituras IA · contagem preliminar de ocupação (lançamento síncrono): aguarda a medição e preserva o erro original", async () => {
+    const outage = new Error("queda síncrona na contagem preliminar de ocupação");
+    const measurementSteps: string[] = [];
+    const { handlers, context, calls } = setup({
+      // Sem async de propósito: lança antes de devolver a promessa.
+      countOccupied: () => {
+        throw outage;
+      },
+      recordAiUsage: async () => {
+        measurementSteps.push("início");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        measurementSteps.push("fim");
+      },
+    });
+    await expect(
+      handlers.freeForm(context, { text: SECRET, usage: [{ model: "x" } as AiUsageRecord] }),
+    ).rejects.toBe(outage);
+    expect(measurementSteps).toEqual(["início", "fim"]);
+    expect(calls.interpret).toBe(0);
+    expect(calls.usage).toEqual([
+      {
+        tenantId: TENANT,
+        inboundMessageId: "in-1",
+        usage: [{ model: "x" }],
+      },
+    ]);
+    expect(calls.refusals).toBe(0);
+    expect(calls.records).toEqual([]);
+    expect(calls.registers).toEqual([]);
+    expect(calls.replies).toEqual([]);
+    expect(calls.charges).toBe(0);
+  });
+
+  it("B4 leituras IA · contagem preliminar de ocupação (controle sem uso pendente): não fabrica registro quando a leitura falha", async () => {
+    const outage = new Error("queda na contagem preliminar sem uso");
+    const { handlers, context, calls } = setup({
+      countOccupied: async () => {
+        throw outage;
+      },
+    });
+    await expect(handlers.freeForm(context, { text: SECRET, usage: [] })).rejects.toBe(outage);
+    expect(calls.interpret).toBe(0);
+    expect(calls.usage).toEqual([]);
+    expect(calls.refusals).toBe(0);
+    expect(calls.records).toEqual([]);
+    expect(calls.registers).toEqual([]);
+    expect(calls.replies).toEqual([]);
+    expect(calls.charges).toBe(0);
+  });
+
+  it("B4 leituras IA · relatório já entregue com uso fresco: mede só o uso novo uma vez e mantém cobrança idempotente", async () => {
+    const { handlers, context, calls } = setup({ hasReport: true });
+    await handlers.freeForm(context, { text: SECRET, usage: [{ model: "x" } as AiUsageRecord] });
+    expect(calls.interpret).toBe(0);
+    expect(calls.usage).toEqual([
+      {
+        tenantId: TENANT,
+        inboundMessageId: "in-1",
+        usage: [{ model: "x" }],
+      },
+    ]);
+    expect(calls.charges).toBe(1);
+    expect(calls.refusals).toBe(0);
+    expect(calls.records).toEqual([]);
+    expect(calls.registers).toEqual([]);
+    expect(calls.replies).toEqual([]);
+    expect(calls.steps.indexOf("store.recordAiUsage")).toBeLessThan(
+      calls.steps.indexOf("queries.charge"),
+    );
+  });
+
+  it("B4 leituras IA · relatório já entregue (controle reexecução sem uso): cobra sem fabricar uso", async () => {
+    const { handlers, context, calls } = setup({ hasReport: true });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    expect(calls.interpret).toBe(0);
+    expect(calls.usage).toEqual([]);
+    expect(calls.charges).toBe(1);
+    expect(calls.refusals).toBe(0);
+    expect(calls.records).toEqual([]);
+    expect(calls.registers).toEqual([]);
+    expect(calls.replies).toEqual([]);
+  });
+
+  it("B4 leituras IA · relatório já entregue com uso fresco e falha na cobrança: mede uma vez e preserva o erro", async () => {
+    const chargeError = new Error("queda na cobrança idempotente");
+    const { handlers, context, calls } = setup({
+      hasReport: true,
+      charge: async () => {
+        throw chargeError;
+      },
+    });
+    await expect(
+      handlers.freeForm(context, { text: SECRET, usage: [{ model: "x" } as AiUsageRecord] }),
+    ).rejects.toBe(chargeError);
+    expect(calls.interpret).toBe(0);
+    expect(calls.usage).toEqual([
+      {
+        tenantId: TENANT,
+        inboundMessageId: "in-1",
+        usage: [{ model: "x" }],
+      },
+    ]);
+    expect(calls.charges).toBe(1);
+    expect(calls.refusals).toBe(0);
+    expect(calls.records).toEqual([]);
+    expect(calls.registers).toEqual([]);
+    expect(calls.replies).toEqual([]);
+  });
+
+  it("B4 leituras IA · controle de separação em ask(): lista de escolha aberta mantém follow_up sem fechar a lista", async () => {
+    const { handlers, context, calls } = setup({
+      interpreted: Promise.resolve(ok({ kind: "ask" as const, question: "De qual período?" })),
+      findOpenPendingQuestion: async () => ({
+        id: "p-choice",
+        kind: "choice",
+        inboundMessageId: "in-0",
+        draft: { target: "unit", options: [] },
+        question: "Escolha uma unidade",
+        expiresAt: new Date("2026-12-11T15:00:00Z"),
+        delivered: true,
+      }),
+    });
+    await handlers.freeForm(context, { text: SECRET, usage: [{ model: "x" } as AiUsageRecord] });
+    expect(calls.usage).toEqual([]);
+    expect(calls.registers).toEqual([
+      expect.objectContaining({
+        usage: [{ model: "x" }, { model: "m" }],
+        queryDelivery: { id: "id-new", outcome: "follow_up" },
+      }),
+    ]);
+    expect(calls.registers[0]).not.toHaveProperty("openPendingQuestion");
+    expect(calls.registers[0]).not.toHaveProperty("closePendingQuestion");
+    expect(calls.replies).toEqual([
+      {
+        text: "De qual período?\n\nA lista de escolha continua aberta.",
+        purpose: "notice",
+      },
+    ]);
+    expect(calls.records).toEqual([]);
+  });
+
+  it("R18 F2 IA negada: mede a extração já feita e termina sem interpretar nem responder", async () => {
+    const { handlers, context, calls } = setup({ aiAllowed: false });
+    await handlers.freeForm(context, { text: SECRET, usage: [{ model: "x" } as AiUsageRecord] });
+    expect(calls.interpret).toBe(0);
+    expect(calls.usage).toEqual([
+      { tenantId: TENANT, inboundMessageId: "in-1", usage: [{ model: "x" }] },
+    ]);
+    expect(calls.refusals).toBe(0);
+    expect(calls.replies).toEqual([]);
+    expect(calls.registers).toEqual([]);
+    expect(calls.records).toEqual([]);
+  });
+
+  it("R18 F2 a permissão é a última espera antes do interpretador", async () => {
+    const { handlers, context, calls } = setup();
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    // Tudo o que o tratador pode esperar passa por `steps`: nada cabe entre as duas.
+    const at = calls.steps.indexOf("ai.interpret");
+    expect(calls.steps.slice(at - 2, at)).toEqual(["quotaFor", "context.aiAllowed"]);
+  });
+
+  it("R18 I4 o interpretador recebe a permissão; negada na repetição, termina calado", async () => {
+    const { handlers, context, calls } = setup({
+      interpreted: Promise.resolve(err({ code: "ai_call_denied" as const })),
+    });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    expect(calls.interpret).toBe(1);
+    expect(calls.usage).toEqual([]);
+    expect(calls.refusals).toBe(0);
+    expect(calls.replies).toEqual([]);
+    expect(calls.registers).toEqual([]);
+  });
+
   it("atalho não chama o interpretador e responde report", async () => {
     const { handlers, context, calls } = setup();
     await handlers.shortcut(context, { period: "today", all: false });
@@ -240,7 +755,12 @@ describe("consultas do WhatsApp", () => {
         purpose: "notice",
       },
     ]);
-    expect(calls.usage).toHaveLength(1);
+    expect(calls.registers).toEqual([
+      expect.objectContaining({
+        usage: [{ model: "x" }],
+        queryDelivery: { id: "id-new", outcome: "quota" },
+      }),
+    ]);
     expect(calls.records).toHaveLength(0);
   });
 
@@ -260,6 +780,31 @@ describe("consultas do WhatsApp", () => {
     expect(calls.records).toHaveLength(1);
   });
 
+  it("R18 F5 a admissão recebe o relógio, não um limite lido antes da espera", async () => {
+    const { handlers, context, calls } = setup({ count: 9, quota: 10 });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    expect(calls.quotaFor).toEqual([TENANT]);
+    const [input] = calls.records as Parameters<WhatsappQueryStore["record"]>[0][];
+    expect(input?.clock.now()).toEqual(new Date("2026-12-10T15:00:00Z"));
+    expect(input).not.toHaveProperty("quota");
+    expect(input).not.toHaveProperty("since");
+  });
+
+  it("R18 F5 vaga tomada na espera: sai o aviso da cota, e a IA já usada é medida", async () => {
+    const { handlers, context, calls } = setup({ count: 9, quota: 10, admitted: false });
+    await handlers.freeForm(context, { text: SECRET, usage: [] });
+    expect(calls.interpret).toBe(1);
+    expect(calls.replies).toEqual([
+      { text: expect.stringContaining("acabaram"), purpose: "notice" },
+    ]);
+    expect(calls.registers).toEqual([
+      expect.objectContaining({
+        usage: [{ model: "m" }],
+        queryDelivery: { id: "id-new", outcome: "quota" },
+      }),
+    ]);
+  });
+
   it("cota própria maior que 300 deixa passar quem o padrão já recusaria", async () => {
     const { handlers, context, calls } = setup({ count: 300, quota: 1000 });
     await handlers.freeForm(context, { text: SECRET, usage: [] });
@@ -274,7 +819,12 @@ describe("consultas do WhatsApp", () => {
     expect(calls.replies).toEqual([{ text: NO_REPORT_ACCESS_TEXT, purpose: "notice" }]);
     expect(calls.records).toHaveLength(0);
     expect(calls.periodSums).toHaveLength(0);
-    expect(calls.usage).toHaveLength(1);
+    expect(calls.registers).toEqual([
+      expect.objectContaining({
+        usage: [{ model: "m" }],
+        queryDelivery: expect.objectContaining({ outcome: "denied" }),
+      }),
+    ]);
   });
 
   it("ask abre pergunta pendente e responde question, sem record", async () => {
@@ -289,7 +839,11 @@ describe("consultas do WhatsApp", () => {
       openPendingQuestion: { draft: unknown };
       usage: unknown[];
     };
-    expect(registered.openPendingQuestion.draft).toEqual({ kind: "query", originalText: SECRET });
+    expect(registered.openPendingQuestion.draft).toEqual({
+      kind: "query",
+      originalText: SECRET,
+      unitIds: [UNIT],
+    });
     expect(registered.usage).toHaveLength(1);
   });
 
@@ -325,15 +879,14 @@ describe("consultas do WhatsApp", () => {
       draft,
       question: "q",
       expiresAt: new Date(),
+      delivered: true,
     }) as const;
 
   it("resposta a pergunta de consulta fecha a pendente como answered", async () => {
     const { handlers, context, calls } = setup();
     const pending = pendingOf({ kind: "query", originalText: "quanto vendi?" });
     await handlers.freeForm(context, { text: SECRET, usage: [], pending });
-    expect(calls.registers[0]).toMatchObject({
-      closePendingQuestion: { id: "p1", status: "answered" },
-    });
+    expect(calls.records[0]).toMatchObject({ closePendingQuestionId: "p1" });
     expect(calls.replies[0]?.purpose).toBe("report");
   });
 
@@ -342,9 +895,10 @@ describe("consultas do WhatsApp", () => {
     const pending = pendingOf({ entries: [{ description: "carne" }], originalText: "carne" });
     await handlers.freeForm(context, { text: SECRET, usage: [], pending });
     expect(calls.registers).toHaveLength(0);
-    expect(calls.usage).toHaveLength(1);
     expect(calls.replies.map((r) => r.purpose)).toEqual(["report"]);
-    expect(calls.records).toHaveLength(1);
+    // O custo de IA vai na mesma gravação da cota; a pergunta do lançamento não é fechada.
+    expect(calls.records).toEqual([expect.objectContaining({ usage: [{ model: "m" }] })]);
+    expect(calls.records[0]).not.toHaveProperty("closePendingQuestionId");
   });
 
   it("consulta que precisa perguntar com pergunta de lançamento aberta não abre outra", async () => {
@@ -353,8 +907,15 @@ describe("consultas do WhatsApp", () => {
     });
     const pending = pendingOf({ entries: [{ description: "carne" }], originalText: "carne" });
     await handlers.freeForm(context, { text: SECRET, usage: [], pending });
-    expect(calls.registers).toHaveLength(0);
-    expect(calls.usage).toHaveLength(1);
+    expect(calls.registers).toEqual([
+      expect.objectContaining({
+        usage: [{ model: "m" }],
+        queryDelivery: { id: "id-new", outcome: "follow_up" },
+      }),
+    ]);
+    // A pergunta do lançamento não é fechada nem substituída.
+    expect(calls.registers[0]).not.toHaveProperty("closePendingQuestion");
+    expect(calls.registers[0]).not.toHaveProperty("openPendingQuestion");
     expect(calls.replies).toHaveLength(1);
     expect(calls.replies[0]?.purpose).toBe("notice");
     expect(calls.replies[0]?.text).toContain("De qual período?");
@@ -371,7 +932,11 @@ describe("consultas do WhatsApp", () => {
     expect(calls.replies[0]?.text).toContain(UNIT_NOT_FOUND_TEXT);
     expect(calls.replies[0]?.text).toContain("- Centro");
     const registered = calls.registers[0] as { openPendingQuestion: { draft: unknown } };
-    expect(registered.openPendingQuestion.draft).toEqual({ kind: "query", originalText: SECRET });
+    expect(registered.openPendingQuestion.draft).toEqual({
+      kind: "query",
+      originalText: SECRET,
+      unitIds: [UNIT],
+    });
     expect(calls.records).toHaveLength(0);
   });
 
@@ -465,7 +1030,13 @@ describe("consultas da E12b", () => {
     expect(text).toContain("Bebidas: R$ 300,00");
     expect(text).toContain("Sem categoria: R$ 10,00");
     expect(text.indexOf("Carnes")).toBeLessThan(text.indexOf("Bebidas"));
-    expect(calls.records).toEqual([expect.objectContaining({ queryKind: "by_category" })]);
+    expect(calls.records).toEqual([
+      expect.objectContaining({
+        delivery: expect.objectContaining({
+          query: expect.objectContaining({ query: "by_category" }),
+        }),
+      }),
+    ]);
   });
 
   it('chave fora do catálogo vira "Outra categoria"', async () => {
@@ -528,7 +1099,11 @@ describe("consultas da E12b", () => {
     expect(calls.records).toHaveLength(0);
     expect(calls.itemTotal).toHaveLength(0);
     const registered = calls.registers[0] as { openPendingQuestion: { draft: unknown } };
-    expect(registered.openPendingQuestion.draft).toEqual({ kind: "query", originalText: SECRET });
+    expect(registered.openPendingQuestion.draft).toEqual({
+      kind: "query",
+      originalText: SECRET,
+      unitIds: [UNIT],
+    });
   });
 
   it("item não encontrado lista os 5 mais usados sem sensível", async () => {
@@ -643,7 +1218,13 @@ describe("consultas da E12b", () => {
     expect(text.split("\n")).toHaveLength(7);
     expect(text).toContain("07/2026");
     expect(text).toContain("12/2026 (até 10/12)");
-    expect(calls.records).toEqual([expect.objectContaining({ queryKind: "evolution" })]);
+    expect(calls.records).toEqual([
+      expect.objectContaining({
+        delivery: expect.objectContaining({
+          query: expect.objectContaining({ query: "evolution" }),
+        }),
+      }),
+    ]);
   });
 
   it("evolução de período longo leva o link do dashboard", async () => {
@@ -710,7 +1291,13 @@ describe("consultas da E12b", () => {
       limit: 8,
     });
     expect(calls.replies[0]?.text).toContain("Preço de Filé Mignon");
-    expect(calls.records).toEqual([expect.objectContaining({ queryKind: "item_price" })]);
+    expect(calls.records).toEqual([
+      expect.objectContaining({
+        delivery: expect.objectContaining({
+          query: expect.objectContaining({ query: "item_price" }),
+        }),
+      }),
+    ]);
   });
 
   it("lançador sem permissão recebe recusa em by_supplier", async () => {
@@ -759,7 +1346,13 @@ describe("consultas da E12b", () => {
     expect(text).toContain(
       "https://app.test/lancamentos?from=2026-12-01&to=2026-12-10&type=expense&unitIds=unit-1&supplierId=s-1",
     );
-    expect(calls.records).toEqual([expect.objectContaining({ queryKind: "by_supplier" })]);
+    expect(calls.records).toEqual([
+      expect.objectContaining({
+        delivery: expect.objectContaining({
+          query: expect.objectContaining({ query: "by_supplier" }),
+        }),
+      }),
+    ]);
   });
 
   it("categoria citada fixa o tipo pelo kind e leva as subcategorias no link", async () => {
@@ -870,7 +1463,13 @@ describe("consultas da E12b: homônimos, links e sensível", () => {
     expect(calls.replies[0]?.purpose).toBe("report");
     expect(calls.itemTotal[0]).toMatchObject({ itemId: "c-rb", type: "revenue" });
     expect(calls.replies[0]?.text).toContain("Bebidas (Vendas, receita), 01/12 a 10/12, Centro:");
-    expect(calls.records).toEqual([expect.objectContaining({ queryKind: "by_category" })]);
+    expect(calls.records).toEqual([
+      expect.objectContaining({
+        delivery: expect.objectContaining({
+          query: expect.objectContaining({ query: "by_category" }),
+        }),
+      }),
+    ]);
   });
 
   it("fornecedores homônimos: o rótulo com o apelido resolve", async () => {

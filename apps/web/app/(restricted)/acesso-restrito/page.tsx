@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { RestrictedNotice } from "@/components/restricted-notice";
 import { RestrictedUnits } from "@/features/settings/restricted/restricted-units";
+import { OwnedSubscriptions } from "@/features/subscription/owned-subscriptions";
 import { requireRestrictedSession } from "@/lib/auth/session";
 
 export const metadata = { title: "Acesso restrito | Finanças para restaurantes" };
@@ -10,7 +11,12 @@ async function Notice() {
   return (
     <>
       <RestrictedNotice reason={me.reason} />
-      {me.reason === "owner_no_unit" && <RestrictedUnits />}
+      {me.reason === "owner_no_unit" && (
+        <>
+          <RestrictedUnits />
+          <OwnedSubscriptions />
+        </>
+      )}
     </>
   );
 }

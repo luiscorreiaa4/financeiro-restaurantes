@@ -486,6 +486,76 @@ test.describe("redirect() dentro de Suspense", () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+// Assinatura (F9): dono depois de D90, dono sem unidade e quem não é o dono
+// ---------------------------------------------------------------------------------------------
+const SUBSCRIPTION = "/configuracoes/assinatura";
+
+async function setSubscriptionSession(page: Page, persona: string, ctx?: string) {
+  await page.context().addCookies([
+    {
+      name: "better-auth.session_token",
+      value: `sessao-falsa-assinatura-${persona}-${randomUUID()}`,
+      url: BASE,
+    },
+    ...(ctx ? [{ name: "fr_ctx", value: ctx, url: BASE }] : []),
+  ]);
+}
+
+for (const route of ["/", "/login", "/acesso-restrito"]) {
+  test(`${route}: dono depois de D90 termina na assinatura (RF37.R6)`, async ({ page }) => {
+    await setSubscriptionSession(page, "d91-pronta", FULL_CTX);
+    await page.goto(route);
+    await expectStableUrl(page, `${BASE}${SUBSCRIPTION}`);
+    await expect(page.getByRole("heading", { level: 1, name: "Assinatura" })).toBeVisible();
+  });
+}
+
+for (const route of [
+  "/dashboard",
+  "/lancamentos/novo",
+  "/importacoes",
+  "/configuracoes/unidades",
+]) {
+  test(`${route}: depois de D90 a leitura comum acabou`, async ({ page }) => {
+    await setSubscriptionSession(page, "d91-pronta", FULL_CTX);
+    await page.goto(route);
+    await expect(
+      page.getByRole("heading", { name: "Você não tem acesso a esta página" }),
+    ).toBeVisible();
+  });
+}
+
+test("em D30 o dono ainda começa no dashboard", async ({ page }) => {
+  await setSubscriptionSession(page, "cancelada", FULL_CTX);
+  await page.goto("/");
+  await expectStableUrl(page, `${BASE}/dashboard`);
+});
+
+test(`${SUBSCRIPTION}: dono sem unidade vai a /acesso-restrito, com as empresas dele`, async ({
+  page,
+}) => {
+  await setSubscriptionSession(page, "sem-unidade");
+  await page.goto(SUBSCRIPTION);
+  await expectStableUrl(page, /\/acesso-restrito$/);
+  await expect(
+    page.getByRole("heading", { name: "Sua empresa não tem unidade ativa." }),
+  ).toBeVisible();
+  for (const name of ["Orion Alimentos", "Cedro Cozinha"])
+    await expect(page.getByRole("button", { name: `Abrir assinatura de ${name}` })).toBeVisible();
+});
+
+test("/acesso-restrito: sem empresa elegível o bloco de assinaturas não existe", async ({
+  page,
+}) => {
+  await setSession(page, "restricted");
+  const listed = page.waitForResponse((r) => r.url().endsWith("/api/restricted/owned"));
+  await page.goto("/acesso-restrito");
+  expect(await (await listed).json()).toEqual({ items: [] });
+  await expect(page.getByRole("link", { name: "Criar outra empresa" })).toBeVisible();
+  await expect(page.getByText("Suas empresas sem unidade ativa")).toHaveCount(0);
+});
+
+// ---------------------------------------------------------------------------------------------
 // Cadeias
 // ---------------------------------------------------------------------------------------------
 test("sessão que vira restrita no meio do caminho: 401 -> /login -> destino -> /acesso-restrito, sem laço", async ({

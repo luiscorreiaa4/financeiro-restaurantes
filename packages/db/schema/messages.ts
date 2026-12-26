@@ -1,6 +1,7 @@
 import { OUTBOUND_PURPOSES, WHATSAPP_QUERY_KINDS } from "@app/core";
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   foreignKey,
   index,
   integer,
@@ -23,7 +24,7 @@ import {
   primaryId,
   tenantIsolation,
 } from "./_shared";
-import { tenantId, tenants, users } from "./tenants";
+import { memberships, tenantId, tenants, users } from "./tenants";
 
 /** Como o opt-in foi obtido. Por ora só a primeira mensagem de um número cadastrado. */
 export const OPT_IN_SOURCES = ["first_message"] as const;
@@ -58,11 +59,24 @@ export const inboundMessages = pgTable(
     status: text("status").notNull().default("received"),
     error: text("error"),
     receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    routedMembershipId: uuid("routed_membership_id"),
+    writeBlocked: boolean("write_blocked").notNull().default(false),
+    /** O DEFAULT compartilha a visão do INSERT que identifica o titular. Um gatilho
+     * VOLATILE poderia enxergar um commit posterior. Nulo em mensagens pré-F9. */
+    arrivalSnapshot: text("arrival_snapshot").default(sql`pg_current_snapshot()::text`),
+    /** Evidência histórica do titular único na chegada. Sem FK para não travar o webhook
+     * em troca de telefone. Recusa atribuição sem prova ou com titular divergente (RF11). */
+    arrivalUserId: uuid("arrival_user_id"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     // Alvo das chaves estrangeiras compostas de `entries`.
     unique("inbound_messages_tenant_id_id_unique").on(t.tenantId, t.id),
+    foreignKey({
+      name: "inbound_routed_membership_fk",
+      columns: [t.tenantId, t.routedMembershipId],
+      foreignColumns: [memberships.tenantId, memberships.id],
+    }),
     index("inbound_messages_tenant_received_idx").on(t.tenantId, t.receivedAt),
     index("inbound_messages_status_idx").on(t.status),
     oneOf("inbound_messages_type_check", "type", INBOUND_TYPES),
@@ -160,6 +174,8 @@ export const outboundMessages = pgTable(
     }),
     index("outbound_messages_tenant_created_idx").on(t.tenantId, t.createdAt),
     index("outbound_messages_to_created_idx").on(t.toWaId, t.createdAt),
+    // Encerramento (RF37.R6): sem ele, apagar cada mensagem recebida varre as respostas de todos.
+    index("outbound_messages_inbound_idx").on(t.inboundMessageId),
     oneOf("outbound_messages_purpose_check", "purpose", OUTBOUND_PURPOSES),
     // Envio idempotente (RF16.Obs1): uma confirmação, uma pergunta e um relatório por mensagem de origem.
     uniqueIndex("outbound_messages_once_per_inbound_idx")

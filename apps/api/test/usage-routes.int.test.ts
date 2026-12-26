@@ -1,14 +1,14 @@
 import { queryQuotaSchema } from "@app/core/contracts";
 import { uuidv7 } from "@app/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type AuthHarness, startAuthHarness } from "./support/auth-harness";
+import { type AuthHarness, seedTrial, startAuthHarness } from "./support/auth-harness";
 import { PERSONAS, type Persona } from "./support/route-matrix";
 
 /**
  * Cota de consultas pelo WhatsApp que o dono vê (RF21.R3, RF21.Obs1, desenho F10 C17):
  * `GET /api/usage/queries`. Só o dono (`usage:view`); a cota efetiva é a mesma do canal
- * (sobreposição da empresa ou 300) e o mês é o de `America/Sao_Paulo`, contado pela mesma consulta
- * que o canal usa para recusar.
+ * (sobreposição da empresa ou 300) e o mês é o de `America/Sao_Paulo`, só com o que foi
+ * cobrado (a reserva do canal não aparece).
  */
 const PASSWORD = "senhaForte1";
 const CTX = "__Secure-fr_ctx";
@@ -37,6 +37,7 @@ async function addTenant(name: string, status = "active") {
     name,
     status,
   ]);
+  await seedTrial(h.db, tenantId);
   const unitId = uuidv7();
   await admin(
     "insert into units (id, tenant_id, name, city, uf) values ($1, $2, 'Matriz', 'Maceió', 'AL')",
@@ -331,6 +332,19 @@ describe("GET /api/usage/queries", () => {
     expect((await quotaOf(company.owner)).used).toBe(0);
     await seedQueries(company.tenantId, company.owner.userId, 3, "2026-11-01T03:30:00Z");
     expect((await quotaOf(company.owner)).used).toBe(3);
+  });
+
+  it("R18 L3 o primeiro instante do mês conta; o último do anterior e o primeiro do seguinte, não", async () => {
+    const company = await freshCompany();
+    for (const [at, used] of [
+      ["2026-11-01T02:59:59.999Z", 0],
+      ["2026-11-01T03:00:00.000Z", 1],
+      ["2026-12-01T02:59:59.999Z", 2],
+      ["2026-12-01T03:00:00.000Z", 2],
+    ] as const) {
+      await seedQueries(company.tenantId, company.owner.userId, 1, at);
+      expect((await quotaOf(company.owner)).used, at).toBe(used);
+    }
   });
 
   it("a virada do mês zera a contagem (30/11 às 22h em São Paulo e depois 01/12 à 00h30)", async () => {

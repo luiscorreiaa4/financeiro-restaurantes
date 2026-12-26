@@ -1,3 +1,4 @@
+import { finished } from "node:stream";
 import { type Clock, can, type ExportFileStore, entryScopeFor, type JobQueue } from "@app/core";
 import {
   EXPORT_MAX_PENDING,
@@ -9,9 +10,11 @@ import {
   exportListResponseSchema,
 } from "@app/core/contracts";
 import {
+  AccountAccessError,
   EXPORTS_CLIENT_REQUEST_UNIQUE,
   type ExportRecord,
   exportsRepo,
+  type FileGate,
   isExportAvailable,
   isUniqueViolation,
   type Transaction,
@@ -44,11 +47,43 @@ export interface ExportLinkSignerPort {
 export type ExportsRoutesDeps = PanelDeps & {
   readonly clock: Clock;
   readonly store: ExportFileStore;
+  /** Dreno do encerramento (RF37.R6): o download segura a conta aberta até a resposta terminar. */
+  readonly gate: Pick<FileGate, "enter">;
   readonly queue: JobQueue;
   readonly linkSigner: ExportLinkSignerPort;
   /** UUID v7 do pedido. */
   readonly newId: () => string;
 };
+
+/**
+ * Admissão de um download no dreno do encerramento (RF37.R6): segura a conta aberta até a resposta
+ * terminar ou o cliente desconectar. Falso se a conta já encerrou: não leia nem sirva nada. Chame
+ * depois de autorizar e antes de ler o arquivo. A C3 usa a mesma função nas partes do pacote.
+ */
+export async function admitDownload(
+  gate: Pick<FileGate, "enter">,
+  tenantId: string,
+  reply: FastifyReply,
+): Promise<boolean> {
+  const operation = await gate.enter(tenantId).catch((error: unknown) => {
+    if (error instanceof AccountAccessError && error.reason === "closed") return null;
+    throw error;
+  });
+  if (operation === null) return false;
+  // A proteção pode ter caído antes de haver ouvinte, e o sinal já disparado não avisa de novo.
+  if (operation.signal.aborted) {
+    await operation.release();
+    throw new Error("file_gate_lost");
+  }
+  // Sem a proteção, o fechamento pode ter passado: a resposta não continua.
+  const interrupt = () => reply.raw.destroy();
+  operation.signal.addEventListener("abort", interrupt, { once: true });
+  finished(reply.raw, () => {
+    operation.signal.removeEventListener("abort", interrupt);
+    void operation.release();
+  });
+  return true;
+}
 
 const DAY_MS = 86_400_000;
 const idSchema = z.uuid();
@@ -300,6 +335,9 @@ export const exportsRoutes: FastifyPluginAsync<{ deps: ExportsRoutesDeps }> = as
     // Nenhum byte antes de refazer a autorização (A.8-2, RF06.R3, RF29.R2).
     if (!(await canDeliverExport(deps.access, record))) {
       return reply.code(403).send({ code: "forbidden" });
+    }
+    if (!(await admitDownload(deps.gate, panel.tenantId, reply))) {
+      return reply.code(410).send({ code: "export_expired" });
     }
     const bytes = await deps.store.get(record.fileKey);
     if (bytes === null) return reply.code(410).send({ code: "export_expired" });

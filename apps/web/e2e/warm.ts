@@ -13,6 +13,7 @@ const ROUTES = [
   "/importacoes",
   "/importacoes/nova",
   "/configuracoes",
+  "/configuracoes/assinatura",
   "/configuracoes/formas-de-pagamento",
   "/configuracoes/canais-de-venda",
   "/configuracoes/unidades",

@@ -53,6 +53,20 @@ export type SenderResolution =
     };
 
 /**
+ * O vínculo vale no canal? Desativado não (RF05.R8); o contador entra só pelo painel (DD-03) e o
+ * canal o trata como número desconhecido (DE-26). Mesma regra para hoje e para o histórico.
+ */
+export function canUseChannel(
+  membership: Pick<SenderMembership, "status" | "deactivatedAt" | "role">,
+): boolean {
+  return (
+    membership.status !== "deactivated" &&
+    membership.deactivatedAt === null &&
+    membership.role !== "accountant"
+  );
+}
+
+/**
  * Escolhe o vínculo da mensagem entre os que o telefone tem. Vínculos desativados não contam:
  * quem só tem desativados é tratado como desconhecido, para não revelar que o cadastro existe.
  * O mesmo vale para o vínculo de contador, que não usa o WhatsApp (DD-03, DE-26).
@@ -62,16 +76,10 @@ export type SenderResolution =
  */
 export function resolveSender(
   memberships: readonly SenderMembership[],
-  options: { readonly text?: string | null } = {},
+  options: { readonly text?: string | null; readonly includeSingleTenant?: boolean } = {},
 ): SenderResolution {
   const active = memberships
-    .filter(
-      (membership) =>
-        membership.status !== "deactivated" &&
-        membership.deactivatedAt === null &&
-        // O contador entra só pelo painel (DD-03); o canal o trata como número desconhecido (DE-26).
-        membership.role !== "accountant",
-    )
+    .filter(canUseChannel)
     .toSorted(
       (a, b) =>
         (b.preferredAt?.getTime() ?? Number.NEGATIVE_INFINITY) -
@@ -83,7 +91,9 @@ export function resolveSender(
   if (first === undefined) return { kind: "unknown" };
   const tenantCount = new Set(active.map((membership) => membership.tenantId)).size;
   const cited =
-    tenantCount > 1 && options.text ? matchCitedPlace(options.text, active, first) : null;
+    (tenantCount > 1 || options.includeSingleTenant) && options.text
+      ? matchCitedPlace(options.text, active, first)
+      : null;
   const sender = cited?.membership ?? first;
   const citedUnitId =
     cited?.unitId != null && accessibleUnitIds(sender).includes(cited.unitId) ? cited.unitId : null;
@@ -119,4 +129,32 @@ export function senderToActor(sender: SenderMembership): Actor {
     units: sender.allUnits ? "all" : sender.unitIds,
     panelAccess: sender.panelAccess,
   };
+}
+
+/**
+ * O que a pessoa pode ver, num texto comparável: serve para guardar o recorte com que algo foi
+ * preparado e conferi-lo numa execução posterior. Só ids e enums. As unidades de acesso inativas
+ * contam: consultas e avisos ainda mostram o que é delas.
+ */
+export function readScopeKey(sender: SenderMembership): string {
+  const inactive = new Set(
+    sender.tenantUnits.filter((unit) => unit.status !== "active").map((unit) => unit.id),
+  );
+  const accessible = [...accessibleUnitIds(sender)].sort();
+  return JSON.stringify([
+    sender.membershipId,
+    sender.userId,
+    sender.tenantId,
+    sender.role,
+    sender.panelAccess,
+    sender.allUnits,
+    [...sender.permissions].sort(),
+    accessible.filter((id) => !inactive.has(id)),
+    accessible.filter((id) => inactive.has(id)),
+  ]);
+}
+
+/** O que a pessoa pode ver não mudou entre os dois retratos do vínculo. */
+export function sameReadScope(before: SenderMembership, after: SenderMembership): boolean {
+  return readScopeKey(before) === readScopeKey(after);
 }

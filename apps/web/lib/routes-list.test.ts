@@ -25,4 +25,8 @@ describe("lista de rotas do E2E (A6)", () => {
     const onDisk = pagesUnder(APP_DIR).map(routeOf).sort();
     expect([...APP_ROUTES].sort()).toEqual(onDisk);
   });
+
+  it("inclui /configuracoes/assinatura", () => {
+    expect(APP_ROUTES).toContain("/configuracoes/assinatura");
+  });
 });

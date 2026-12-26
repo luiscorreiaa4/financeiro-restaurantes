@@ -1,6 +1,8 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
-import type { ExportFileStore } from "@app/core";
+import type { ExportFileStore, TenantFileArea } from "@app/core";
+import { type FileGate, storeInGate } from "@app/db";
+import { localTenantArea, memoryTenantArea } from "../media/local-media-store";
 
 export type ExportFileExt = "xlsx" | "csv" | "zip";
 
@@ -11,7 +13,8 @@ export function exportFileKey(tenantId: string, exportId: string, ext: ExportFil
 // Chave estrita: validada antes de qualquer acesso a disco (sem `..`, barra invertida, `%`, nulo).
 const KEY_PATTERN = /^exports\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(xlsx|csv|zip)$/;
 
-export function createInMemoryExportStore(): ExportFileStore & { keys(): string[] } {
+export function createInMemoryExportStore(): ExportFileStore &
+  TenantFileArea & { keys(): string[] } {
   const files = new Map<string, Uint8Array>();
   return {
     async put(key, bytes) {
@@ -24,11 +27,15 @@ export function createInMemoryExportStore(): ExportFileStore & { keys(): string[
       files.delete(key);
     },
     keys: () => [...files.keys()],
+    ...memoryTenantArea(files, "exports/"),
   };
 }
 
 /** Em disco, só para desenvolvimento (o S3 vem na E10). Recusa `NODE_ENV=production`. */
-export function createLocalExportStore(dir: string, nodeEnv: string): ExportFileStore {
+export function createLocalExportStore(
+  dir: string,
+  nodeEnv: string,
+): ExportFileStore & TenantFileArea {
   if (nodeEnv === "production") {
     throw new Error("O store local de exportações é só para desenvolvimento");
   }
@@ -57,5 +64,24 @@ export function createLocalExportStore(dir: string, nodeEnv: string): ExportFile
     async delete(key) {
       await rm(pathFor(key), { force: true });
     },
+    ...localTenantArea(root, "exports/"),
+  };
+}
+
+/** Toda gravação de exportação passa pelo dreno do encerramento (RF37.R6). */
+export function createGatedExportStore<S extends ExportFileStore>(
+  store: S,
+  gate: Pick<FileGate, "enter">,
+): S {
+  return {
+    ...store,
+    put: (key, bytes) =>
+      storeInGate(
+        gate,
+        // `exports/<tenant>/<arquivo>`; chave fora do formato o próprio armazenamento recusa.
+        key.split("/")[1] ?? "",
+        () => store.put(key, bytes),
+        () => store.delete(key),
+      ),
   };
 }

@@ -1,12 +1,6 @@
-import { type Clock, monthStartInstant } from "@app/core";
+import { type Clock, type InstantRange, quotaMonthAt } from "@app/core";
 
-/** Mês de negócio da cota de consultas (RF21.R3): sempre o de São Paulo, qualquer unidade. */
-export const QUOTA_TIME_ZONE = "America/Sao_Paulo";
-
-/**
- * Início do mês da cota, como instante. É a única definição: o canal (recusa ao esgotar) e a cota
- * que o dono vê no painel contam `whatsapp_queries` a partir dele.
- */
-export function quotaMonthStart(clock: Clock): Date {
-  return monthStartInstant(clock.today(QUOTA_TIME_ZONE));
+/** Mês corrente da cota de consultas (RF21.R3), com uma leitura só do relógio. */
+export function currentQuotaMonth(clock: Pick<Clock, "now">): InstantRange {
+  return quotaMonthAt(clock.now());
 }

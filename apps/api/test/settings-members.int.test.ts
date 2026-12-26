@@ -2,7 +2,12 @@ import { resolveSender } from "@app/core";
 import { memberCreatedSchema, memberSettingsSchema } from "@app/core/contracts";
 import { createDatabase, createSenderDirectory, uuidv7 } from "@app/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type AuthHarness, PRODUCT_PHONE, startAuthHarness } from "./support/auth-harness";
+import {
+  type AuthHarness,
+  PRODUCT_PHONE,
+  seedTrial,
+  startAuthHarness,
+} from "./support/auth-harness";
 import { MEMBERS_ROUTE_MATRIX, PERSONAS, type Persona } from "./support/route-matrix";
 
 const PASSWORD = "senhaForte1";
@@ -41,6 +46,7 @@ async function addTenant(name: string, unitNames: string[], status = "active") {
     name,
     status,
   ]);
+  await seedTrial(h.db, tenantId);
   const unitIds: string[] = [];
   for (const unitName of unitNames) {
     const id = uuidv7();
@@ -793,6 +799,10 @@ describe("alterar colaborador (RF05, Alteração)", () => {
         { role: "manager", unitIds: [unit1] },
         `${tenantA}.${unit1}`,
       );
+      await admin(
+        "delete from subscription_routing where membership_id in (select id from memberships where user_id=$1 and tenant_id<>$2)",
+        [target.userId, tenantA],
+      );
       await admin("delete from memberships where user_id = $1 and tenant_id <> $2", [
         target.userId,
         tenantA,
@@ -885,47 +895,71 @@ describe("alterar colaborador (RF05, Alteração)", () => {
     expect((await call(manager, "GET", "/api/settings/units")).statusCode).toBe(401);
   });
 
-  it("rebaixar com troca de celular que falha no contato (23505) ainda encerra a sessão", async () => {
-    const manager = await member(
-      tenantA,
-      { role: "manager", unitIds: [unit1] },
-      `${tenantA}.${unit1}`,
-    );
-    // O vínculo padrão do harness (desativado, noutra empresa) contaria como vínculo alheio.
-    await admin("delete from memberships where user_id = $1 and tenant_id <> $2", [
-      manager.userId,
-      tenantA,
-    ]);
-    // Provoca a violação de unicidade só na gravação do contato, depois do pré-plano e do vínculo.
-    await admin(`create or replace function fail_contact_update() returns trigger as $fn$
+  it.each([
+    ["users_phone_e164_unique", 422, { code: "phone_in_use", field: "phone", reason: "in_use" }],
+    ["users_email_unique", 422, { code: "contact_conflict", field: "email", reason: "conflict" }],
+    ["users_pkey", 500, { code: "internal" }],
+  ] as const)(
+    "23505 em %s desfaz contato e rebaixamento e preserva a sessão",
+    async (constraint, status, issue) => {
+      const manager = await member(
+        tenantA,
+        { role: "manager", unitIds: [unit1] },
+        `${tenantA}.${unit1}`,
+      );
+      // O vínculo padrão do harness (desativado, noutra empresa) contaria como vínculo alheio.
+      await admin(
+        "delete from subscription_routing where membership_id in (select id from memberships where user_id=$1 and tenant_id<>$2)",
+        [manager.userId, tenantA],
+      );
+      await admin("delete from memberships where user_id = $1 and tenant_id <> $2", [
+        manager.userId,
+        tenantA,
+      ]);
+      const contact = () => row("select phone_e164,email from users where id=$1", [manager.userId]);
+      const before = await contact();
+      // Provoca a violação de unicidade só na gravação do contato, depois do pré-plano e do vínculo.
+      await admin(`create or replace function fail_contact_update() returns trigger as $fn$
       begin
         if new.id = '${manager.userId}'::uuid and new.phone_e164 is distinct from old.phone_e164 then
-          raise unique_violation using constraint = 'users_phone_e164_key';
+          raise unique_violation using constraint = '${constraint}';
         end if;
         return new;
       end $fn$ language plpgsql`);
-    await admin(
-      "create trigger fail_contact_update before update on users for each row execute function fail_contact_update()",
-    );
-    try {
-      const response = await call(
-        who.owner,
-        "PATCH",
-        `/api/settings/members/${manager.membershipId}`,
-        { body: { role: "staff", phone: nextPhone(), confirmPhoneChange: true } },
+      await admin(
+        "create trigger fail_contact_update before update on users for each row execute function fail_contact_update()",
       );
-      expect(response.statusCode, response.body).toBe(422);
-      expect(response.json()).toEqual({ code: "phone_in_use", field: "phone", reason: "in_use" });
-      // O vínculo já mudou e o contato não: a sessão tem de cair do mesmo jeito.
-      expect(
-        await row("select role from memberships where id = $1", [manager.membershipId]),
-      ).toEqual([{ role: "staff" }]);
-      expect((await call(manager, "GET", "/api/settings/units")).statusCode).toBe(401);
-    } finally {
-      await admin("drop trigger fail_contact_update on users");
-      await admin("drop function fail_contact_update()");
-    }
-  });
+      try {
+        const response = await call(
+          who.owner,
+          "PATCH",
+          `/api/settings/members/${manager.membershipId}`,
+          {
+            body: {
+              role: "staff",
+              phone: nextPhone(),
+              email: `${uuidv7()}@orion.com`,
+              confirmPhoneChange: true,
+            },
+          },
+        );
+        expect(response.statusCode, response.body).toBe(status);
+        expect(response.json()).toEqual(issue);
+        expect(await contact()).toEqual(before);
+        expect(
+          await row("select id from audit_log where target=$1", [manager.membershipId]),
+        ).toEqual([]);
+        // Sem redução confirmada, a sessão e o papel anteriores continuam válidos.
+        expect(
+          await row("select role from memberships where id = $1", [manager.membershipId]),
+        ).toEqual([{ role: "manager" }]);
+        expect((await call(manager, "GET", "/api/settings/units")).statusCode).toBe(200);
+      } finally {
+        await admin("drop trigger fail_contact_update on users");
+        await admin("drop function fail_contact_update()");
+      }
+    },
+  );
 
   it("retirar uma unidade encerra a sessão", async () => {
     const manager = await member(

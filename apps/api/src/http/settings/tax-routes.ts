@@ -4,7 +4,7 @@ import {
   taxSettingsResponseSchema,
   taxSettingsUpdateSchema,
 } from "@app/core/contracts";
-import { type TaxRepo, withTenant } from "@app/db";
+import { createTaxRepo, type TaxRepo, withTenant } from "@app/db";
 import type { FastifyError, FastifyPluginAsync, FastifyRequest } from "fastify";
 import {
   decoratePanelRequest,
@@ -13,6 +13,8 @@ import {
   requirePermission,
   requireTenantRoute,
   requireWritable,
+  sendAccountDenial,
+  withPanelWrite,
 } from "../panel/panel-context";
 
 export type TaxRoutesDeps = PanelDeps & {
@@ -43,6 +45,7 @@ export const taxRoutes: FastifyPluginAsync<{ deps: TaxRoutesDeps }> = async (app
   if (!app.hasRequestDecorator("session")) app.decorateRequest("session", null);
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (sendAccountDenial(error, reply)) return reply;
     const status =
       error.statusCode !== undefined && error.statusCode < 500 ? error.statusCode : 500;
     if (status >= 500) {
@@ -117,13 +120,15 @@ export const taxRoutes: FastifyPluginAsync<{ deps: TaxRoutesDeps }> = async (app
 
     // A leitura termina antes de `saveSettings`, que abre a própria transação e grava a auditoria.
     const historyComplete = await historyCompleteFor(tenantId, validFrom.slice(0, 7));
-    const saved = await deps.taxRepo.saveSettings(tenantId, userId, {
-      validFrom,
-      enabled,
-      regime,
-      params,
-      historyComplete,
-    });
+    const saved = await withPanelWrite(request, deps, (tx) =>
+      createTaxRepo(tx).saveSettings(tenantId, userId, {
+        validFrom,
+        enabled,
+        regime,
+        params,
+        historyComplete,
+      }),
+    );
     if (!saved.ok) {
       if (saved.error.code !== "TaxSettingsInvalid") {
         throw new Error(`erro de domínio inesperado no imposto: ${saved.error.code}`);

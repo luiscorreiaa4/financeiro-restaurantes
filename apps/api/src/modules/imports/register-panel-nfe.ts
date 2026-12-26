@@ -7,8 +7,15 @@ import {
   type ImportViewer,
   type ItemCategorizer,
   type MediaStore,
+  type PanelWriteProof,
 } from "@app/core";
-import { type Database, entryReader, withTenant } from "@app/db";
+import {
+  AccountAccessError,
+  type Database,
+  entryReader,
+  PanelSessionExpired,
+  withTenant,
+} from "@app/db";
 import { type RegisterNfeError, registerNfeXml } from "../fiscal/register-nfe-xml";
 
 export interface PanelNfeDeps {
@@ -29,19 +36,22 @@ export type PanelNfeOutcome =
 
 /**
  * Registra o XML de um lote `nfe_xml` em `importing` e o conclui (DD-48): sem fila e sem prévia.
- * Gravar e concluir são duas transações, por isso a função é repetível: lote que já tem lançamento
- * é só concluído, nunca marcado como falha. Erro inesperado deixa o lote em `importing` para a
- * repetição da mesma chave terminar.
+ * Distingue recuperação de lote que já tem lançamento gravado (caminho técnico comprovado,
+ * inclusive após bloqueio) de nova criação (sujeita à guarda definitiva na transação de
+ * `registerNfeXml`/`entry-store`).
  */
 export async function finishPanelNfe(
   deps: PanelNfeDeps,
-  input: { record: ImportRecord; viewer: ImportViewer },
+  input: { record: ImportRecord; viewer: ImportViewer; panelWrite?: PanelWriteProof },
 ): Promise<PanelNfeOutcome> {
-  const { record, viewer } = input;
+  const { record, viewer, panelWrite } = input;
   const { tenantId, id, unitId } = record;
 
-  /** Conclui se o lote já tem lançamento (desta tentativa ou de outra simultânea). */
+  /** Conclui em caminho técnico comprovado se o lote já tem lançamento gravado. */
   const completeIfSaved = async (): Promise<boolean> => {
+    if (deps.imports.completeSavedNfe) {
+      return deps.imports.completeSavedNfe(tenantId, id);
+    }
     if ((await deps.imports.countEntries(tenantId, id)) === 0) return false;
     await deps.imports.apply(tenantId, id, [], []);
     return true;
@@ -89,16 +99,22 @@ export async function finishPanelNfe(
         fileKey: record.fileKey,
         origin: { kind: "import", importId: id },
         channel: "import",
+        ...(panelWrite ? { panelWrite } : {}),
       },
     );
   } catch (error) {
     // A outra tentativa do mesmo lote gravou primeiro.
     if (await completeIfSaved()) return completed(false);
+    if (error instanceof AccountAccessError || error instanceof PanelSessionExpired) {
+      await deps.imports
+        .markFailed(tenantId, id, "not_allowed", "importing")
+        .catch(() => undefined);
+    }
     throw error;
   }
 
   if (result.ok) {
-    await deps.imports.apply(tenantId, id, [], []);
+    await completeIfSaved();
     return completed(result.value.missingCnpj);
   }
   // `markFailed` recusa lote com lançamento: uma tentativa simultânea pode ter acabado de gravar.

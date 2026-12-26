@@ -29,6 +29,22 @@ describe("tratamento global de erro no navegador", () => {
     expect(n.reload).toHaveBeenCalledOnce();
   });
 
+  it("409 em query não recarrega com um diálogo de formulário aberto; sem campo ou fechado, sim", () => {
+    for (const role of ["dialog", "alertdialog"]) {
+      document.body.innerHTML = `<div role="${role}"><textarea>digitado</textarea></div>`;
+      const open = nav();
+      handleBrowserApiError(conflict(), "query", open);
+      expect(open.reload, role).not.toHaveBeenCalled();
+
+      // Sem campo não há o que perder; e campo fora de diálogo é filtro da página.
+      document.body.innerHTML = `<input /><div role="${role}"><button>Ok</button></div>`;
+      const plain = nav();
+      handleBrowserApiError(conflict(), "query", plain);
+      expect(plain.reload, role).toHaveBeenCalledOnce();
+    }
+    document.body.innerHTML = "";
+  });
+
   it("409 em mutation não recarrega e vira a mensagem para o usuário", () => {
     const n = nav();
     const e = conflict();

@@ -7,6 +7,7 @@ import {
   isValidTimezone,
   loadMunicipalities,
   ok,
+  type PlanCatalog,
   type Result,
   type UnitRecord,
   type UnitStatus,
@@ -18,6 +19,7 @@ import {
 import type { UnitPatch, UnitSettings, UnitSettingsInput } from "@app/core/contracts";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { auditLog, salesChannels, units } from "../schema";
+import { requireCapacityIn } from "./account-write";
 import { type Database, type Transaction, withTenant } from "./client";
 import { isUniqueViolation } from "./panel-entry-writer";
 import { uuidv7 } from "./uuid";
@@ -130,7 +132,7 @@ async function onlyUnitMemberCounts(
   return new Map(result.rows.map((r) => [r.unit_id, Number(r.total)]));
 }
 
-export function createUnitSettingsRepo(db: Database): UnitSettingsRepo {
+export function createUnitSettingsRepo(db: Database, catalog?: PlanCatalog): UnitSettingsRepo {
   // Serializa as escritas da empresa: trava todas as unidades, sempre na mesma ordem.
   const lockUnits = (tx: Transaction, tenantId: string) =>
     tx
@@ -254,6 +256,8 @@ export function createUnitSettingsRepo(db: Database): UnitSettingsRepo {
             const allowed = ensureNotLastActiveUnit(asRecords(existing), id);
             if (!allowed.ok) return allowed;
           }
+          if (patch.status === "active")
+            await requireCapacityIn(tx, tenantId, { activeUnits: 1 }, catalog);
           after.status = patch.status;
         }
 
@@ -315,6 +319,8 @@ export function createUnitSettingsRepo(db: Database): UnitSettingsRepo {
             const channel = await checkDefaultChannel(tx, tenantId, input.defaultSalesChannelId);
             if (!channel.ok) return channel;
           }
+          if (input.status === "active")
+            await requireCapacityIn(tx, tenantId, { activeUnits: 1 }, catalog);
           const values = {
             name: name.value,
             aliases: [...aliases.value],

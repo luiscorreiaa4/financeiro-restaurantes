@@ -4,14 +4,29 @@ import {
   accountAllows,
   type ContextSource,
   can,
+  decideAccountAction,
+  effectiveAccount,
   formatContextValue,
   isInternalStaff,
   type PanelContext,
-  type PanelMembership,
+  type PlanCatalog,
   parseContextValue,
   resolvePanelContext,
 } from "@app/core";
-import type { Database, PanelAccessStore } from "@app/db";
+import {
+  AccountAccessError,
+  assertPanelSessionIn,
+  assertWritableIn,
+  type Database,
+  type PanelAccessStore,
+  type PanelAccountMembership,
+  PanelSessionExpired,
+  PlanCapacityError,
+  readAccount,
+  type Transaction,
+  withTenant,
+} from "@app/db";
+import { DrizzleQueryError } from "drizzle-orm";
 import type {
   FastifyInstance,
   FastifyReply,
@@ -29,7 +44,7 @@ import { toWebHeaders } from "../auth/require-session";
 
 export type PanelRequestContext = PanelContext & {
   source: ContextSource;
-  companies: readonly PanelMembership[];
+  companies: readonly PanelAccountMembership[];
 };
 
 declare module "fastify" {
@@ -42,6 +57,8 @@ declare module "fastify" {
 /** O que as rotas do painel recebem da composição: sessão, vínculos e o banco do papel `app`. */
 export interface PanelDeps {
   readonly checkSession: CheckSession;
+  readonly clock?: { now(): Date };
+  readonly planCatalog?: PlanCatalog;
   /** Aceita também o modo restrito (DD-33); só `GET /api/me` o usa. */
   readonly checkEntry: CheckEntry;
   readonly access: PanelAccessStore;
@@ -106,15 +123,18 @@ function requirePanel(request: FastifyRequest): PanelRequestContext {
  * Sessão válida e contexto efetivo (cookie ou fallback). 401 sem sessão ou sem nenhum vínculo
  * de painel (DD-25, RF02.CA07). Nunca loga o cookie (regra 9).
  */
-export function requirePanelContext(deps: {
-  checkSession: CheckSession;
-  access: PanelAccessStore;
-  secure: boolean;
-}): preHandlerAsyncHookHandler {
+export function requirePanelContext(
+  deps: {
+    checkSession: CheckSession;
+    access: PanelAccessStore;
+    secure: boolean;
+  },
+  allowLimited?: "support" | "context" | "delivery" | "reverse",
+): preHandlerAsyncHookHandler {
   return async (request: FastifyRequest, reply: FastifyReply) => {
     const result = await deps.checkSession(toWebHeaders(request));
     if (!result.ok) return reply.code(401).send(authError(401));
-    return loadPanelContext(request, reply, deps, result);
+    return loadPanelContext(request, reply, deps, result, allowLimited !== undefined);
   };
 }
 
@@ -135,7 +155,7 @@ export function requireMeEntry(deps: {
     const headers = toWebHeaders(request);
     const entry = await deps.checkEntry(headers);
     if (entry.ok && entry.access === "full") {
-      return loadPanelContext(request, reply, deps, entry);
+      return loadPanelContext(request, reply, deps, entry, true);
     }
     // `checkEntry` recusa quem tem vínculo que não serve ao painel; a equipe ainda tem sessão.
     const session = entry.ok ? entry.session : await deps.gateway.readSession(headers);
@@ -157,9 +177,10 @@ async function loadPanelContext(
   reply: FastifyReply,
   deps: { access: PanelAccessStore; secure: boolean },
   result: { session: AuthSession; setCookies: string[] },
+  allowLimited: boolean,
 ) {
   if (result.setCookies.length > 0) reply.header("set-cookie", result.setCookies);
-  let memberships: PanelMembership[];
+  let memberships: PanelAccountMembership[];
   try {
     memberships = await deps.access.listPanelMemberships(result.session.userId);
   } catch (error) {
@@ -175,7 +196,8 @@ async function loadPanelContext(
   // CONVIDADO vira ATIVO na primeira requisição em que o vínculo serve ao contexto, só nesta
   // empresa (RF05.R8, DD-51). Se a ativação falhar, a requisição falha: a próxima tenta de novo.
   const { membershipId } = resolution.context;
-  const chosen = resolution.companies.find((c) => c.membershipId === membershipId);
+  const chosen = memberships.find((c) => c.membershipId === membershipId);
+  if (chosen?.limitedAccess && !allowLimited) return reply.code(403).send({ code: "forbidden" });
   if (chosen?.status === "invited") {
     try {
       await deps.access.activateInvited({
@@ -232,4 +254,58 @@ export function requireWritable(): preHandlerAsyncHookHandler {
       return reply.code(403).send({ code: "account_read_only" });
     }
   };
+}
+
+/** O repositório recebe a própria transação. withTenant aninhado usa SAVEPOINT
+ * na mesma conexão. O callback pode ser repetido. Resposta, convite e fila só após o commit. */
+export function withPanelWrite<T>(
+  request: FastifyRequest,
+  deps: PanelDeps,
+  run: (tx: Transaction) => Promise<T>,
+  intent: "business_write" | "support_grant" | "support_revoke" = "business_write",
+) {
+  const panel = requirePanel(request);
+  if (!request.session) throw new AccountAccessError("forbidden");
+  const { sessionId } = request.session;
+  const writer = {
+    kind: "panel" as const,
+    userId: request.session.userId,
+    membershipId: panel.membershipId,
+    unitId: panel.unitId,
+  };
+  const attempt = () =>
+    withTenant(deps.appDb, panel.tenantId, async (tx) => {
+      const clock = deps.clock ?? { now: () => new Date() };
+      await assertWritableIn(tx, panel.tenantId, writer, intent, clock, panel.actor);
+      const expiry = await assertPanelSessionIn(tx, panel.tenantId, writer, sessionId, clock);
+      const result = await run(tx);
+      // Uma trava do recurso também pode atravessar o vencimento. O próprio comando
+      // pode ter reduzido o acesso do ator, por isso só reavaliamos a conta aqui.
+      const current = effectiveAccount(await readAccount(tx, panel.tenantId), clock.now());
+      if (!(expiry > clock.now())) throw new PanelSessionExpired();
+      const decision = decideAccountAction(current, panel.actor, intent);
+      if (!decision.allowed) throw new AccountAccessError(decision.reason);
+      return result;
+    });
+  // Donos de empresas distintas podem tentar revogar a sessão um do outro.
+  // Após o rollback do deadlock, reautorize a escrita inteira uma única vez.
+  return attempt().catch((error: unknown) => {
+    const pg = error instanceof DrizzleQueryError ? error.cause : error;
+    if (!(pg instanceof Error && "code" in pg && pg.code === "40P01")) throw error;
+    return attempt();
+  });
+}
+
+export function sendAccountDenial(error: unknown, reply: FastifyReply) {
+  if (error instanceof PanelSessionExpired) {
+    reply.code(401).send(authError(401));
+    return true;
+  }
+  if (error instanceof PlanCapacityError) {
+    reply.code(422).send({ code: "plan_limits_exceeded", ...error.excess });
+    return true;
+  }
+  if (!(error instanceof AccountAccessError)) return false;
+  reply.code(403).send({ code: error.reason === "forbidden" ? "forbidden" : "account_read_only" });
+  return true;
 }

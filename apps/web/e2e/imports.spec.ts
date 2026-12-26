@@ -163,6 +163,65 @@ test("gerente vê o lote restrito sem linhas", async ({ page }) => {
   );
 });
 
+// Teste vencido (RF37.R3): o dono confere tudo e não grava. A sessão é da assinatura, com UUID.
+test.describe("conta em somente leitura", () => {
+  const WRITES =
+    /^(Enviar|Aplicar mapeamento|Confirmar importação|Desfazer importação|Importar|Não importar|Conciliar|Conciliar com este)$/;
+
+  test.beforeEach(async ({ page }) => {
+    await page.context().addCookies([
+      {
+        name: "better-auth.session_token",
+        value: `sessao-falsa-assinatura-vencida-${randomUUID()}`,
+        url: WEB,
+      },
+      { name: "fr_ctx", value: `${T1}.all`, url: WEB },
+    ]);
+  });
+
+  test("lista, lote e linhas aparecem, sem nenhum botão que grave", async ({ page }) => {
+    await page.goto("/importacoes");
+    await expect(page.getByText("extrato-novembro.ofx").filter({ visible: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Nova importação" })).toHaveCount(0);
+
+    await page.goto(`/importacoes/${STATEMENT}`);
+    const near = rowOf(page, "GAS COZ");
+    await expect(near.getByText("Energia #59")).toBeVisible();
+    await expect(rowOf(page, "TARIFA BANCARIA")).toBeVisible();
+    await expect(page.getByRole("button", { name: WRITES })).toHaveCount(0);
+
+    await page.goto(`/importacoes/${WITH_PAYROLL}`);
+    await expect(page.getByRole("link", { name: "Ver lançamentos importados" })).toBeVisible();
+    await expect(page.getByRole("button", { name: WRITES })).toHaveCount(0);
+  });
+
+  test("/importacoes/nova só avisa", async ({ page }) => {
+    await page.goto("/importacoes/nova");
+    await expect(page.getByText("Conta somente leitura: não é possível importar.")).toBeVisible();
+    await expect(page.getByLabel("Arquivo")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: WRITES })).toHaveCount(0);
+  });
+
+  test("a chamada direta é recusada em toda escrita, e a leitura continua", async ({ page }) => {
+    const headers = { "x-context": `${T1}.all`, origin: WEB };
+    const batch = `${WEB}/api/imports/${STATEMENT}`;
+    const before = await (await page.request.get(batch, { headers })).json();
+    const { version } = before.item;
+    for (const [method, url, data] of [
+      ["POST", `${WEB}/api/imports?kind=spreadsheet_entries&unitId=${U1}&fileName=a.xlsx`, {}],
+      ["PATCH", `${batch}/mapping`, { expectedVersion: version, mapping: {} }],
+      ["PATCH", `${batch}/rows/0`, { decision: "skip" }],
+      ["POST", `${batch}/confirm`, { expectedVersion: version }],
+      ["POST", `${WEB}/api/imports/${WITH_PAYROLL}/undo`, {}],
+    ] as const) {
+      const response = await page.request.fetch(url, { method, headers, data });
+      expect(response.status(), url).toBe(403);
+      expect(await response.json(), url).toEqual({ code: "account_read_only" });
+    }
+    expect(await (await page.request.get(batch, { headers })).json()).toEqual(before);
+  });
+});
+
 test("lançador envia XML por Lançamentos e vê o resultado", async ({ page }) => {
   await signIn(page, "staff");
   await page.goto("/lancamentos?from=2026-10-01&to=2026-11-30");

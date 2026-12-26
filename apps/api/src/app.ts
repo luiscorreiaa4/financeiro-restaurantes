@@ -11,6 +11,10 @@ import { type ProfileRoutesDeps, profileRoutes } from "./http/profile/profile-ro
 import { type RecoveryRoutesDeps, recoveryRoutes } from "./http/recovery/recovery-routes";
 import { type ReportsRoutesDeps, reportsRoutes } from "./http/reports/reports-routes";
 import {
+  type RestrictedSubscriptionDeps,
+  restrictedSubscriptionRoutes,
+} from "./http/restricted/restricted-subscription-routes";
+import {
   type RestrictedUnitsDeps,
   restrictedUnitsRoutes,
 } from "./http/restricted/restricted-units-routes";
@@ -27,6 +31,14 @@ import {
 import { type TaxRoutesDeps, taxRoutes } from "./http/settings/tax-routes";
 import { type UnitsRoutesDeps, unitsRoutes } from "./http/settings/units-routes";
 import { type SignupRoutesDeps, signupRoutes } from "./http/signup/signup-routes";
+import {
+  type FullExportRoutesDeps,
+  fullExportRoutes,
+} from "./http/subscription/full-export-routes";
+import {
+  type SubscriptionRoutesDeps,
+  subscriptionRoutes,
+} from "./http/subscription/subscription-routes";
 import { type UsageRoutesDeps, usageRoutes } from "./http/usage/usage-routes";
 import { type WhatsAppWebhookDeps, whatsappWebhookRoutes } from "./http/webhooks/whatsapp";
 
@@ -69,6 +81,12 @@ export interface AppDeps {
   readonly internal?: InternalRoutesDeps;
   /** Cota de consultas que o dono vê (F10c, RF21): `/api/usage/queries`. */
   readonly usage?: UsageRoutesDeps;
+  /** Assinatura, cotação e faturas do dono (F9, RF37): `/api/subscription*`. */
+  readonly subscription?: SubscriptionRoutesDeps;
+  /** Pacote integral do dono (F9, RF37.R6): `/api/subscription/exports*`. */
+  readonly fullExport?: FullExportRoutesDeps;
+  /** Assinatura e pacote do dono sem unidade ativa (F9, DD-55): `/api/restricted/owned*`. */
+  readonly restrictedSubscription?: RestrictedSubscriptionDeps;
   /** Destino dos logs; o padrão é stdout. Existe para os testes lerem o que foi registrado. */
   readonly logStream?: { write(line: string): void };
 }
@@ -119,6 +137,10 @@ export function buildApp(env: Pick<Env, "LOG_LEVEL" | "APP_URL">, deps: AppDeps 
   if (deps.settings) app.register(supportAccessRoutes, { deps: deps.settings });
   if (deps.restricted) app.register(restrictedUnitsRoutes, { deps: deps.restricted });
   if (deps.usage) app.register(usageRoutes, { deps: deps.usage });
+  if (deps.subscription) app.register(subscriptionRoutes, { deps: deps.subscription });
+  if (deps.fullExport) app.register(fullExportRoutes, { deps: deps.fullExport });
+  if (deps.restrictedSubscription)
+    app.register(restrictedSubscriptionRoutes, { deps: deps.restrictedSubscription });
   if (deps.internal) app.register(internalRoutes, { deps: deps.internal });
 
   return app;

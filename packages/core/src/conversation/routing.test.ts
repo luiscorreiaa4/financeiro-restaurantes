@@ -1,6 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { decideRoute, type ReplyTarget, type RouteInput } from "./routing";
+import { changesCitedEntries, decideRoute, type ReplyTarget, type RouteInput } from "./routing";
 import type { SenderResolution } from "./sender";
+
+describe("changesCitedEntries (RF17.R1, RF18.R2)", () => {
+  it.each(["foi 400", "desfazer", "paguei gás 80"])("texto %s altera os citados", (text) => {
+    expect(changesCitedEntries({ type: "text", text })).toBe(true);
+  });
+  it.each(["ajuda", "cancelar", "suporte", "trocar unidade", "trocar empresa", "resumo hoje", " "])(
+    "texto %s não altera os citados",
+    (text) => {
+      expect(changesCitedEntries({ type: "text", text })).toBe(false);
+    },
+  );
+  it("áudio corrige; foto é comprovante novo e documento vai para a extração", () => {
+    expect(changesCitedEntries({ type: "audio", text: null })).toBe(true);
+    expect(changesCitedEntries({ type: "image", text: null })).toBe(false);
+    expect(changesCitedEntries({ type: "document", text: null })).toBe(false);
+    expect(changesCitedEntries({ type: "unsupported", text: null })).toBe(false);
+  });
+});
 
 const KNOWN: SenderResolution = {
   kind: "known",

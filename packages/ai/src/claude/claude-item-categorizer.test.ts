@@ -102,3 +102,63 @@ describe("createClaudeItemCategorizer", () => {
     expect(text).toContain("receita");
   });
 });
+
+describe("R18 F2 permissão antes de cada bloco seguinte do categorizador", () => {
+  const block = { json: { results: [{ index: 1, category: "Carnes" }] } };
+  const categorize = (
+    llm: ReturnType<typeof createFakeLlmClient>,
+    count: number,
+    extra: Partial<Parameters<ReturnType<typeof createClaudeItemCategorizer>["categorize"]>[0]>,
+  ) =>
+    createClaudeItemCategorizer({ llm, model: MODEL }).categorize({
+      kind: "expense",
+      items: Array.from({ length: count }, (_, i) => item(`Item ${i}`)),
+      categories: CATEGORIES,
+      ...extra,
+    });
+
+  it.each([
+    ["no segundo bloco", 1],
+    ["no terceiro bloco", 2],
+  ])("negada %s: para ali, sem devolver o resultado parcial", async (_, allowedCalls) => {
+    const llm = createFakeLlmClient([block, block, block]);
+    const usage: unknown[] = [];
+    const result = await categorize(llm, 230, {
+      onUsage: (record) => usage.push(record),
+      mayCallAgain: async () => llm.requests.length < allowedCalls,
+    });
+    expect(result).toEqual({ ok: false, error: { code: "ai_call_denied" } });
+    expect(llm.requests).toHaveLength(allowedCalls);
+    expect(usage).toHaveLength(allowedCalls);
+  });
+
+  it("dada: consulta antes de cada bloco, menos o primeiro", async () => {
+    const llm = createFakeLlmClient([block, block, block]);
+    const seen: number[] = [];
+    const result = await categorize(llm, 230, {
+      mayCallAgain: async () => {
+        seen.push(llm.requests.length);
+        return true;
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(llm.requests).toHaveLength(3);
+    expect(seen).toEqual([1, 2]);
+  });
+
+  it("sem a dependência: todos os blocos são chamados", async () => {
+    const llm = createFakeLlmClient([block, block]);
+    expect((await categorize(llm, 101, {})).ok).toBe(true);
+    expect(llm.requests).toHaveLength(2);
+  });
+
+  it("até 100 itens: a permissão nem é consultada", async () => {
+    const llm = createFakeLlmClient([block]);
+    const result = await categorize(llm, 100, {
+      mayCallAgain: async () => {
+        throw new Error("não devia consultar");
+      },
+    });
+    expect(result.ok).toBe(true);
+  });
+});

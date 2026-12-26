@@ -26,6 +26,7 @@ import {
   createInboundProcessingRepo,
   createInboundSenderRepo,
   createOutboundMessageRepo,
+  createSavedEffectCheck,
   createSenderDirectory,
   createTenantConversationRepo,
   createTenantLimitsStore,
@@ -148,7 +149,7 @@ function world(script: Script = {}) {
   const ingestDb = createDatabase(db.ingest);
   const appDb = createDatabase(db.app);
   const sender = createDevMessageSender({
-    repo: createOutboundMessageRepo(ingestDb),
+    repo: createOutboundMessageRepo({ ingest: ingestDb, app: appDb }),
     nodeEnv: "test",
   });
   const extractor = createFakeEntryExtractor(script.extractions ?? []);
@@ -204,6 +205,7 @@ function world(script: Script = {}) {
     ...defaultHandlers(logger),
     ...entryHandlers,
     summaryShortcut: queries.shortcut,
+    resumeQuery: queries.resume,
     switchUnit: switchHandlers.switchUnit,
     switchTenant: switchHandlers.switchTenant,
     pendingAnswer: createPendingAnswerRouter({
@@ -231,6 +233,9 @@ function world(script: Script = {}) {
     logger,
     onFinalFailure: createFailureNotifier({
       sender,
+      senderRepo: createInboundSenderRepo(ingestDb),
+      clock: { now: () => new Date() },
+      savedEffect: createSavedEffectCheck(ingestDb, appDb),
       supportContact: "suporte@exemplo.com.br",
       logger,
     }),
@@ -290,7 +295,8 @@ const lastReply = async () => (await replies()).at(-1);
 const questionStatus = async (inboundMessageId: string) =>
   (
     await db.admin.query<{ status: string }>(
-      "select status from pending_questions where inbound_message_id = $1",
+      // A linha de entrega pendente da resposta não é uma pergunta.
+      "select status from pending_questions where inbound_message_id = $1 and draft->>'kind' is distinct from 'query_delivery'",
       [inboundMessageId],
     )
   ).rows.map((r) => r.status);

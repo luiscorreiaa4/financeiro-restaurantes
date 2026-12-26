@@ -1,6 +1,7 @@
 import type { DomainError, Result } from "@app/core";
 import { unitInputSchema, unitPatchSchema, unitSettingsSchema } from "@app/core/contracts";
 import type { UnitSettingsRepo } from "@app/db";
+import { createUnitSettingsRepo } from "@app/db";
 import type { FastifyError, FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
@@ -10,6 +11,8 @@ import {
   requirePermission,
   requireTenantRoute,
   requireWritable,
+  sendAccountDenial,
+  withPanelWrite,
 } from "../panel/panel-context";
 
 export type UnitsRoutesDeps = PanelDeps & {
@@ -48,6 +51,7 @@ export const unitsRoutes: FastifyPluginAsync<{ deps: UnitsRoutesDeps }> = async 
   if (!app.hasRequestDecorator("session")) app.decorateRequest("session", null);
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (sendAccountDenial(error, reply)) return reply;
     const status =
       error.statusCode !== undefined && error.statusCode < 500 ? error.statusCode : 500;
     if (status >= 500) {
@@ -103,7 +107,13 @@ export const unitsRoutes: FastifyPluginAsync<{ deps: UnitsRoutesDeps }> = async 
     const parsed = unitInputSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ code: "invalid_request" });
     const { tenantId, userId } = callerOf(request);
-    return respond(reply, await deps.unitSettings.create(tenantId, userId, parsed.data), 201);
+    return respond(
+      reply,
+      await withPanelWrite(request, deps, (tx) =>
+        createUnitSettingsRepo(tx, deps.planCatalog).create(tenantId, userId, parsed.data),
+      ),
+      201,
+    );
   });
 
   app.patch("/api/settings/units/:id", { preHandler: write }, async (request, reply) => {
@@ -112,20 +122,38 @@ export const unitsRoutes: FastifyPluginAsync<{ deps: UnitsRoutesDeps }> = async 
     const id = idOf(request);
     if (id === null) return reply.code(404).send({ code: "not_found" });
     const { tenantId, userId } = callerOf(request);
-    return respond(reply, await deps.unitSettings.update(tenantId, userId, id, parsed.data), 200);
+    return respond(
+      reply,
+      await withPanelWrite(request, deps, (tx) =>
+        createUnitSettingsRepo(tx, deps.planCatalog).update(tenantId, userId, id, parsed.data),
+      ),
+      200,
+    );
   });
 
   app.post("/api/settings/units/:id/deactivate", { preHandler: write }, async (request, reply) => {
     const id = idOf(request);
     if (id === null) return reply.code(404).send({ code: "not_found" });
     const { tenantId, userId } = callerOf(request);
-    return respond(reply, await deps.unitSettings.deactivate(tenantId, userId, id), 200);
+    return respond(
+      reply,
+      await withPanelWrite(request, deps, (tx) =>
+        createUnitSettingsRepo(tx, deps.planCatalog).deactivate(tenantId, userId, id),
+      ),
+      200,
+    );
   });
 
   app.post("/api/settings/units/:id/reactivate", { preHandler: write }, async (request, reply) => {
     const id = idOf(request);
     if (id === null) return reply.code(404).send({ code: "not_found" });
     const { tenantId, userId } = callerOf(request);
-    return respond(reply, await deps.unitSettings.reactivate(tenantId, userId, id), 200);
+    return respond(
+      reply,
+      await withPanelWrite(request, deps, (tx) =>
+        createUnitSettingsRepo(tx, deps.planCatalog).reactivate(tenantId, userId, id),
+      ),
+      200,
+    );
   });
 };

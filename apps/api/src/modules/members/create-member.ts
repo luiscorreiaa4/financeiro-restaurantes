@@ -1,10 +1,9 @@
 import { planMemberCreate } from "@app/core";
 import type { MemberSettingsInput } from "@app/core/contracts";
-import { units, withTenant } from "@app/db";
+import { isUniqueViolation, units, uuidv7, withTenant } from "@app/db";
 import { and, eq } from "drizzle-orm";
 import {
   CONTACT_CONFLICT,
-  isUniqueViolation,
   type MemberOutcome,
   type MemberRecord,
   type MembersCaller,
@@ -52,36 +51,37 @@ export function createCreateMember(deps: MembersDeps) {
       if (emailOwner !== null && emailOwner !== existing.id) return null;
       return existing.id;
     };
-    let userId: string;
-    const existing = await deps.directory.findUserByPhone(phone.lookupCandidates);
-    if (existing !== null) {
-      const reused = reuse(existing);
-      if (reused === null) return { kind: "contact", issue: CONTACT_CONFLICT };
-      userId = reused;
-    } else {
-      if (emailOwner !== null) return { kind: "contact", issue: CONTACT_CONFLICT };
+    let existing = await deps.directory.findUserByPhone(phone.lookupCandidates);
+    if (!existing && emailOwner !== null) return { kind: "contact", issue: CONTACT_CONFLICT };
+    const insert = (userId: string, newPhone?: string) =>
+      deps.members.insert(
+        caller.tenantId,
+        userId,
+        { membership, audit },
+        { email, phones: phone.lookupCandidates },
+        newPhone,
+      );
+    let inserted: Awaited<ReturnType<typeof insert>>;
+    if (!existing) {
       try {
-        userId = await deps.directory.createUser({
-          name: membership.displayName,
-          phoneE164: phone.e164,
-          email,
-        });
+        inserted = await insert(uuidv7(), phone.e164);
       } catch (error) {
-        if (!isUniqueViolation(error)) throw error;
-        // Duplo envio em paralelo: o outro pedido criou o usuário; segue como usuário existente.
-        const raced = await deps.directory.findUserByPhone(phone.lookupCandidates);
-        const reused = raced === null ? null : reuse(raced);
-        if (reused === null) return { kind: "contact", issue: CONTACT_CONFLICT };
-        userId = reused;
+        if (
+          !isUniqueViolation(error, "users_phone_e164_unique") &&
+          !isUniqueViolation(error, "users_email_unique")
+        )
+          throw error;
+        // Um convite em outra empresa criou o contato durante a busca.
+        existing = await deps.directory.findUserByPhone(phone.lookupCandidates);
+        const raced = existing && reuse(existing);
+        if (!raced) return { kind: "contact", issue: CONTACT_CONFLICT };
+        inserted = await insert(raced);
       }
+    } else {
+      const reused = reuse(existing);
+      if (!reused) return { kind: "contact", issue: CONTACT_CONFLICT };
+      inserted = await insert(reused);
     }
-
-    const inserted = await deps.members.insert(
-      caller.tenantId,
-      userId,
-      { membership, audit },
-      { email, phones: phone.lookupCandidates },
-    );
     // O e-mail ou o celular do usuário mudou entre a busca e o vínculo.
     if (inserted === "contact_changed") return { kind: "contact", issue: CONTACT_CONFLICT };
     if (!inserted.created) return { kind: "already_member" };

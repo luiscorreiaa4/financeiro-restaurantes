@@ -5,6 +5,7 @@ import {
   type EntryStore,
   err,
   type ImportRepo,
+  type ImportUndoGuard,
   type ImportViewer,
   ok,
   type Result,
@@ -12,6 +13,7 @@ import {
   UNDO_WINDOW_DAYS,
   unflagEntry,
 } from "@app/core";
+import { DrizzleQueryError } from "drizzle-orm";
 
 const REASON = "Importação desfeita";
 const DAY_MS = 86_400_000;
@@ -29,25 +31,51 @@ export type UndoImportErrorCode =
   | "conflict";
 
 export interface UndoImportDeps {
-  readonly imports: Pick<ImportRepo, "findForActor" | "entriesForUndo" | "markUndone">;
+  readonly imports: Pick<ImportRepo, "findForActor" | "entriesForUndo" | "markUndone" | "undo">;
   readonly store: Pick<EntryStore, "applyChanges">;
   readonly clock: Clock;
+}
+
+function isDeadlock(error: unknown): boolean {
+  const pg = error instanceof DrizzleQueryError ? error.cause : error;
+  return pg instanceof Error && "code" in pg && pg.code === "40P01";
 }
 
 /**
  * Desfazer (RF35.Obs1): até 30 dias da conclusão, todos os lançamentos criados pelo lote vão para
  * a lixeira, mesmo os já editados; o conciliado com diferença (RF35.Obs5) já existia antes e só
- * perde VALOR_A_REVISAR. Canal `web`, tudo ou nada. A situação da conta (RF37) é conferida pelo
- * guard da rota.
+ * perde VALOR_A_REVISAR. Canal `web`, tudo ou nada (`undoIn` atômico com `entriesForUndo`,
+ * atualizações, versões e `markUndone` sob trava da assinatura e autoridade/sessão atuais).
  */
 export function createUndoImport(deps: UndoImportDeps) {
   return async (input: {
     tenantId: string;
     importId: string;
     viewer: ImportViewer;
+    guard?: ImportUndoGuard;
   }): Promise<Result<{ removed: number }, { code: UndoImportErrorCode }>> => {
-    const { tenantId, importId, viewer } = input;
+    const { tenantId, importId, viewer, guard } = input;
     const fail = (code: UndoImportErrorCode) => err({ code });
+
+    if (deps.imports.undo) {
+      for (let round = 0; ; round++) {
+        try {
+          const outcome = await deps.imports.undo({
+            tenantId,
+            importId,
+            viewer,
+            now: deps.clock.now(),
+            ...(guard ? { guard } : {}),
+          });
+          if (outcome.ok) return ok({ removed: outcome.removed });
+          if (outcome.code !== "conflict" || round > 0) return fail(outcome.code);
+        } catch (error) {
+          if (isDeadlock(error) && round === 0) continue;
+          throw error;
+        }
+      }
+    }
+
     const view = await deps.imports.findForActor(tenantId, importId, viewer);
     if (!view) return fail("not_found");
     const { summary } = view;
@@ -60,10 +88,8 @@ export function createUndoImport(deps: UndoImportDeps) {
       return fail("undo_window_closed");
     }
 
-    // Quem não vê folha: a gravação recusa se a categoria virou sensível depois desta leitura.
     const forbidSensitive = !can(viewer.actor, "entry:delete", { categoryIsSensitive: true });
     let removed = 0;
-    // Duas voltas: uma edição no meio recusa a transação inteira, e a releitura a resolve.
     for (let round = 0; ; round++) {
       const found = await deps.imports.entriesForUndo(tenantId, importId);
       const allowed = found.every(({ entry, categoryIsSensitive }) =>
@@ -88,7 +114,6 @@ export function createUndoImport(deps: UndoImportDeps) {
       if (round > 0) return fail("conflict");
     }
 
-    // Se cair antes daqui, repetir acha a lista vazia e só marca o lote.
     if (!(await deps.imports.markUndone(tenantId, importId, viewer.userId)) && removed === 0) {
       return fail("invalid_state");
     }

@@ -1,7 +1,7 @@
 import { supportAccessStateSchema } from "@app/core/contracts";
 import { uuidv7 } from "@app/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type AuthHarness, startAuthHarness } from "./support/auth-harness";
+import { type AuthHarness, seedTrial, startAuthHarness } from "./support/auth-harness";
 import { PERSONAS, type Persona } from "./support/route-matrix";
 
 /**
@@ -40,6 +40,7 @@ async function addTenant(name: string, status = "active") {
     name,
     status,
   ]);
+  await seedTrial(h.db, tenantId);
   const unitId = uuidv7();
   await admin(
     "insert into units (id, tenant_id, name, city, uf) values ($1, $2, 'Matriz', 'Maceió', 'AL')",
@@ -632,7 +633,7 @@ describe("autorizações simultâneas (serializadas por empresa)", () => {
     let posts: Array<ReturnType<typeof post>> = [];
     try {
       await holder.query("begin");
-      // Mesma chave que a rota usa: provar que ela serializa pelo cadeado da empresa.
+      // O primeiro pedido espera a trava do suporte e o segundo espera a assinatura, já travada pelo primeiro.
       await holder.query("select pg_advisory_xact_lock(hashtext($1))", [
         `support-access:${company.tenantId}`,
       ]);
@@ -641,7 +642,11 @@ describe("autorizações simultâneas (serializadas por empresa)", () => {
       for (let i = 0; i < 200 && waiting < 2; i++) {
         await new Promise((resolve) => setTimeout(resolve, 25));
         const { rows } = await holder.query<{ n: number }>(
-          "select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted",
+          `with first_waiter as (
+             select pid from pg_locks where locktype='advisory' and not granted
+               and pg_backend_pid()=any(pg_blocking_pids(pid))
+           ) select count(distinct a.pid)::int as n from pg_locks a
+           join first_waiter w on a.pid=w.pid or w.pid=any(pg_blocking_pids(a.pid)) where not a.granted`,
         );
         waiting = rows[0]?.n ?? 0;
       }

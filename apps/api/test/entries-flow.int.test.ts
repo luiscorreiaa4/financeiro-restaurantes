@@ -27,6 +27,7 @@ import {
   createInboundProcessingRepo,
   createInboundSenderRepo,
   createOutboundMessageRepo,
+  createSavedEffectCheck,
   createSenderDirectory,
   createTenantConversationRepo,
   createUsageGuardStore,
@@ -50,7 +51,11 @@ import { createRouteInbound, defaultHandlers } from "../src/modules/inbound/rout
 let db: TestDatabase;
 
 /** Estes testes não exercitam consultas (ver `whatsapp-queries.int.test.ts`). */
-const noQueries = { shortcut: async () => {}, freeForm: async () => {} };
+const noQueries = {
+  shortcut: async () => {},
+  freeForm: async () => {},
+  resume: async () => {},
+};
 
 beforeAll(async () => {
   db = await startTestDatabase();
@@ -137,8 +142,9 @@ interface Script {
 function world(script: Script = {}) {
   const logger = createLogger("silent");
   const ingestDb = createDatabase(db.ingest);
+  const appDb = createDatabase(db.app);
   const baseSender = createDevMessageSender({
-    repo: createOutboundMessageRepo(ingestDb),
+    repo: createOutboundMessageRepo({ ingest: ingestDb, app: appDb }),
     nodeEnv: "test",
   });
   const sender = script.wrapSender ? script.wrapSender(baseSender) : baseSender;
@@ -210,6 +216,9 @@ function world(script: Script = {}) {
     logger,
     onFinalFailure: createFailureNotifier({
       sender,
+      senderRepo: createInboundSenderRepo(ingestDb),
+      clock: { now: () => new Date() },
+      savedEffect: createSavedEffectCheck(ingestDb, createDatabase(db.app)),
       supportContact: "suporte@exemplo.com.br",
       logger,
     }),
@@ -627,9 +636,14 @@ describe("pergunta de volta (RF15)", () => {
     await w.say(OWNER, "óleo 180, camarão");
     await w.say(OWNER, "cancelar");
     expect((await lastReply())?.text).toContain("descartei");
-    expect((await db.admin.query("select status from pending_questions")).rows).toEqual([
-      { status: "cancelled" },
-    ]);
+    // O recibo técnico do aviso entregue não é uma pergunta da conversa.
+    expect(
+      (
+        await db.admin.query(
+          "select status from pending_questions where draft->>'kind' is distinct from 'correction_delivery'",
+        )
+      ).rows,
+    ).toEqual([{ status: "cancelled" }]);
     expect((await entryRows()).map((row) => row.description)).toEqual(["Óleo"]);
   });
 

@@ -1,4 +1,5 @@
-import { and, asc, eq, inArray, ne } from "drizzle-orm";
+import type { AccountantInvitePlan, MembershipDraft } from "@app/core";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { memberships, users } from "../schema";
 import { revokeUserAccess } from "./auth-store";
 import type { Database, Transaction } from "./client";
@@ -122,4 +123,36 @@ export function createMemberDirectory(db: Database): MemberDirectory {
       });
     },
   };
+}
+
+/** Só para usuário novo. A função cria também o vínculo, sem devolver dados globais. */
+export async function inviteNewContactIn(
+  tx: Transaction,
+  tenantId: string,
+  userId: string,
+  id: string,
+  m: MembershipDraft | AccountantInvitePlan["membership"],
+  email: string | null,
+  phone: string | null,
+) {
+  await tx.execute(
+    sql`select invite_new_contact(${tenantId},${m.invitedBy},${userId},${id},${m.displayName},${email},${phone},${m.role},${m.allUnits},${m.panelAccess},${m.defaultUnitId},${JSON.stringify(m.permissions)}::jsonb,${m.invitedAt.toISOString()}::timestamptz)`,
+  );
+}
+
+/** A primeira chamada trava a identidade durante todo o plano da edição. */
+export async function memberContactIn(
+  tx: Transaction,
+  tenantId: string,
+  actorId: string,
+  id: string,
+  userId: string,
+  change?: { phone: string | null; email: string | null },
+) {
+  const {
+    rows: [row],
+  } = await tx.execute<{ exclusive: boolean }>(
+    sql`select change_member_contact(${tenantId},${actorId},${id},${userId},${change?.phone ?? null},${change?.email ?? null},${change === undefined}) as exclusive`,
+  );
+  return row?.exclusive === true;
 }

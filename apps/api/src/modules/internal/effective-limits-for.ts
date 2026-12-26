@@ -1,4 +1,9 @@
-import { type CostLimits, effectiveLimits, type LimitOverrides } from "@app/core";
+import {
+  type CostLimits,
+  effectiveLimits,
+  type LimitOverrides,
+  type SubscriptionPlan,
+} from "@app/core";
 
 /** O que o canal precisa do banco: a sobreposição da empresa (papel `app`, sob RLS). */
 export interface TenantLimitsReader {
@@ -13,8 +18,13 @@ export function createLimitsFor(
 }
 
 /** Cota mensal de consultas pelo WhatsApp que vale para a empresa (RF21.R3, C11). */
-export function createQueriesQuotaFor(
-  store: TenantLimitsReader,
-): (tenantId: string) => Promise<number> {
-  return async (tenantId) => effectiveLimits(await store.get(tenantId)).queriesPerMonth;
+export function createQueriesQuotaFor(store: {
+  quotaSource(
+    tenantId: string,
+  ): Promise<{ plan: SubscriptionPlan; queriesPerMonth: number | null }>;
+}): (tenantId: string) => Promise<number> {
+  return async (tenantId) => {
+    const source = await store.quotaSource(tenantId);
+    return effectiveLimits(source, source.plan).queriesPerMonth;
+  };
 }

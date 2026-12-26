@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 import { warmRoutes } from "./warm";
 
 test.beforeAll(async () => {
@@ -267,4 +267,43 @@ test("no celular os filtros abrem em folha lateral e nada rola na horizontal (RF
   await expect(filters.getByLabel("Tipo")).toBeVisible();
   await expect(filters.getByLabel("Período")).toBeVisible();
   await expectNoHorizontalScroll(page);
+});
+
+// A casca busca as unidades com a mesma chave da tela e, muitas vezes, antes de a página hidratar.
+// Várias cargas porque a ordem entre as duas varia, cada uma num contexto novo: com o cache do
+// navegador já quente a página quase sempre hidrata primeiro e o defeito some.
+const LOADS = 8;
+
+async function inFreshPages(browser: Browser, run: (page: Page) => Promise<void>) {
+  const errors: string[] = [];
+  for (let load = 0; load < LOADS; load++) {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    page.on("pageerror", (error) => errors.push(error.message));
+    await signIn(page, "dono", "all");
+    await run(page);
+    await context.close();
+  }
+  expect(errors).toEqual([]);
+}
+
+test("carregar a lista não gera erro de hidratação", async ({ browser, isMobile }) => {
+  await inFreshPages(browser, async (page) => {
+    await page.goto(`/lancamentos?${PERIOD}`);
+    await waitForList(page, isMobile);
+    // Prova de que as unidades chegaram: o botão do XML depende delas.
+    await expect(page.getByRole("button", { name: "Enviar nota (XML)" })).toBeVisible();
+  });
+});
+
+test('o clique em "Exportar" com a página ainda hidratando abre o diálogo', async ({ browser }) => {
+  await inFreshPages(browser, async (page) => {
+    // A casca pede as unidades ao terminar de hidratar: daí em diante o React já recebe o clique,
+    // mesmo com a página por hidratar. Antes disso os scripts ainda estão baixando.
+    const shellReady = page.waitForRequest("**/api/units");
+    await page.goto(`/lancamentos?${PERIOD}`, { waitUntil: "commit" });
+    await shellReady;
+    await page.getByRole("button", { name: "Exportar" }).click();
+    await expect(page.getByRole("heading", { name: "Exportar lançamentos" })).toBeVisible();
+  });
 });

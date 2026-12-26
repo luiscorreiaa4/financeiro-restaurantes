@@ -1,4 +1,3 @@
-import type { EntryStore } from "@app/core";
 import {
   createDatabase,
   createEntryStore,
@@ -16,6 +15,7 @@ import {
   createRunFeeReapply,
   type RunFeeReapplyDeps,
 } from "../src/modules/fee-reapply/run-fee-reapply";
+import { seedTrial } from "./support/auth-harness";
 
 let db: TestDatabase;
 let appDb: Database;
@@ -50,6 +50,7 @@ async function world(): Promise<World> {
   };
   const q = (sql: string, p: unknown[]) => db.admin.query(sql, p);
   await q("insert into tenants (id, name) values ($1, 'T')", [w.tenantId]);
+  await seedTrial(db, w.tenantId, clock.now());
   await q("insert into units (id, tenant_id, name) values ($1, $2, 'Matriz')", [
     w.unitId,
     w.tenantId,
@@ -137,7 +138,7 @@ function deps(overrides: Partial<RunFeeReapplyDeps> = {}): RunFeeReapplyDeps {
   return {
     repo,
     store: createEntryStore(appDb),
-    access: createPanelAccessStore(createDatabase(db.auth), appDb),
+    access: createPanelAccessStore(createDatabase(db.auth), appDb, clock),
     clock,
     logger,
     ...overrides,
@@ -268,22 +269,23 @@ describe("job fee-reapply: guardas", () => {
     const edited = await addRevenue(w, pm);
     const untouched = await addRevenue(w, pm);
     const record = await request(w, "payment_method", pm);
-    const real = createEntryStore(appDb);
     let bumped = false;
-    const store: Pick<EntryStore, "applyChanges"> = {
-      async applyChanges(tenantId, changes, extra) {
-        if (!bumped) {
-          bumped = true;
-          // Alguém edita pelo painel depois da leitura do lote (a versão sobe para 2).
-          await db.admin.query(
-            "update entries set description = 'editado no painel', version = version + 1 where id = $1",
-            [edited],
-          );
-        }
-        return real.applyChanges(tenantId, changes, extra);
-      },
-    };
-    await createRunFeeReapply(deps({ store }))(payload(w, record.id));
+    await createRunFeeReapply(
+      deps({
+        hooks: {
+          async beforeApply() {
+            if (!bumped) {
+              bumped = true;
+              // Alguém edita pelo painel depois da leitura do lote (a versão sobe para 2).
+              await db.admin.query(
+                "update entries set description = 'editado no painel', version = version + 1 where id = $1",
+                [edited],
+              );
+            }
+          },
+        },
+      }),
+    )(payload(w, record.id));
     // Relido e replanejado sobre a versão nova: a edição fica, a taxa entra em cima dela.
     expect(await entryRow(edited)).toMatchObject({
       description: "editado no painel",
@@ -304,20 +306,21 @@ describe("job fee-reapply: guardas", () => {
     const contested = await addRevenue(w, pm);
     const other = await addRevenue(w, pm);
     const record = await request(w, "payment_method", pm);
-    const real = createEntryStore(appDb);
-    const store: Pick<EntryStore, "applyChanges"> = {
-      async applyChanges(tenantId, changes, extra) {
-        // Toda tentativa encontra o lançamento disputado já editado de novo.
-        if (changes.some((c) => c.entry.id === contested)) {
-          await db.admin.query(
-            "update entries set description = 'editado de novo', version = version + 1 where id = $1",
-            [contested],
-          );
-        }
-        return real.applyChanges(tenantId, changes, extra);
-      },
-    };
-    await createRunFeeReapply(deps({ store }))(payload(w, record.id));
+    await createRunFeeReapply(
+      deps({
+        hooks: {
+          async beforeApply(changes) {
+            // Toda tentativa encontra o lançamento disputado já editado de novo.
+            if (changes.some((c) => c.entry.id === contested)) {
+              await db.admin.query(
+                "update entries set description = 'editado de novo', version = version + 1 where id = $1",
+                [contested],
+              );
+            }
+          },
+        },
+      }),
+    )(payload(w, record.id));
     expect(await entryRow(contested)).toMatchObject({
       fee_cents: "0",
       description: "editado de novo",
@@ -371,21 +374,22 @@ describe("job fee-reapply: mudanças durante a execução", () => {
     const moved = await addRevenue(w, pm);
     const stays = await addRevenue(w, pm);
     const record = await request(w, "payment_method", pm);
-    const real = createEntryStore(appDb);
     let bumped = false;
-    const store: Pick<EntryStore, "applyChanges"> = {
-      async applyChanges(tenantId, changes, extra) {
-        if (!bumped) {
-          bumped = true;
-          await db.admin.query(
-            "update entries set payment_method_id = $2, version = version + 1 where id = $1",
-            [moved, other],
-          );
-        }
-        return real.applyChanges(tenantId, changes, extra);
-      },
-    };
-    await createRunFeeReapply(deps({ store }))(payload(w, record.id));
+    await createRunFeeReapply(
+      deps({
+        hooks: {
+          async beforeApply() {
+            if (!bumped) {
+              bumped = true;
+              await db.admin.query(
+                "update entries set payment_method_id = $2, version = version + 1 where id = $1",
+                [moved, other],
+              );
+            }
+          },
+        },
+      }),
+    )(payload(w, record.id));
     expect(await entryRow(moved)).toMatchObject({ fee_cents: "0", version: 2 });
     expect(await versionRows(moved)).toHaveLength(0);
     expect(await entryRow(stays)).toMatchObject({ fee_cents: "320", version: 2 });
@@ -403,29 +407,30 @@ describe("job fee-reapply: mudanças durante a execução", () => {
     const expense = await addRevenue(w, pm);
     const removed = await addRevenue(w, pm);
     const record = await request(w, "payment_method", pm);
-    const real = createEntryStore(appDb);
     let bumped = false;
-    const store: Pick<EntryStore, "applyChanges"> = {
-      async applyChanges(tenantId, changes, extra) {
-        if (!bumped) {
-          bumped = true;
-          await db.admin.query(
-            "update entries set occurred_on = '2026-09-01', paid_on = '2026-09-01', version = version + 1 where id = $1",
-            [outside],
-          );
-          await db.admin.query(
-            "update entries set deleted_at = now(), version = version + 1 where id = $1",
-            [removed],
-          );
-          await db.admin.query(
-            `update entries set type = 'expense', sales_channel_id = null, version = version + 1 where id = $1`,
-            [expense],
-          );
-        }
-        return real.applyChanges(tenantId, changes, extra);
-      },
-    };
-    await createRunFeeReapply(deps({ store }))(payload(w, record.id));
+    await createRunFeeReapply(
+      deps({
+        hooks: {
+          async beforeApply() {
+            if (!bumped) {
+              bumped = true;
+              await db.admin.query(
+                "update entries set occurred_on = '2026-09-01', paid_on = '2026-09-01', version = version + 1 where id = $1",
+                [outside],
+              );
+              await db.admin.query(
+                "update entries set deleted_at = now(), version = version + 1 where id = $1",
+                [removed],
+              );
+              await db.admin.query(
+                `update entries set type = 'expense', sales_channel_id = null, version = version + 1 where id = $1`,
+                [expense],
+              );
+            }
+          },
+        },
+      }),
+    )(payload(w, record.id));
     for (const id of [outside, expense, removed]) {
       expect(await versionRows(id)).toHaveLength(0);
       expect(await entryRow(id)).toMatchObject({ fee_cents: "0" });
@@ -476,17 +481,19 @@ describe("job fee-reapply: retry no meio", () => {
     const ids = [];
     for (let i = 0; i < 5; i += 1) ids.push(await addRevenue(w, pm));
     const record = await request(w, "payment_method", pm);
-    const real = createEntryStore(appDb);
     let calls = 0;
-    const crashing: Pick<EntryStore, "applyChanges"> = {
-      async applyChanges(tenantId, changes, extra) {
-        calls += 1;
-        if (calls === 2) throw new Error("queda");
-        return real.applyChanges(tenantId, changes, extra);
-      },
-    };
     await expect(
-      createRunFeeReapply(deps({ store: crashing, batchSize: 2 }))(payload(w, record.id), {
+      createRunFeeReapply(
+        deps({
+          batchSize: 2,
+          hooks: {
+            async beforeApply() {
+              calls += 1;
+              if (calls === 2) throw new Error("queda");
+            },
+          },
+        }),
+      )(payload(w, record.id), {
         retryCount: 0,
         retryLimit: 3,
       }),
@@ -513,12 +520,15 @@ describe("job fee-reapply: falha e DLQ", () => {
     const pm = await addMethod(w, "Crédito", 320);
     await addRevenue(w, pm);
     const record = await request(w, "payment_method", pm);
-    const store: Pick<EntryStore, "applyChanges"> = {
-      async applyChanges() {
-        throw new Error("senha=segredo valor 12345");
-      },
-    };
-    const run = createRunFeeReapply(deps({ store }));
+    const run = createRunFeeReapply(
+      deps({
+        hooks: {
+          async beforeApply() {
+            throw new Error("senha=segredo valor 12345");
+          },
+        },
+      }),
+    );
     await expect(run(payload(w, record.id), { retryCount: 0, retryLimit: 3 })).rejects.toThrow();
     expect(await repo.get(w.tenantId, record.id)).toMatchObject({ status: "running" });
     await expect(run(payload(w, record.id), { retryCount: 3, retryLimit: 3 })).rejects.toThrow();

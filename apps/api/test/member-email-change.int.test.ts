@@ -369,7 +369,6 @@ describe("troca de contato cruzada com o convite de outra empresa (DD-51 i)", ()
     const inviteAccountant = createInviteAccountant({
       accountants: createAccessRepo(createDatabase(h.appPool)),
       directory: {
-        createEmailUser: (user) => real.createEmailUser(user),
         async findUserIdByEmail(address) {
           const found = await real.findUserIdByEmail(address);
           if (!swapped) {
@@ -422,7 +421,8 @@ describe("troca de contato cruzada com o convite de outra empresa (DD-51 i)", ()
       await h.db.admin.query("drop function join_other_company()");
     }
     expect(await contactOf(userId)).toEqual(before);
-    expect(await membershipsIn(c.tenantId, userId)).toHaveLength(1);
+    // A inserção do próprio gatilho também participa do rollback.
+    expect(await membershipsIn(c.tenantId, userId)).toHaveLength(0);
   });
 
   it.each([

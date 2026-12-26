@@ -1,7 +1,8 @@
 import type { OutboundPurpose } from "@app/core";
 import { and, asc, eq, gt } from "drizzle-orm";
 import { outboundMessages } from "../schema";
-import type { Database } from "./client";
+import { type Database, withTenant } from "./client";
+import { chargeQuery } from "./query-delivery";
 import { uuidv7 } from "./uuid";
 
 export interface NewOutboundMessage {
@@ -26,6 +27,11 @@ export interface StoredOutboundMessage {
  * Registro das mensagens que enviamos (papel `app_ingest`, porque a resposta a um número
  * desconhecido não tem tenant). Hoje alimenta o `DevMessageSender` e o chat de
  * desenvolvimento; o envio real (E10) grava aqui também, para a correção por reply.
+ *
+ * O relatório de uma consulta é gravado junto com a cobrança dela, numa transação do papel `app`:
+ * ou as duas linhas existem, ou nenhuma (RF20.Obs5). No envio real o transporte vem antes: se este
+ * registro falhar depois, a pessoa recebeu e não há saída nem cobrança. A retentativa reenvia; sem
+ * outra tentativa, a consulta entregue não conta.
  */
 export interface OutboundMessageRepo {
   save(message: NewOutboundMessage): Promise<void>;
@@ -33,10 +39,24 @@ export interface OutboundMessageRepo {
   listSince(toWaId: string, since: Date): Promise<readonly StoredOutboundMessage[]>;
 }
 
-export function createOutboundMessageRepo(db: Database): OutboundMessageRepo {
+export function createOutboundMessageRepo(dbs: {
+  ingest: Database;
+  app: Database;
+}): OutboundMessageRepo {
+  const { ingest: db, app } = dbs;
   return {
     async save(message) {
-      await db.insert(outboundMessages).values({ id: uuidv7(), ...message });
+      const row = { id: uuidv7(), ...message };
+      const { tenantId, inboundMessageId, purpose } = message;
+      // Sem empresa ou sem origem não há o que cobrar, mas a saída não se perde.
+      if (purpose !== "report" || tenantId === null || inboundMessageId === null) {
+        await db.insert(outboundMessages).values(row);
+        return;
+      }
+      await withTenant(app, tenantId, async (tx) => {
+        await tx.insert(outboundMessages).values(row);
+        await chargeQuery(tx, tenantId, inboundMessageId);
+      });
     },
 
     async listSince(toWaId, since) {

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createFakeItemCategorizer } from "@app/ai";
 import { type ColumnMapping, DOCUMENT_MAX_BYTES, err, ok } from "@app/core";
 import {
   entryListResponseSchema,
@@ -23,7 +24,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createSystemClock } from "../src/infra/clock";
 import { createAnalyzeImport } from "../src/modules/imports/analyze-import";
 import { createApplyImport } from "../src/modules/imports/apply-import";
-import { type AuthHarness, START, startAuthHarness } from "./support/auth-harness";
+import { finishPanelNfe } from "../src/modules/imports/register-panel-nfe";
+import { type AuthHarness, START, seedTrial, startAuthHarness } from "./support/auth-harness";
 import {
   IMPORT_ROUTE_MATRIX,
   type ImportMatrixFixture,
@@ -93,6 +95,7 @@ async function addTenant(name: string, unitNames: string[], status = "active") {
     name,
     status,
   ]);
+  await seedTrial(h.db, tenantId);
   const unitIds: string[] = [];
   for (const unitName of unitNames) {
     const id = uuidv7();
@@ -978,6 +981,53 @@ describe("XML de NF-e pelo painel (DD-48, P18)", () => {
         note.key,
       ]),
     ).toBe(1);
+  });
+
+  it("R18 F2 o painel segue categorizando sem a permissão de IA do canal", async () => {
+    const appDb = createDatabase(h.appPool);
+    const imports = createImportRepo(appDb);
+    const stored = await h.media.put({
+      tenantId: tenantA,
+      bytes: new TextEncoder().encode(nfe().xml),
+      contentType: "application/xml",
+    });
+    const id = uuidv7();
+    await admin(
+      `insert into imports (id, tenant_id, unit_id, kind, status, source, client_request_id,
+         file_key, file_name, file_sha256, file_size, created_by)
+       values ($1, $2, $3, 'nfe_xml', 'importing', 'web', $4, $5, 'nota.xml', 's', 1, $6)`,
+      [id, tenantA, unit1, crypto.randomUUID(), stored.key, who.owner.userId],
+    );
+    const record = await imports.findRecord(tenantA, id);
+    if (!record) throw new Error("lote do teste não encontrado");
+    const categorizer = createFakeItemCategorizer([["Mercearia"]]);
+    const outcome = await finishPanelNfe(
+      {
+        imports,
+        store: createEntryStore(appDb),
+        media: h.media,
+        appDb,
+        itemCategorizer: categorizer,
+        clock: createSystemClock(),
+        newId: uuidv7,
+      },
+      {
+        record,
+        viewer: {
+          userId: who.owner.userId,
+          actor: { role: "owner", permissions: [], panelAccess: true, units: "all" },
+        },
+      },
+    );
+    expect(outcome).toMatchObject({ kind: "completed" });
+    expect(categorizer.calls).toHaveLength(1);
+    expect(categorizer.calls[0]?.mayCallAgain).toBeUndefined();
+    const { rows } = await admin(
+      `select c.name from entries e join categories c on c.id = e.category_id
+       where e.import_id = $1`,
+      [id],
+    );
+    expect(rows).toEqual([{ name: "Mercearia" }]);
   });
 
   it("o contador não envia e outra empresa registra a mesma chave sem conflito", async () => {

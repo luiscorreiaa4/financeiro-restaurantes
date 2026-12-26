@@ -1,5 +1,6 @@
 "use client";
 
+import { accountAllows } from "@app/core";
 import type { ImportDetailResponse } from "@app/core/contracts";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -63,8 +64,16 @@ function LoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) 
   );
 }
 
-/** O que a pessoa vê abaixo do resumo, por situação do lote. */
-function StateBody({ scope, detail }: { scope: ImportsScope; detail: ImportDetailResponse }) {
+/** O que a pessoa vê abaixo do resumo, por situação do lote. Com `readOnly`, só o que é leitura. */
+function StateBody({
+  scope,
+  detail,
+  readOnly,
+}: {
+  scope: ImportsScope;
+  detail: ImportDetailResponse;
+  readOnly: boolean;
+}) {
   const { item } = detail;
   switch (item.status) {
     case "analyzing":
@@ -83,9 +92,11 @@ function StateBody({ scope, detail }: { scope: ImportsScope; detail: ImportDetai
       return (
         <div className="flex flex-col items-start gap-3 rounded-lg border p-4 text-sm">
           <p>{importErrorText(item.errorCode ?? "")}</p>
-          <Link href="/importacoes/nova" className={buttonVariants({ variant: "outline" })}>
-            Enviar outro arquivo
-          </Link>
+          {!readOnly && (
+            <Link href="/importacoes/nova" className={buttonVariants({ variant: "outline" })}>
+              Enviar outro arquivo
+            </Link>
+          )}
         </div>
       );
     case "awaiting_confirmation":
@@ -97,8 +108,8 @@ function StateBody({ scope, detail }: { scope: ImportsScope; detail: ImportDetai
           {item.canSeeRows ? (
             <div className="flex flex-col gap-4">
               {/* `key`: depois de uma releitura (versão nova) o formulário recomeça do mapeamento atual. */}
-              <MappingEditor key={item.version} scope={scope} detail={detail} />
-              <ImportPreview scope={scope} detail={detail} />
+              {!readOnly && <MappingEditor key={item.version} scope={scope} detail={detail} />}
+              <ImportPreview scope={scope} detail={detail} readOnly={readOnly} />
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">
@@ -118,11 +129,13 @@ function StateBody({ scope, detail }: { scope: ImportsScope; detail: ImportDetai
               Ver lançamentos importados
             </Link>
           )}
-          <UndoDialog
-            scope={scope}
-            item={item}
-            deadline={item.completedAt === null ? null : undoDeadline(item.completedAt)}
-          />
+          {!readOnly && (
+            <UndoDialog
+              scope={scope}
+              item={item}
+              deadline={item.completedAt === null ? null : undoDeadline(item.completedAt)}
+            />
+          )}
         </div>
       );
     case "undone":
@@ -139,9 +152,18 @@ function StateBody({ scope, detail }: { scope: ImportsScope; detail: ImportDetai
 /**
  * Página do lote (RF35.Obs1): resumo e o que fazer em cada situação. Quem não vê as linhas
  * (`canSeeRows` falso, RF35.Obs8) recebe só o resumo e, no lote concluído, o "Desfazer": a tela
- * não pede linha alguma e não usa `rows`, `problems`, `file` nem `totals` nesse caso.
+ * não pede linha alguma e não usa `rows`, `problems`, `file` nem `totals` nesse caso. Em conta que
+ * não grava (`readOnly`, RF37.R3 e R6) some o que altera; a leitura e os pedidos à API não mudam.
  */
-export function ImportDetailView({ scope, id }: { scope: ImportsScope; id: string }) {
+export function ImportDetailView({
+  scope,
+  id,
+  readOnly = false,
+}: {
+  scope: ImportsScope;
+  id: string;
+  readOnly?: boolean;
+}) {
   const detail = useImportDetail(scope, id);
   const isClient = useIsClient();
   useRefreshEntryDataOnCompleted(scope, detail.data?.item);
@@ -165,7 +187,7 @@ export function ImportDetailView({ scope, id }: { scope: ImportsScope; id: strin
       ) : (
         <>
           <ImportSummary item={detail.data.item} />
-          <StateBody scope={scope} detail={detail.data} />
+          <StateBody scope={scope} detail={detail.data} readOnly={readOnly} />
         </>
       )}
     </section>
@@ -177,5 +199,6 @@ export function ImportDetailScreen({ me }: { me: FullMe }) {
   const { id } = useParams<{ id: string }>();
   const scope = useImportsScope(me);
   // `key`: trocar de lote reinicia o que a tela guarda (por exemplo, o aviso de gravação).
-  return <ImportDetailView key={id} scope={scope} id={id} />;
+  const readOnly = !accountAllows(me.context.accountStatus, me.context.role).write;
+  return <ImportDetailView key={id} scope={scope} id={id} readOnly={readOnly} />;
 }

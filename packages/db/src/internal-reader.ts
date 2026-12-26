@@ -21,6 +21,7 @@ import {
 import { type SQL, sql } from "drizzle-orm";
 import type { Database } from "./client";
 import { InvalidCursorError, isCreatedAtText, toCents as toSafeInt } from "./entry-reader";
+import { quotaPlan } from "./tenant-limits-store";
 import { isUuid } from "./uuid";
 
 // Leituras do painel interno (RF38) com o papel `app_internal`, que enxerga todas as empresas.
@@ -132,6 +133,7 @@ const toAccountItem = (row: RawAccount): InternalAccountItem => ({
 });
 
 interface RawUsage extends Record<string, unknown> {
+  plan: string;
   id: string;
   name: string;
   total: string;
@@ -233,7 +235,7 @@ export function createInternalReader(db: Database, options: { now?: () => Date }
         trialEndsAt: account.trial_ends_at,
         units: units.rows,
         members: members.rows,
-        limits: { overrides: stored, effective: effectiveLimits(stored) },
+        limits: { overrides: stored, effective: effectiveLimits(stored, quotaPlan(account.plan)) },
       };
     },
 
@@ -243,7 +245,7 @@ export function createInternalReader(db: Database, options: { now?: () => Date }
       const from = sql`${range.from.toISOString()}::timestamptz`;
       const to = sql`${range.to.toISOString()}::timestamptz`;
       const { rows } = await db.execute<RawUsage>(sql`
-        select t.id, t.name,
+        select t.id, t.name, t.plan,
           coalesce(c.total, 0)::text as total,
           coalesce(c.transcription, 0)::text as transcription,
           coalesce(p.n, 0)::int as processed,
@@ -277,7 +279,10 @@ export function createInternalReader(db: Database, options: { now?: () => Date }
         total += BigInt(row.total);
         transcription += BigInt(row.transcription);
         processed += row.processed;
-        const quota = effectiveLimits({ queriesPerMonth: row.queries_quota }).queriesPerMonth;
+        const quota = effectiveLimits(
+          { queriesPerMonth: row.queries_quota },
+          quotaPlan(row.plan),
+        ).queriesPerMonth;
         return {
           tenant: { id: row.id, name: row.name },
           ...usageSums(toSafeInt(row.total), toSafeInt(row.transcription), row.processed),

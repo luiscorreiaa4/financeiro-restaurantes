@@ -45,6 +45,17 @@ export const TABLES = [
   "sales_channels",
   "sessions",
   "signup_verifications",
+  "subscription_commands",
+  "subscription_effects",
+  "subscription_events",
+  "subscription_intervals",
+  "subscription_invoices",
+  "subscription_packages",
+  "subscription_parts",
+  "subscription_purges",
+  "subscription_quotes",
+  "subscription_routing",
+  "subscriptions",
   "suppliers",
   "support_access_grants",
   "support_access_views",
@@ -114,7 +125,10 @@ export async function createTenant(admin: pg.Pool, name = "Restaurante"): Promis
   };
   const run = (sql: string, params: unknown[]) => admin.query(sql, params);
 
-  await run("insert into tenants (id, name) values ($1, $2)", [f.tenantId, name]);
+  await run(
+    "insert into tenants (id,name,trial_started_at,trial_ends_at) values ($1,$2,now()-interval '1 day',now()+interval '13 days')",
+    [f.tenantId, name],
+  );
   await run("insert into units (id, tenant_id, name) values ($1, $2, 'Matriz')", [
     f.unitId,
     f.tenantId,
@@ -304,6 +318,23 @@ export async function createTenant(admin: pg.Pool, name = "Restaurante"): Promis
      values ($1, $2, $3, $4, 'hash', 'other', 'teste', now() + interval '15 minutes', $3)`,
     [uuidv7(), f.tenantId, f.userId, `novo.${uuidv7()}@exemplo.com`],
   );
+  // Intervalos e rotas nascem automaticamente. A matriz exige também uma linha de cada recurso.
+  const inserts = insertsFor(f);
+  for (const table of [
+    "subscriptions",
+    "subscription_invoices",
+    "subscription_events",
+    "subscription_commands",
+    "subscription_effects",
+    "subscription_quotes",
+    "subscription_packages",
+    "subscription_parts",
+    "subscription_purges",
+  ]) {
+    const insertion = inserts[table];
+    if (!insertion) throw new Error(table);
+    await run(insertion.sql, insertion.params);
+  }
   // `tax_rules` é global e vem da migration 0032 (regras provisórias, P16): a fixture não insere.
   return f;
 }
@@ -314,7 +345,52 @@ export async function createTenant(admin: pg.Pool, name = "Restaurante"): Promis
  */
 export function insertsFor(f: TenantFixture): Record<string, { sql: string; params: unknown[] }> {
   const id = () => uuidv7();
+  const packageId = id();
   return {
+    subscriptions: {
+      sql: "insert into subscriptions(id,tenant_id) values($1,$2)",
+      params: [id(), f.tenantId],
+    },
+    subscription_invoices: {
+      sql: "insert into subscription_invoices(id,tenant_id,invoice_ref,issued_on,due_on,amount_cents,plan,billing_cycle,status) values($1,$2,$3,'2020-01-01','2020-01-01',100,'essential','monthly','void')",
+      params: [id(), f.tenantId, id()],
+    },
+    subscription_quotes: {
+      sql: "insert into subscription_quotes(id,tenant_id,user_id,catalog_version,version,plan,billing_cycle,contracted_units,total_cents,discount_cents,effective_on,expires_at) values($1,$2,$3,'test',1,'essential','monthly',1,100,0,'2020-01-01','2020-01-01')",
+      params: [id(), f.tenantId, f.userId],
+    },
+    subscription_commands: {
+      sql: "insert into subscription_commands(id,tenant_id,user_id,client_request_id,action,expected_version,cancellation_id,status) values($1,$2,$3,$4,'cancel',1,$5,'failed')",
+      params: [id(), f.tenantId, f.userId, crypto.randomUUID(), id()],
+    },
+    subscription_effects: {
+      sql: "insert into subscription_effects(id,tenant_id,generation,action,milestone,due_at,completed_at) values($1,$2,$3,'notice','D84',now(),now())",
+      params: [id(), f.tenantId, id()],
+    },
+    subscription_events: {
+      sql: "insert into subscription_events(id,tenant_id,provider_event_id,sequence,kind,occurred_at,details) values($1,$2,$3,999,'test',now(),'{}')",
+      params: [id(), f.tenantId, id()],
+    },
+    subscription_intervals: {
+      sql: "insert into subscription_intervals(id,tenant_id,valid_from,snapshot) values($1,$2,now(),'{}')",
+      params: [id(), f.tenantId],
+    },
+    subscription_routing: {
+      sql: 'insert into subscription_routing(id,tenant_id,valid_from,snapshot) values($1,$2,now(),\'{"tenantName":"Teste"}\')',
+      params: [id(), f.tenantId],
+    },
+    subscription_packages: {
+      sql: "insert into subscription_packages(id,tenant_id,user_id,client_request_id,selection,status) values($1,$2,$3,$4,'{}','failed')",
+      params: [packageId, f.tenantId, f.userId, crypto.randomUUID()],
+    },
+    subscription_parts: {
+      sql: "insert into subscription_parts(id,tenant_id,package_id,position,row_count) values($1,$2,$3,1,0)",
+      params: [id(), f.tenantId, packageId],
+    },
+    subscription_purges: {
+      sql: "insert into subscription_purges(id,tenant_id,generation,counts,verified_at) values($1,$2,$3,'{}',now())",
+      params: [id(), f.tenantId, id()],
+    },
     tenants: { sql: "insert into tenants (id, name) values ($1, 'X')", params: [id()] },
     units: {
       sql: "insert into units (id, tenant_id, name) values ($1, $2, 'Filial')",

@@ -7,6 +7,7 @@ import {
   ensureProcessInboundQueues,
   type ProcessInboundQueueConfig,
 } from "./process-inbound-queue";
+import { ensureSubscriptionQueues } from "./subscription-queue";
 
 export interface PgBossQueue extends JobQueue {
   stop(): Promise<void>;
@@ -29,6 +30,7 @@ export async function createPgBossQueue(
   await ensureExportQueues(boss);
   await ensureFeeReapplyQueues(boss);
   await ensureImportQueues(boss);
+  await ensureSubscriptionQueues(boss);
 
   return {
     async enqueue(queue, payload, options) {

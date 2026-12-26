@@ -1,6 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { meFixture } from "@/lib/api/me-fixture";
 import {
   fakeImportsApi,
   importFixture,
@@ -8,7 +9,7 @@ import {
   renderWithQuery,
   scopeOf,
 } from "./imports-test-helpers";
-import { NewImportView } from "./new-import-screen";
+import { NewImportScreen, NewImportView } from "./new-import-screen";
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: nav.push }) }));
@@ -70,5 +71,35 @@ describe("nova importação (RF35)", () => {
     await user.upload(screen.getByLabelText("Arquivo"), new File(["a,b"], "vendas.csv"));
     await user.click(screen.getByRole("button", { name: "Enviar" }));
     await waitFor(() => expect(nav.push).toHaveBeenCalledWith(`/importacoes/${importId(77)}`));
+  });
+});
+
+describe("nova importação: conta que não grava (RF37.R3, R6)", () => {
+  it.each(["read_only", "canceled"] as const)(
+    "conta %s: aviso no lugar do formulário",
+    (accountStatus) => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      const me = meFixture({ context: { ...meFixture().context, accountStatus } });
+      renderWithQuery(<NewImportScreen me={me} />);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Conta somente leitura: não é possível importar.",
+      );
+      expect(screen.queryByLabelText("Arquivo")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button")).not.toBeInTheDocument();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      fetchSpy.mockRestore();
+    },
+  );
+
+  it("conta ativa: o formulário aparece", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () => new Response(JSON.stringify({ units: UNITS }), { status: 200 }),
+      );
+    renderWithQuery(<NewImportScreen me={meFixture()} />);
+    expect(await screen.findByLabelText("Arquivo")).toBeInTheDocument();
+    fetchSpy.mockRestore();
   });
 });

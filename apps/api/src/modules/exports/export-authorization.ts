@@ -18,7 +18,9 @@ export async function authorizeExport(
   record: ExportRecord,
 ): Promise<ExportAuthorization> {
   const forbidden = { ok: false, code: "forbidden" } as const;
-  const resolution = resolvePanelContext(await access.listPanelMemberships(record.requestedBy), {
+  const memberships = await access.listPanelMemberships(record.requestedBy);
+  if (memberships.some((m) => m.tenantId === record.tenantId && m.limitedAccess)) return forbidden;
+  const resolution = resolvePanelContext(memberships, {
     tenantId: record.tenantId,
     unitId: record.unitChoice,
   });

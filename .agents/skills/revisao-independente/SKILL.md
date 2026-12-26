@@ -23,6 +23,8 @@ Aceite um pedido de revisão em arquivo ou os campos no chat. Exija tipo (por ta
 2. Para cada par de hashes, verifique os objetos com `git cat-file -t <hash>` e confira `git diff --no-ext-diff --no-textconv --name-status <base> <versão> -- <caminhos>` e o diff correspondente. Use `git show <versão>:<caminho>` para o trecho necessário de um arquivo autorizado. Compare os dois recortes sem contar duas vezes a mesma alteração. Um diff vazio pode ser normal no índice. Nunca conclua que todo o trabalho está coberto só porque um diff está vazio. Se um objeto expirou, um binário não puder ser inspecionado ou o recorte estiver incompleto, peça o complemento exato.
 3. Forme a primeira avaliação pelo plano e pelo código, **antes** de ler o relatório, resultados de terceiros ou pareceres anteriores. Só então compare as observações com as evidências relatadas. Se um risco sair do recorte, identifique o contrato ou trecho adicional necessário e aguarde antes de concluir sobre ele.
 
+Após formar seu parecer pelo código, requisitos e plano, confira se os testes e controles realmente provam cada garantia. Para dúvida concreta sem prova válida, indique ao executor o cenário e o filtro mínimo de `testes-direcionados` para a versão revisada. Preserve a revisão somente leitura e atribua o resultado a quem executou.
+
 ## Verificações pertinentes
 
 - Empresa, unidade, usuário e papel na leitura, escrita, cache, filas e exportação. Casos permitidos e negados com duas empresas fictícias, RLS e privilégios.

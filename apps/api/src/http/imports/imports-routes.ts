@@ -12,6 +12,7 @@ import {
   type ItemCategorizer,
   type JobQueue,
   type MediaStore,
+  type PanelWriteProof,
 } from "@app/core";
 import {
   IMPORT_ERROR_CODES,
@@ -36,7 +37,14 @@ import {
   importUploadQuerySchema,
   importUploadResponseSchema,
 } from "@app/core/contracts";
-import { IMPORTS_CLIENT_REQUEST_UNIQUE, isUniqueViolation } from "@app/db";
+import {
+  accountAuthorityIn,
+  createImportRepo,
+  IMPORTS_CLIENT_REQUEST_UNIQUE,
+  isUniqueViolation,
+  units as unitsTable,
+} from "@app/db";
+import { and, eq } from "drizzle-orm";
 import type { FastifyError, FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { enqueueAnalyzeImport, enqueueApplyImport } from "../../modules/imports/queues";
@@ -50,6 +58,8 @@ import {
   requirePermission,
   requireTenantRoute,
   requireWritable,
+  sendAccountDenial,
+  withPanelWrite,
 } from "../panel/panel-context";
 
 export type ImportsRoutesDeps = PanelDeps & {
@@ -84,6 +94,9 @@ const UNDO_STATUS: Readonly<Record<UndoImportErrorCode, number>> = {
 
 interface Caller {
   readonly tenantId: string;
+  readonly membershipId: string;
+  readonly sessionId: string;
+  readonly contextUnitId: string;
   readonly viewer: ImportViewer;
 }
 
@@ -94,6 +107,9 @@ function callerOf(request: FastifyRequest): Caller {
   }
   return {
     tenantId: request.panel.tenantId,
+    membershipId: request.panel.membershipId,
+    sessionId: request.session.sessionId,
+    contextUnitId: request.panel.unitId,
     viewer: { userId: request.session.userId, actor: request.panel.actor },
   };
 }
@@ -169,6 +185,7 @@ export const importsRoutes: FastifyPluginAsync<{ deps: ImportsRoutesDeps }> = as
   if (!app.hasRequestDecorator("session")) app.decorateRequest("session", null);
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (sendAccountDenial(error, reply)) return reply;
     const status =
       error.statusCode !== undefined && error.statusCode < 500 ? error.statusCode : 500;
     if (status >= 500) {
@@ -245,6 +262,49 @@ export const importsRoutes: FastifyPluginAsync<{ deps: ImportsRoutesDeps }> = as
     }
   }
 
+  /** Remove chave de tentativa rejeitada com propriedade comprovada. Nunca falha a resposta. */
+  async function deleteOrphan(
+    request: FastifyRequest,
+    tenantId: string,
+    key: string,
+  ): Promise<void> {
+    try {
+      await deps.media.delete({ tenantId, key });
+    } catch (error) {
+      request.log.error(
+        { errorName: error instanceof Error ? error.name : typeof error },
+        "falha ao remover arquivo órfão da importação",
+      );
+    }
+  }
+
+  /**
+   * Em erro durante criação (commit incerto), só remove se o banco confirmar que o lote não foi
+   * gravado nem referencia esta chave. Se a conferência falhar, preserva o arquivo para o dreno.
+   */
+  async function cleanupIfUnreferenced(
+    request: FastifyRequest,
+    tenantId: string,
+    importId: string,
+    userId: string,
+    clientRequestId: string,
+    key: string,
+  ): Promise<void> {
+    try {
+      const [byId, byKey] = await Promise.all([
+        deps.imports.findRecord(tenantId, importId),
+        deps.imports.findByClientRequest(tenantId, userId, clientRequestId),
+      ]);
+      if (byId?.fileKey === key || byKey?.fileKey === key) return;
+      await deleteOrphan(request, tenantId, key);
+    } catch (error) {
+      request.log.error(
+        { errorName: error instanceof Error ? error.name : typeof error },
+        "commit incerto na importação: arquivo preservado",
+      );
+    }
+  }
+
   /** XML: registra na própria requisição e responde com o lote concluído ou com a recusa. */
   async function processNfe(
     reply: FastifyReply,
@@ -252,7 +312,16 @@ export const importsRoutes: FastifyPluginAsync<{ deps: ImportsRoutesDeps }> = as
     record: ImportRecord,
     created: 200 | 201,
   ) {
-    const outcome = await finishPanelNfe(deps, { record, viewer: caller.viewer });
+    const panelWrite: PanelWriteProof = {
+      membershipId: caller.membershipId,
+      userId: caller.viewer.userId,
+      sessionId: caller.sessionId,
+      contextUnitId: caller.contextUnitId,
+      actor: caller.viewer.actor,
+      clock: deps.clock,
+      requiredAction: "fiscal:send_xml",
+    };
+    const outcome = await finishPanelNfe(deps, { record, viewer: caller.viewer, panelWrite });
     const item = await reread(caller, record.id);
     if (outcome.kind === "completed") {
       return reply
@@ -348,29 +417,101 @@ export const importsRoutes: FastifyPluginAsync<{ deps: ImportsRoutesDeps }> = as
           kind === "nfe_xml" ? "application/xml" : (CONTENT_TYPES[extension] ?? "text/csv"),
       });
 
-      let record: ImportRecord;
+      const newImportId = deps.newId();
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      const requiredAction = kind === "nfe_xml" ? "fiscal:send_xml" : "import:data";
+      type CreateOutcome =
+        | { kind: "created"; record: ImportRecord }
+        | { kind: "replay"; record: ImportRecord }
+        | { kind: "not_found" }
+        | { kind: "unit_inactive" }
+        | { kind: "forbidden" };
+
+      let outcome: CreateOutcome;
       try {
-        record = await deps.imports.create({
-          id: deps.newId(),
-          tenantId,
-          unitId,
-          kind,
-          status: kind === "nfe_xml" ? "importing" : "analyzing",
-          source: "web",
-          clientRequestId: key.data,
-          fileKey: stored.key,
-          fileName,
-          fileSha256: createHash("sha256").update(bytes).digest("hex"),
-          fileSize: bytes.length,
-          createdBy: viewer.userId,
+        outcome = await withPanelWrite(request, deps, async (tx) => {
+          const txRepo = createImportRepo(tx);
+          const already = await txRepo.findByClientRequest(tenantId, viewer.userId, key.data);
+          if (already) return { kind: "replay", record: already } as const;
+          if (!can(viewer.actor, requiredAction, { unitId })) {
+            return { kind: "forbidden" } as const;
+          }
+          if (viewer.actor.units !== "all" && !viewer.actor.units.includes(unitId)) {
+            return { kind: "not_found" } as const;
+          }
+          const [targetUnit] = await tx
+            .select({ id: unitsTable.id, status: unitsTable.status })
+            .from(unitsTable)
+            .where(and(eq(unitsTable.tenantId, tenantId), eq(unitsTable.id, unitId)))
+            .for("share");
+          if (!targetUnit) return { kind: "not_found" } as const;
+          if (targetUnit.status !== "active") return { kind: "unit_inactive" } as const;
+
+          const created = await txRepo.create({
+            id: newImportId,
+            tenantId,
+            unitId,
+            kind,
+            status: kind === "nfe_xml" ? "importing" : "analyzing",
+            source: "web",
+            clientRequestId: key.data,
+            fileKey: stored.key,
+            fileName,
+            fileSha256: sha256,
+            fileSize: bytes.length,
+            createdBy: viewer.userId,
+          });
+          return { kind: "created", record: created } as const;
         });
       } catch (error) {
-        if (!isUniqueViolation(error, IMPORTS_CLIENT_REQUEST_UNIQUE)) throw error;
-        // Corrida com a mesma chave: a transação perdedora sumiu; relê em transação nova.
-        const winner = await byKey();
-        if (!winner) return refuse(reply, 409, "already_submitted");
-        return replay(request, reply, caller, winner);
+        if (isUniqueViolation(error, IMPORTS_CLIENT_REQUEST_UNIQUE)) {
+          // Corrida com a mesma chave: a transação perdedora sumiu; relê em transação nova.
+          const winner = await byKey();
+          if (winner && winner.fileKey !== stored.key) {
+            await deleteOrphan(request, tenantId, stored.key);
+            return replay(request, reply, caller, winner);
+          }
+          if (winner) return replay(request, reply, caller, winner);
+          await cleanupIfUnreferenced(
+            request,
+            tenantId,
+            newImportId,
+            viewer.userId,
+            key.data,
+            stored.key,
+          );
+          return refuse(reply, 409, "already_submitted");
+        }
+        await cleanupIfUnreferenced(
+          request,
+          tenantId,
+          newImportId,
+          viewer.userId,
+          key.data,
+          stored.key,
+        );
+        throw error;
       }
+
+      if (outcome.kind === "replay") {
+        if (outcome.record.fileKey !== stored.key) {
+          await deleteOrphan(request, tenantId, stored.key);
+        }
+        return replay(request, reply, caller, outcome.record);
+      }
+      if (outcome.kind === "not_found") {
+        await deleteOrphan(request, tenantId, stored.key);
+        return notFound(reply);
+      }
+      if (outcome.kind === "unit_inactive") {
+        await deleteOrphan(request, tenantId, stored.key);
+        return refuse(reply, 422, "unit_inactive");
+      }
+      if (outcome.kind === "forbidden") {
+        await deleteOrphan(request, tenantId, stored.key);
+        return refuse(reply, 403, "forbidden");
+      }
+      const { record } = outcome;
 
       if (kind === "nfe_xml") return processNfe(reply, caller, record, 201);
 
@@ -465,24 +606,42 @@ export const importsRoutes: FastifyPluginAsync<{ deps: ImportsRoutesDeps }> = as
   });
 
   app.patch("/api/imports/:id/mapping", { preHandler: write }, async (request, reply) => {
-    const view = await visible(request);
-    if (!view) return notFound(reply);
-    if (!view.canSeeRows) return refuse(reply, 403, "forbidden");
+    const id = idSchema.safeParse((request.params as { id?: unknown }).id);
+    if (!id.success) return notFound(reply);
     const body = importMappingBodySchema.safeParse(request.body);
     if (!body.success) return refuse(reply, 400, "invalid_request");
     const caller = callerOf(request);
-    const importId = view.summary.id;
-    const result = await deps.imports.setMapping(
-      caller.tenantId,
-      importId,
-      { mapping: body.data.mapping, kind: body.data.kind },
-      body.data.expectedVersion,
-    );
-    if (!result.ok) {
-      return refuse(reply, result.reason === "not_found" ? 404 : 409, result.reason);
+    const importId = id.data;
+    const outcome = await withPanelWrite(request, deps, async (tx) => {
+      const txRepo = createImportRepo(tx);
+      const view = await txRepo.findForActor(caller.tenantId, importId, caller.viewer);
+      if (!view) return { kind: "not_found" } as const;
+      if (!view.canSeeRows) return { kind: "forbidden" } as const;
+      await accountAuthorityIn(tx, caller.tenantId, {
+        kind: "panel",
+        membershipId: caller.membershipId,
+        userId: caller.viewer.userId,
+        unitId: view.summary.unitId,
+      });
+      const result = await txRepo.setMapping(
+        caller.tenantId,
+        importId,
+        { mapping: body.data.mapping, kind: body.data.kind },
+        body.data.expectedVersion,
+      );
+      return { kind: "done", result } as const;
+    });
+    if (outcome.kind === "not_found") return notFound(reply);
+    if (outcome.kind === "forbidden") return refuse(reply, 403, "forbidden");
+    if (!outcome.result.ok) {
+      return refuse(
+        reply,
+        outcome.result.reason === "not_found" ? 404 : 409,
+        outcome.result.reason,
+      );
     }
     const job = { tenantId: caller.tenantId, importId };
-    if (!(await enqueue(request, "analyzing", job, result.version, "mark_failed"))) {
+    if (!(await enqueue(request, "analyzing", job, outcome.result.version, "mark_failed"))) {
       return refuse(reply, 503, "queue_unavailable");
     }
     const item = await reread(caller, importId);
@@ -490,63 +649,89 @@ export const importsRoutes: FastifyPluginAsync<{ deps: ImportsRoutesDeps }> = as
   });
 
   app.patch("/api/imports/:id/rows/:position", { preHandler: write }, async (request, reply) => {
-    const view = await visible(request);
-    if (!view) return notFound(reply);
-    if (!view.canSeeRows) return refuse(reply, 403, "forbidden");
+    const id = idSchema.safeParse((request.params as { id?: unknown }).id);
+    if (!id.success) return notFound(reply);
     const body = importDecisionBodySchema.safeParse(request.body);
     if (!body.success) return refuse(reply, 400, "invalid_request");
     const position = positionSchema.safeParse((request.params as { position?: unknown }).position);
     if (!position.success) return notFound(reply);
     const caller = callerOf(request);
-    const result = await deps.imports.setDecision(
-      caller.tenantId,
-      view.summary.id,
-      position.data,
-      body.data,
-      caller.viewer,
-    );
-    if (!result.ok) {
+    const importId = id.data;
+    const outcome = await withPanelWrite(request, deps, async (tx) => {
+      const txRepo = createImportRepo(tx);
+      const view = await txRepo.findForActor(caller.tenantId, importId, caller.viewer);
+      if (!view) return { kind: "not_found" } as const;
+      if (!view.canSeeRows) return { kind: "forbidden" } as const;
+      await accountAuthorityIn(tx, caller.tenantId, {
+        kind: "panel",
+        membershipId: caller.membershipId,
+        userId: caller.viewer.userId,
+        unitId: view.summary.unitId,
+      });
+      const result = await txRepo.setDecision(
+        caller.tenantId,
+        importId,
+        position.data,
+        body.data,
+        caller.viewer,
+      );
+      return { kind: "done", result } as const;
+    });
+    if (outcome.kind === "not_found") return notFound(reply);
+    if (outcome.kind === "forbidden") return refuse(reply, 403, "forbidden");
+    if (!outcome.result.ok) {
       const status = {
         not_found: 404,
         invalid_state: 409,
         row_has_error: 422,
         invalid_entry: 422,
         entry_taken: 409,
-      }[result.reason];
-      return refuse(reply, status, result.reason);
+      }[outcome.result.reason];
+      return refuse(reply, status, outcome.result.reason);
     }
-    return importResponseSchema.parse({ item: await reread(caller, view.summary.id) });
+    return importResponseSchema.parse({ item: await reread(caller, importId) });
   });
 
   app.post("/api/imports/:id/confirm", { preHandler: write }, async (request, reply) => {
-    const view = await visible(request);
-    if (!view) return notFound(reply);
-    if (!view.canSeeRows) return refuse(reply, 403, "forbidden");
+    const id = idSchema.safeParse((request.params as { id?: unknown }).id);
+    if (!id.success) return notFound(reply);
     const body = importConfirmBodySchema.safeParse(request.body);
     if (!body.success) return refuse(reply, 400, "invalid_request");
     const caller = callerOf(request);
-    const { id: importId, status, version } = view.summary;
+    const importId = id.data;
     const { expectedVersion } = body.data;
 
-    // Reenvio da mesma confirmação com o lote ainda gravando (a API pode ter caído antes de
-    // enfileirar): só enfileira de novo.
-    let jobVersion = version;
-    const resend = status === "importing" && version === expectedVersion + 1;
-    if (!resend) {
-      const result = await deps.imports.confirm(
+    const outcome = await withPanelWrite(request, deps, async (tx) => {
+      const txRepo = createImportRepo(tx);
+      const view = await txRepo.findForActor(caller.tenantId, importId, caller.viewer);
+      if (!view) return { kind: "not_found" } as const;
+      if (!view.canSeeRows) return { kind: "forbidden" } as const;
+      await accountAuthorityIn(tx, caller.tenantId, {
+        kind: "panel",
+        membershipId: caller.membershipId,
+        userId: caller.viewer.userId,
+        unitId: view.summary.unitId,
+      });
+      const { status, version } = view.summary;
+      const resend = status === "importing" && version === expectedVersion + 1;
+      if (resend) return { kind: "ok", version, resend: true } as const;
+      const result = await txRepo.confirm(
         caller.tenantId,
         importId,
         expectedVersion,
         caller.viewer.userId,
       );
-      if (!result.ok) {
-        return refuse(reply, result.reason === "not_found" ? 404 : 409, result.reason);
-      }
-      jobVersion = result.version;
+      if (!result.ok) return { kind: "error", reason: result.reason } as const;
+      return { kind: "ok", version: result.version, resend: false } as const;
+    });
+    if (outcome.kind === "not_found") return notFound(reply);
+    if (outcome.kind === "forbidden") return refuse(reply, 403, "forbidden");
+    if (outcome.kind === "error") {
+      return refuse(reply, outcome.reason === "not_found" ? 404 : 409, outcome.reason);
     }
     const job = { tenantId: caller.tenantId, importId };
-    const onFailure = resend ? "keep" : "mark_failed";
-    if (!(await enqueue(request, "importing", job, jobVersion, onFailure))) {
+    const onFailure = outcome.resend ? "keep" : "mark_failed";
+    if (!(await enqueue(request, "importing", job, outcome.version, onFailure))) {
       return refuse(reply, 503, "queue_unavailable");
     }
     const item = await reread(caller, importId);
@@ -557,11 +742,17 @@ export const importsRoutes: FastifyPluginAsync<{ deps: ImportsRoutesDeps }> = as
     const id = idSchema.safeParse((request.params as { id?: unknown }).id);
     if (!id.success) return notFound(reply);
     const caller = callerOf(request);
-    // O caso de uso começa por `findForActor`.
+    // O caso de uso executa `undoIn` atômico com trava da assinatura, sessão exata e folha.
     const result = await undoImport({
       tenantId: caller.tenantId,
       importId: id.data,
       viewer: caller.viewer,
+      guard: {
+        membershipId: caller.membershipId,
+        unitId: caller.contextUnitId,
+        sessionId: caller.sessionId,
+        clock: deps.clock,
+      },
     });
     if (!result.ok) return refuse(reply, UNDO_STATUS[result.error.code], result.error.code);
     return importUndoResponseSchema.parse({

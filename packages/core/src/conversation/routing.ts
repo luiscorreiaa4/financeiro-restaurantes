@@ -57,8 +57,26 @@ export interface RouteInput {
  * Resposta a uma mensagem nossa que não é confirmação (ajuda, aviso) não é correção.
  */
 export function decideRoute(input: RouteInput): Route {
-  const { resolution, message, replyTarget, hasPendingQuestion } = input;
-  if (resolution.kind === "unknown") return { kind: "unknown_sender" };
+  if (input.resolution.kind === "unknown") return { kind: "unknown_sender" };
+  return routeKnownSender(input);
+}
+
+/**
+ * Citando uma confirmação, esta mensagem corrige ou desfaz os lançamentos dela (RF17.R1,
+ * RF18.R2)? Só para isso a confirmação feita a outra pessoa pode escolher a empresa. Sai da
+ * mesma precedência de `decideRoute`, antes de se conhecer o remetente.
+ */
+export function changesCitedEntries(message: RouteInput["message"]): boolean {
+  const route = routeKnownSender({
+    message,
+    replyTarget: { outboundMessageId: "", inboundMessageId: null, purpose: "confirmation" },
+    hasPendingQuestion: false,
+  });
+  return route.kind === "correction" || (route.kind === "command" && route.command === "undo");
+}
+
+function routeKnownSender(input: Omit<RouteInput, "resolution">): Route {
+  const { message, replyTarget, hasPendingQuestion } = input;
 
   if (message.type === "unsupported") return { kind: "unsupported" };
   // Documento (XML de NF-e, planilha, extrato) não é resposta a pergunta nem correção: o fluxo
@@ -73,7 +91,11 @@ export function decideRoute(input: RouteInput): Route {
     const shortcut = parseSummaryShortcut(text);
     if (shortcut !== null) return { kind: "summary_shortcut", ...shortcut };
   }
-  if (replyTarget?.purpose === "confirmation") return { kind: "correction", target: replyTarget };
+  if (replyTarget?.purpose === "confirmation") {
+    // Foto é um comprovante novo (RF14), mesmo citando: a correção é texto ou áudio (RF17).
+    if (message.type === "image") return { kind: "extract" };
+    return { kind: "correction", target: replyTarget };
+  }
   if (hasPendingQuestion) return { kind: "pending_answer" };
   return { kind: "extract" };
 }

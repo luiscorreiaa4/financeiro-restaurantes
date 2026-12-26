@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { PLAN_CATALOG, type PlanCatalog, TRIAL_DAYS } from "@app/core";
 import {
   createAccessRepo,
   createAccountantProfileRepo,
@@ -8,6 +9,7 @@ import {
   createDatabase,
   createEntryStore,
   createFeeReapplyRepo,
+  createFileGate,
   createImportRepo,
   createInternalAuditStore,
   createInternalReader,
@@ -43,6 +45,7 @@ import { createMemoryEmailSender } from "../../src/infra/email/memory-email-send
 import { createExportLinkSigner } from "../../src/infra/exports/export-link";
 import { createInMemoryExportStore } from "../../src/infra/exports/local-export-store";
 import { InMemoryQueue } from "../../src/infra/in-memory-queue";
+import { createLogger } from "../../src/infra/logger";
 import { createInMemoryMediaStore } from "../../src/infra/media/local-media-store";
 import { createCheckEntry, createCheckSession } from "../../src/modules/auth/check-session";
 import { createQueriesQuotaFor } from "../../src/modules/internal/effective-limits-for";
@@ -56,6 +59,9 @@ import {
   createRecoverPassword,
   createRequestRecoveryLink,
 } from "../../src/modules/recovery/recover-password";
+import { createFullExport } from "../../src/modules/subscription/full-export";
+import { createWakeBilling } from "../../src/modules/subscription/queues";
+import { createBillingService } from "../../src/modules/subscription/reconcile";
 
 export const ORIGIN = "http://localhost:3000";
 /** Número do produto nos testes (RF05.R2): cadastrá-lo como colaborador é recusado. */
@@ -86,7 +92,17 @@ export interface ExportsTestKit {
   failNext: boolean;
 }
 
+/** Pacote integral (RF37.R6): o serviço do worker sobre a fila e o armazenamento de `exports`. */
+export interface PackagesTestKit {
+  service: ReturnType<typeof createFullExport>;
+  /** Falso simula a composição sem worker da assinatura. */
+  available: boolean;
+}
+
 export interface AuthHarness {
+  packages: PackagesTestKit;
+  /** Dreno do encerramento (RF37.R6), o mesmo da rota de download. */
+  gate: ReturnType<typeof createFileGate>;
   exports: ExportsTestKit;
   /** Arquivos das importações; os jobs vão para `exports.jobs`, a mesma fila falsa. */
   media: ReturnType<typeof createInMemoryMediaStore>;
@@ -138,7 +154,23 @@ export interface AuthHarness {
   seedDev(): Promise<void>;
 }
 
-export async function startAuthHarness(): Promise<AuthHarness> {
+/** Fixture do painel: acompanha o relógio injetado, com o prazo de teste da F9. */
+export async function seedTrial(db: TestDatabase, tenantId: string, now = new Date()) {
+  await db.admin.query("update tenants set trial_started_at=$2,trial_ends_at=$3 where id=$1", [
+    tenantId,
+    now,
+    new Date(now.getTime() + TRIAL_DAYS * 86_400_000),
+  ]);
+  await db.admin.query("insert into subscriptions(id,tenant_id,created_at) values ($1,$2,$3)", [
+    uuidv7(),
+    tenantId,
+    now,
+  ]);
+}
+
+export async function startAuthHarness(
+  planCatalog: PlanCatalog = PLAN_CATALOG,
+): Promise<AuthHarness> {
   const limits: { mergeLimit: number | undefined } = { mergeLimit: undefined };
   const db = await startTestDatabase();
   const authPool = createPool(db.urls.auth);
@@ -146,6 +178,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(START);
   const clock = createSystemClock();
+  const gate = createFileGate({ connectionString: db.urls.app, appDb: createDatabase(appPool) });
   const store = createAuthStore(createDatabase(authPool), clock);
   const email = createMemoryEmailSender();
   const tasks = createBackgroundTasks({ onError: () => undefined, onDrop: () => undefined });
@@ -186,11 +219,48 @@ export async function startAuthHarness(): Promise<AuthHarness> {
   const checkSession = createCheckSession({ gateway, access: store, clock });
   const checkEntry = createCheckEntry({ gateway, access: store, clock });
   const panel = {
+    planCatalog,
+    clock,
     checkSession,
     checkEntry,
     access: createPanelAccessStore(createDatabase(authPool), createDatabase(appPool)),
     appDb: createDatabase(appPool),
     secure: true,
+  };
+  const jobLogger = createLogger("debug", { write: (line) => logLines.push(line) });
+  const packages: PackagesTestKit = {
+    service: createFullExport({
+      appDb: panel.appDb,
+      store: exportsKit.store,
+      queue: fakeQueue,
+      clock,
+      logger: jobLogger,
+      notify: async () => undefined,
+    }),
+    available: true,
+  };
+  const subscription = {
+    planCatalog,
+    clock,
+    appDb: panel.appDb,
+    // Como na composição: a rota só registra o comando, sem adaptador de cobrança.
+    registerCommandIn: createBillingService({
+      appDb: panel.appDb,
+      clock,
+      catalog: planCatalog,
+      logger: jobLogger,
+      gateway: {
+        submit: async () => {
+          throw new Error("fora da rota");
+        },
+        reconcile: async () => [],
+      },
+      notify: async () => undefined,
+    }).registerCommandIn,
+    wakeBilling: createWakeBilling({ queue: fakeQueue, logger: jobLogger }),
+    queries: createWhatsappQueryStore(panel.appDb),
+    quotaFor: createQueriesQuotaFor(createTenantLimitsStore(panel.appDb)),
+    newId: uuidv7,
   };
   const app = buildApp(
     { LOG_LEVEL: "debug", APP_URL: ORIGIN },
@@ -260,7 +330,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
           },
         }),
       },
-      entries: { ...panel, clock, store: createEntryStore(panel.appDb), newId: uuidv7 },
+      entries: { ...panel, clock, newId: uuidv7 },
       reports: { ...panel, taxRepo: createTaxRepo(panel.appDb) },
       settings: {
         ...panel,
@@ -283,9 +353,11 @@ export async function startAuthHarness(): Promise<AuthHarness> {
         productPhoneE164: PRODUCT_PHONE,
         email,
         loginUrl: `${ORIGIN}/login`,
-        deleteSessionsExcept: (userId, keep) => store.deleteSessionsExcept(userId, keep),
       },
       restricted: {
+        planCatalog,
+        appDb: panel.appDb,
+        clock,
         checkEntry,
         ownedUnits: createOwnedUnitsStore(createDatabase(authPool)),
         unitSettings: createUnitSettingsRepo(panel.appDb),
@@ -294,6 +366,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
         ...panel,
         clock,
         store: exportsKit.store,
+        gate,
         linkSigner: exportsKit.signer,
         queue: fakeQueue,
         newId: uuidv7,
@@ -314,6 +387,27 @@ export async function startAuthHarness(): Promise<AuthHarness> {
         clock,
         queries: createWhatsappQueryStore(panel.appDb),
         quotaFor: createQueriesQuotaFor(createTenantLimitsStore(panel.appDb)),
+      },
+      subscription: { ...panel, ...subscription },
+      fullExport: {
+        ...panel,
+        requestFullExport: packages.service.requestFullExport,
+        get generationAvailable() {
+          return packages.available;
+        },
+        store: exportsKit.store,
+        gate,
+      },
+      restrictedSubscription: {
+        ...subscription,
+        checkEntry,
+        ownedUnits: createOwnedUnitsStore(createDatabase(authPool)),
+        requestFullExport: packages.service.requestFullExport,
+        get generationAvailable() {
+          return packages.available;
+        },
+        store: exportsKit.store,
+        gate,
       },
       logStream: { write: (line) => logLines.push(line) },
     },
@@ -401,6 +495,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
     const userId = uuidv7();
     const tenantId = uuidv7();
     await db.admin.query("insert into tenants (id, name) values ($1, 'Restaurante')", [tenantId]);
+    await seedTrial(db, tenantId);
     // O painel exige ao menos uma unidade ativa (DD-31): sem ela o vínculo não abre o login.
     if (options.withUnit !== false) {
       await db.admin.query("insert into units (id, tenant_id, name) values ($1, $2, 'Matriz')", [
@@ -436,7 +531,9 @@ export async function startAuthHarness(): Promise<AuthHarness> {
   };
 
   return {
+    gate,
     exports: exportsKit,
+    packages,
     media,
     reprocessQueue,
     internalStaff,
@@ -473,6 +570,7 @@ export async function startAuthHarness(): Promise<AuthHarness> {
     async stop() {
       vi.useRealTimers();
       await app?.close();
+      await gate?.close();
       await authPool?.end();
       await appPool?.end();
       await db?.stop();

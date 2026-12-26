@@ -119,7 +119,7 @@ Notas:
 
 - Empresa e unidade ativas do painel vêm do cookie `fr_ctx` (DD-31), revalidado a cada requisição contra `memberships` e `tenants.status`.
 - `X-Context` diferente do contexto do cookie responde 409.
-- **Modo restrito (DD-33):** é um estado da sessão **sem `PanelContext`**, não um "contexto sem unidade" (isso ajusta o item 1 da DD-32). `servesPanel`, `PanelContext` e `fr_ctx` não mudam; como toda rota de tenant exige `PanelContext`, a sessão restrita é recusada por construção (RNF02.R8). Uma função pura do core classifica o usuário em `full`, `restricted` ou `refused`; só `GET /api/me`, `POST /api/companies` e `sign-out` aceitam a sessão restrita.
+- **Modo restrito (DD-33):** sessão sem `PanelContext`. Uma função pura do core classifica o acesso em `full`, `restricted` ou `refused`. Sessões `no_membership` podem usar `GET /api/me`, `POST /api/companies` e `sign-out`. Sessões `owner_no_unit` também podem usar as rotas específicas de reativação de unidade (DD-43). A F9 acrescenta assinatura e portabilidade integral em rotas de vínculo próprio (DD-55). Elas releem sessão e vínculo de Dono ativo de empresa sem unidade ativa, inclusive quando o Dono abre o painel por outra empresa. As rotas de tenant que exigem `PanelContext` recusam a sessão restrita por construção (RNF02.R8).
 - Escritas da API: hook global que confere `Origin` (RNF01.R10, DD-33), com o webhook do WhatsApp como única exceção.
 - `app_auth` lê `tenants(id, name, status)`, `units(id, tenant_id, status)` e `membership_units` (migration 0017); o painel lê dados de tenant pelo papel `app` com `withTenant`.
 
@@ -193,8 +193,15 @@ Situação conferida contra `packages/db/schema` e `packages/core` em 29/10/2026
 
 Toda tabela nova segue a regra `.claude/rules/tabela-nova.md` (`tenant_id`, RLS, política, atualização do `schema.test.ts` e do `fixtures.ts`).
 
-## Infraestrutura
+## Assinatura, portabilidade e encerramento (F9)
 
+- A F9 calcula a situação efetiva no core e a revalida ao montar o contexto, consumir jobs e gravar sob trava da assinatura. A projeção da situação fica disponível ao painel e ao canal. Os dados comerciais são acessíveis só pelo vínculo de Dono autorizado (RF37, DD-55).
+- A portabilidade integral monta partes ZIP ordenadas por cursor com lançamentos e versões de todas as unidades em uma seleção fixada. Geração, aviso, link e download revalidam vínculo e situação. O download autenticado usa um link temporário sob o mesmo vínculo, inclusive para o Dono sem unidade ativa (RF29, RF37).
+- Encerramento e reversão usam a mesma trava e geração de cancelamento. Após a janela de entrega, a transação de fechamento invalida o acesso, trata os dados SQL e persiste um manifesto técnico de remoção. A limpeza de arquivos pode ser retomada por geração. A conferência do manifesto e do inventário SQL permite atestar a eliminação (RF37, RNF03.R4).
+- O fechamento é uma transação administrativa única por empresa. Um advisory lock por empresa serve de dreno: quem grava ou entrega arquivo segura o compartilhado, e o fechamento tenta o exclusivo sem esperar. Isso exige conexão direta com o Postgres, sem pooler em modo de transação. Depois de `closed`, o gatilho `refuse_closed_company` recusa dado novo (23514), e a limpeza remove os arquivos pelo prefixo da empresa, com o manifesto como prova (RF37.R6, DD-55).
+- Na integração da F11, PDF e perguntas são leituras sujeitas a permissões, permitidas em `read_only` e só ao Dono até o fim de D90 quando a conta estiver `canceled`. A F11 amplia o inventário de encerramento para os próprios registros de PDF, histórico, reservas associadas e jobs, sobre a base das migrations integradas da F9.
+
+## Infraestrutura
 - **Postgres gerenciado** na região São Paulo, com backup diário e point-in-time recovery (Supabase, Neon ou AWS RDS `sa-east-1`).
 - **API e workers** como containers (Railway, Render, Fly.io ou AWS ECS), mesma imagem com comando diferente.
 - **Web** na Vercel ou no mesmo provedor da API.

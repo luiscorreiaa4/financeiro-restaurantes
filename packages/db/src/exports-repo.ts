@@ -190,7 +190,8 @@ export const exportsRepo = {
     tx: Transaction,
     input: {
       tenantId: string;
-      actorId: string;
+      /** Nulo quando ninguém pediu: a entrega automática do RF37.R6. */
+      actorId: string | null;
       action: ExportAuditAction;
       exportId: string;
       metadata: Record<string, unknown>;

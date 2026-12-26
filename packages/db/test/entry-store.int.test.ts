@@ -16,6 +16,7 @@ import { createTenantConversationRepo } from "../src/tenant-conversation-repo";
 import { uuidv7 } from "../src/uuid";
 import { startTestDatabase, type TestDatabase } from "./database";
 import { createTenant, type TenantFixture } from "./fixtures";
+import { runBlockedBy } from "./lock";
 
 let db: TestDatabase;
 let a: TenantFixture;
@@ -437,7 +438,6 @@ describe("EntryStore: pergunta pendente", () => {
       expiresAt: new Date(Date.now() + 3600_000),
     });
     const first = await inbound(f);
-    const second = await inbound(f);
     const base = {
       tenantId: f.tenantId,
       userId: f.userId,
@@ -459,6 +459,13 @@ describe("EntryStore: pergunta pendente", () => {
       inboundMessageId: first,
       openPendingQuestion: open(uuidv7()),
     });
+    await db.admin.query(
+      `insert into outbound_messages (id, tenant_id, inbound_message_id, wa_message_id, to_wa_id, purpose, text)
+       values ($1, $2, $3, $4, '551187654321', 'question', 'Qual foi o valor?')`,
+      [uuidv7(), f.tenantId, first, `out.${uuidv7()}`],
+    );
+    // A que a pessoa recebeu não é substituída.
+    const second = await inbound(f);
     await expect(
       store().register({
         ...base,
@@ -466,6 +473,94 @@ describe("EntryStore: pergunta pendente", () => {
         openPendingQuestion: open(uuidv7()),
       }),
     ).rejects.toThrow();
+  });
+
+  // Segundos em relação ao envio: quando a pessoa mandou (Meta) e quando chegou.
+  it.each([
+    ["na borda da folga", -2, 1, true],
+    ["um milissegundo além da folga", -2.001, 1, false],
+    ["depois de a pergunta sair", 10, 11, true],
+    ["antes de sair, com webhook atrasado", -60, 60, false],
+    ["chegou antes de a pergunta sair", 30, -1, false],
+    ["sem timestamp, chegou depois", null, 1, true],
+    ["sem timestamp, chegou antes", null, -1, false],
+    ["timestamp ilegível, chegou antes", "abc", -1, false],
+  ] as const)("a resposta vê a pergunta: %s", async (_case, sentBefore, arrived, delivered) => {
+    const f = await createTenant(db.admin, "Restaurante M2");
+    await db.admin.query("delete from pending_questions where tenant_id=$1", [f.tenantId]);
+    const sent = Math.floor(Date.now() / 1000);
+    // A chegada não muda depois de gravada: cada mensagem nasce com a sua.
+    const add = async (receivedAt: number, timestamp: string | null) => {
+      const id = uuidv7();
+      await db.admin.query(
+        `insert into inbound_messages (id, tenant_id, user_id, wa_message_id, type, raw, status, received_at)
+         values ($1, $2, $3, $4, 'text', $5, 'processing', to_timestamp($6))`,
+        [
+          id,
+          f.tenantId,
+          f.userId,
+          `wamid.${id}`,
+          JSON.stringify({ message: timestamp === null ? {} : { timestamp } }),
+          receivedAt,
+        ],
+      );
+      return id;
+    };
+    const origin = await add(sent - 3600, null);
+    // O envio cai em `sent` mais a fração que passa da folga.
+    const fraction = typeof sentBefore === "number" ? sentBefore % 1 : 0;
+    const stamp =
+      typeof sentBefore === "number" ? String(sent + Math.trunc(sentBefore)) : sentBefore;
+    const reply = await add(sent + arrived, stamp);
+    await db.admin.query(
+      `insert into pending_questions (id, tenant_id, user_id, inbound_message_id, draft, question, expires_at)
+       values ($1, $2, $3, $4, '{}', 'Qual foi o valor?', now() + interval '1 day')`,
+      [uuidv7(), f.tenantId, f.userId, origin],
+    );
+    await db.admin.query(
+      `insert into outbound_messages (id, tenant_id, inbound_message_id, wa_message_id, to_wa_id, purpose, text, created_at)
+       values ($1, $2, $3, $4, '551187654321', 'question', 'Qual foi o valor?', to_timestamp($5))`,
+      [uuidv7(), f.tenantId, origin, `out.${uuidv7()}`, sent - fraction],
+    );
+    const found = await store().findOpenPendingQuestion({
+      tenantId: f.tenantId,
+      userId: f.userId,
+      now: new Date(),
+      answerableBy: reply,
+    });
+    expect(found?.delivered).toBe(delivered);
+  });
+
+  it("o envio de outra pergunta não conta como o desta", async () => {
+    const f = await createTenant(db.admin, "Restaurante R16");
+    await db.admin.query("delete from pending_questions where tenant_id=$1", [f.tenantId]);
+    const other = await inbound(f);
+    const mine = await inbound(f);
+    await db.admin.query(
+      `insert into outbound_messages (id, tenant_id, inbound_message_id, wa_message_id, to_wa_id, purpose, text)
+       values ($1, $2, $3, $4, '551187654321', 'question', 'outra')`,
+      [uuidv7(), f.tenantId, other, `out.${uuidv7()}`],
+    );
+    await store().register({
+      tenantId: f.tenantId,
+      userId: f.userId,
+      inboundMessageId: mine,
+      entries: [],
+      newSuppliers: [],
+      usage: [],
+      openPendingQuestion: {
+        id: uuidv7(),
+        draft: {},
+        question: "Qual foi o valor?",
+        expiresAt: new Date(Date.now() + 3600_000),
+      },
+    });
+    const who = { tenantId: f.tenantId, userId: f.userId, now: new Date() };
+    expect((await store().findOpenPendingQuestion(who))?.delivered).toBe(false);
+    const answer = await inbound(f, "50");
+    expect(
+      (await store().findOpenPendingQuestion({ ...who, answerableBy: answer }))?.delivered,
+    ).toBe(false);
   });
 
   it("fechar a pergunta ao responder a tira da lista de abertas e grava os lançamentos juntos", async () => {
@@ -523,6 +618,7 @@ describe("EntryStore: pergunta pendente", () => {
       await conversation.hasPendingQuestion({
         tenantId: f.tenantId,
         userId: f.userId,
+        messageId: f.inboundMessageId,
         now: new Date(),
       }),
     ).toBe(false);
@@ -562,7 +658,10 @@ describe("EntryStore: uso de IA e envio idempotente", () => {
   it("recusa uma segunda confirmação para a mesma mensagem de origem (RF16.Obs1)", async () => {
     const f = await createTenant(db.admin, "Restaurante H");
     const inboundId = await inbound(f);
-    const outbound = createOutboundMessageRepo(createDatabase(db.ingest));
+    const outbound = createOutboundMessageRepo({
+      ingest: createDatabase(db.ingest),
+      app: createDatabase(db.app),
+    });
     const message = (waMessageId: string, purpose: "confirmation" | "notice") => ({
       waMessageId,
       toWaId: "5511900000000",
@@ -1018,5 +1117,225 @@ describe("EntryStore: origem por importação (E14b, XML pelo painel)", () => {
     const importId = await importBatch(b);
     await expect(store().register(registration(importId, KEY(6), imported(a)))).rejects.toThrow();
     expect(await count(importId)).toBe(0);
+  });
+});
+
+describe("R18 pergunta aberta: o que vale é o estado depois da espera", () => {
+  type Kind = "clarify" | "query" | "choice";
+  /** Restaurante só deste caso, sem a pergunta do fixture. */
+  async function clean() {
+    const f = await createTenant(db.admin, "Restaurante R18");
+    await db.admin.query("delete from pending_questions where tenant_id=$1", [f.tenantId]);
+    return f;
+  }
+  /** Mensagem que chegou há `minutes` minutos. */
+  async function message(f: TenantFixture, status: string, minutes: number) {
+    const id = uuidv7();
+    await db.admin.query(
+      `insert into inbound_messages (id, tenant_id, user_id, wa_message_id, type, raw, status, received_at)
+       values ($1, $2, $3, $4, 'text', '{}', $5, now() - make_interval(mins => $6))`,
+      [id, f.tenantId, f.userId, `wamid.${id}`, status, minutes],
+    );
+    return id;
+  }
+  async function question(f: TenantFixture, origin: string, kind: Kind) {
+    const id = uuidv7();
+    await db.admin.query(
+      `insert into pending_questions
+         (id, tenant_id, user_id, inbound_message_id, draft, question, kind, expires_at)
+       values ($1, $2, $3, $4, $5, 'Qual foi o valor?', $6, now() + interval '1 day')`,
+      [
+        id,
+        f.tenantId,
+        f.userId,
+        origin,
+        kind === "query" ? '{"kind":"query","originalText":"x"}' : "{}",
+        kind === "choice" ? "choice" : "clarify",
+      ],
+    );
+    return id;
+  }
+  const deliver = (f: TenantFixture, origin: string) =>
+    db.admin.query(
+      `insert into outbound_messages
+         (id, tenant_id, inbound_message_id, wa_message_id, to_wa_id, text, purpose)
+       values ($1, $2, $3, $4, '5511900000000', 'Qual foi o valor?', 'question')`,
+      [uuidv7(), f.tenantId, origin, `out.${uuidv7()}`],
+    );
+  const lockQuestion = (id: string) => (client: { query: (sql: string, p: string[]) => unknown }) =>
+    Promise.resolve(client.query("select 1 from pending_questions where id=$1 for update", [id]));
+  const statuses = async (...ids: string[]) =>
+    Promise.all(
+      ids.map(
+        async (id) =>
+          (await db.admin.query("select status from pending_questions where id=$1", [id])).rows[0]
+            ?.status,
+      ),
+    );
+  const registering = (
+    f: TenantFixture,
+    inboundMessageId: string,
+    more: Partial<Parameters<ReturnType<typeof store>["register"]>[0]>,
+  ) =>
+    store().register({
+      tenantId: f.tenantId,
+      userId: f.userId,
+      inboundMessageId,
+      entries: [],
+      newSuppliers: [],
+      usage: [],
+      ...more,
+    });
+  const asks = (id: string, draft: object = {}) => ({
+    openPendingQuestion: {
+      id,
+      draft,
+      question: "Quantos quilos?",
+      expiresAt: new Date(Date.now() + 3600_000),
+    },
+  });
+
+  it("R18 B pergunta entregue enquanto a nova espera a trava dela não é vencida", async () => {
+    const f = await clean();
+    const origin = await message(f, "processing", 3);
+    const old = await question(f, origin, "clarify");
+    const current = await message(f, "processing", 1);
+    const id = uuidv7();
+    await runBlockedBy(
+      db.admin,
+      lockQuestion(old),
+      () => registering(f, current, asks(id)),
+      () => deliver(f, origin),
+    );
+    expect(await statuses(old, id)).toEqual(["open", "expired"]);
+  });
+
+  it.each(["query", "choice"] as const)(
+    "R18 B origem (%s) retomada pela equipe enquanto a nova é aberta: a pergunta dela fica",
+    async (kind) => {
+      const f = await clean();
+      const origin = await message(f, "failed", 3);
+      const old = await question(f, origin, kind);
+      const current = await message(f, "processing", 1);
+      const id = uuidv7();
+      const running = runBlockedBy(
+        db.admin,
+        (client) =>
+          client.query("update inbound_messages set status='received' where id=$1", [origin]),
+        () => registering(f, current, asks(id)),
+        async () => {},
+      );
+      // A de consulta fica e a nova nasce vencida; com a lista, a gravação é desfeita e repete.
+      if (kind === "query") await running;
+      else await expect(running).rejects.toThrow();
+      expect(await statuses(old, id)).toEqual(["open", kind === "query" ? "expired" : undefined]);
+    },
+  );
+
+  it("R18 B a não entregue, sem mudança durante a espera, dá lugar à nova", async () => {
+    const f = await clean();
+    const origin = await message(f, "processing", 3);
+    const old = await question(f, origin, "clarify");
+    const current = await message(f, "processing", 1);
+    const id = uuidv7();
+    await runBlockedBy(
+      db.admin,
+      lockQuestion(old),
+      () => registering(f, current, asks(id)),
+      async () => {},
+    );
+    expect(await statuses(old, id)).toEqual(["expired", "open"]);
+  });
+
+  it("R18 B mesma ordem de travas de quem processa a origem: sem impasse", async () => {
+    const f = await clean();
+    const origin = await message(f, "processing", 3);
+    const old = await question(f, origin, "clarify");
+    const current = await message(f, "processing", 1);
+    const id = uuidv7();
+    await runBlockedBy(
+      db.admin,
+      (client) => client.query("select 1 from inbound_messages where id=$1 for update", [origin]),
+      () => registering(f, current, asks(id)),
+      (client) =>
+        client.query("update pending_questions set status='cancelled' where id=$1", [old]),
+    );
+    expect(await statuses(old, id)).toEqual(["cancelled", "open"]);
+  });
+
+  const conversation = () => createTenantConversationRepo(createDatabase(db.app));
+  const dropping = (id: string, descriptions: string[] = []) => ({
+    closePendingQuestion: {
+      id,
+      status: "cancelled" as const,
+      discard: { descriptions, scope: "recorte" },
+    },
+  });
+  const owed = (f: TenantFixture, messageId: string) =>
+    conversation().discardedQuestion({ tenantId: f.tenantId, userId: f.userId, messageId });
+
+  it("R18 F6 o descarte guarda o que é devido, só para a mensagem, a pessoa e a empresa dele", async () => {
+    const f = await clean();
+    const old = await question(f, await message(f, "processed", 3), "clarify");
+    const current = await message(f, "processing", 1);
+    await registering(f, current, dropping(old, ["Camarão", "Óleo"]));
+    expect(await owed(f, current)).toEqual({
+      kind: "clarify",
+      descriptions: ["Camarão", "Óleo"],
+      scope: "recorte",
+      applied: false,
+    });
+    expect(await statuses(old)).toEqual(["cancelled"]);
+    const other = await message(f, "processing", 0);
+    expect(await owed(f, other)).toBeNull();
+    expect(await owed({ ...f, userId: a.userId }, current)).toBeNull();
+    expect(await owed({ ...f, tenantId: a.tenantId }, current)).toBeNull();
+  });
+
+  it("R18 F6 gravação desfeita não deixa aviso devido", async () => {
+    const f = await clean();
+    const old = await question(f, await message(f, "processed", 3), "clarify");
+    const current = await message(f, "processing", 1);
+    const id = uuidv7();
+    await expect(
+      registering(f, current, {
+        ...dropping(old, ["Camarão"]),
+        newSuppliers: [
+          { id, name: "Um" },
+          { id, name: "Dois" },
+        ],
+      }),
+    ).rejects.toThrow();
+    expect(await statuses(old)).toEqual(["open"]);
+    expect(await owed(f, current)).toBeNull();
+  });
+
+  it("R18 F6 pergunta que outro já fechou não é reescrita nem gera aviso", async () => {
+    const f = await clean();
+    const old = await question(f, await message(f, "processed", 3), "choice");
+    const current = await message(f, "processing", 1);
+    await runBlockedBy(
+      db.admin,
+      (client) => client.query("update pending_questions set status='answered' where id=$1", [old]),
+      () => registering(f, current, dropping(old)),
+      async () => {},
+    );
+    expect(await statuses(old)).toEqual(["answered"]);
+    expect(await owed(f, current)).toBeNull();
+  });
+
+  it("R18 B lista entregue enquanto o lançamento espera a trava dela continua aberta, sem aviso", async () => {
+    const f = await clean();
+    const origin = await message(f, "processing", 3);
+    const old = await question(f, origin, "choice");
+    const current = await message(f, "processing", 1);
+    await runBlockedBy(
+      db.admin,
+      lockQuestion(old),
+      () => registering(f, current, dropping(old)),
+      () => deliver(f, origin),
+    );
+    expect(await statuses(old)).toEqual(["open"]);
+    expect(await owed(f, current)).toBeNull();
   });
 });

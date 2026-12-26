@@ -127,6 +127,12 @@ export const tenants = pgTable(
       using: sql`id = ${currentTenant}`,
     }),
     ingestCanRead("tenants"),
+    pgPolicy("tenants_subscription_update", {
+      for: "update",
+      to: appRole,
+      using: sql`id = ${currentTenant} and status <> 'closed'`,
+      withCheck: sql`id = ${currentTenant} and status <> 'closed'`,
+    }),
     internalCanRead("tenants"),
     // Estender o teste (C24): o GRANT de UPDATE é só da coluna `trial_ends_at`.
     pgPolicy("tenants_internal_update", {

@@ -87,6 +87,89 @@ export function matchCitedPlace<T extends CitedPlaceCandidate>(
   candidates: readonly T[],
   current: T,
 ): CitedPlace<T> | null {
+  const standing = standingHits(text, candidates, current);
+  const [hit] = standing;
+  if (standing.length !== 1 || hit === undefined) return null;
+  return {
+    membership: hit.membership,
+    unitId: hit.unitIds.length === 1 ? (hit.unitIds[0] ?? null) : null,
+  };
+}
+
+export type PlaceCitation<T extends CitedPlaceCandidate> =
+  | { readonly kind: "none" }
+  | { readonly kind: "ambiguous" }
+  | ({ readonly kind: "cited" } & CitedPlace<T>);
+
+/**
+ * Citação sobre tudo o que a pessoa acessava, ativo ou não (RF11.R5, RF04.CA03). Separa a ausência
+ * da ambiguidade: no caso ambíguo, quem chama não pode escolher uma empresa por outro critério. O
+ * nome de uma só das empresas no texto desfaz o empate. A unidade devolvida pode estar inativa.
+ */
+export function resolveCitedPlace<T extends CitedPlaceCandidate>(
+  text: string,
+  candidates: readonly T[],
+  current: T,
+): PlaceCitation<T> {
+  const originals = new Map<CitedPlaceCandidate, T>();
+  const open = (membership: T): CitedPlaceCandidate => {
+    const copy = opened(membership);
+    originals.set(copy, membership);
+    return copy;
+  };
+  const standing = standingHits(text, candidates.map(open), open(current));
+  if (standing.length === 0) return { kind: "none" };
+  const hit = standing.length === 1 ? standing[0] : namedCompany(text, standing);
+  const membership = hit && originals.get(hit.membership);
+  if (!membership) return { kind: "ambiguous" };
+  const unitId =
+    matchCitedInactiveUnit(text, [membership], membership)?.unitId ??
+    matchCitedPlace(text, [membership], membership)?.unitId ??
+    null;
+  return { kind: "cited", membership, unitId };
+}
+
+/**
+ * A única empresa cujo nome, e não só o apelido de uma unidade, está escrito no texto. Nome só com
+ * palavras comuns não desfaz o empate, pela mesma regra que o impede de escolher a empresa (DE-26).
+ */
+function namedCompany<T extends CitedPlaceCandidate>(
+  text: string,
+  standing: readonly Hit<T>[],
+): Hit<T> | undefined {
+  const padded = ` ${words(text)} `;
+  const name = (hit: Hit<T>) => words(hit.membership.tenantName);
+  const written = standing.filter(
+    (hit) => !isOnlyCommonWords(name(hit)) && padded.includes(` ${name(hit)} `),
+  );
+  const named = written.filter(
+    (hit) =>
+      !written.some((other) => isInside(name(hit), name(other))) &&
+      // Se o mesmo termo também é apelido de unidade de outra empresa, continua ambíguo.
+      !standing.some(
+        (other) =>
+          other !== hit &&
+          other.membership.tenantUnits.some(
+            (unit) =>
+              other.unitIds.includes(unit.id) &&
+              [unit.name, ...unit.aliases].some((term) => words(term) === name(hit)),
+          ),
+      ),
+  );
+  return named.length === 1 ? named[0] : undefined;
+}
+
+const opened = <T extends CitedPlaceCandidate>(membership: T): T => ({
+  ...membership,
+  tenantUnits: membership.tenantUnits.map((unit) => ({ ...unit, status: "active" as const })),
+});
+
+/** Empresas para as quais o texto aponta, já sem as que só aparecem dentro do nome de outra. */
+function standingHits<T extends CitedPlaceCandidate>(
+  text: string,
+  candidates: readonly T[],
+  current: T,
+): Hit<T>[] {
   const padded = ` ${words(text)} `;
   const found = (term: string): string | null => {
     const normalized = words(term);
@@ -117,6 +200,47 @@ export function matchCitedPlace<T extends CitedPlaceCandidate>(
     if (terms.length > 0) hits.push({ membership, unitIds, terms });
   }
 
+  return hits.filter(
+    (hit) =>
+      !hits.some(
+        (other) =>
+          other !== hit &&
+          hit.terms.every((term) => other.terms.some((longer) => isInside(term, longer))),
+      ),
+  );
+}
+
+/**
+ * Citação de uma unidade que estava inativa na chegada (RF04.CA03). Os candidatos trazem todas as
+ * unidades daquele momento, com o status de então. A empresa segue a mesma regra de
+ * `matchCitedPlace`; dentro dela, um termo contido no de outra unidade não conta ("Matriz" em
+ * "Matriz Antiga") e só vale a citação de uma única unidade, que precisa ser inativa.
+ */
+export function matchCitedInactiveUnit<T extends CitedPlaceCandidate>(
+  text: string,
+  candidates: readonly T[],
+  current: T,
+): { readonly membership: T; readonly unitId: string } | null {
+  const originals = new Map<CitedPlaceCandidate, T>();
+  const open = (membership: T): CitedPlaceCandidate => {
+    const copy = opened(membership);
+    originals.set(copy, membership);
+    return copy;
+  };
+  const cited = matchCitedPlace(text, candidates.map(open), open(current));
+  const membership = cited ? originals.get(cited.membership) : undefined;
+  if (!membership) return null;
+
+  const padded = ` ${words(text)} `;
+  const hits = membership.tenantUnits
+    .filter((unit) => membership.allUnits || membership.unitIds.includes(unit.id))
+    .map((unit) => ({
+      unit,
+      terms: [unit.name, ...unit.aliases]
+        .map(words)
+        .filter((term) => term !== "" && padded.includes(` ${term} `)),
+    }))
+    .filter((hit) => hit.terms.length > 0);
   const standing = hits.filter(
     (hit) =>
       !hits.some(
@@ -126,9 +250,6 @@ export function matchCitedPlace<T extends CitedPlaceCandidate>(
       ),
   );
   const [hit] = standing;
-  if (standing.length !== 1 || hit === undefined) return null;
-  return {
-    membership: hit.membership,
-    unitId: hit.unitIds.length === 1 ? (hit.unitIds[0] ?? null) : null,
-  };
+  if (standing.length !== 1 || hit === undefined || hit.unit.status === "active") return null;
+  return { membership, unitId: hit.unit.id };
 }

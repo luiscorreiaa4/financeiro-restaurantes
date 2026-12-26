@@ -7,6 +7,7 @@ import {
   feeReapplicationSchema,
 } from "@app/core/contracts";
 import type { FeeReapplicationRecord, FeeReapplyRepo } from "@app/db";
+import { createFeeReapplyRepo } from "@app/db";
 import type { FastifyError, FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { FEE_REAPPLY_QUEUE } from "../../modules/fee-reapply/queues";
@@ -18,6 +19,8 @@ import {
   requirePermission,
   requireTenantRoute,
   requireWritable,
+  sendAccountDenial,
+  withPanelWrite,
 } from "../panel/panel-context";
 
 export type FeeReapplyRoutesDeps = PanelDeps & {
@@ -66,6 +69,7 @@ export const feeReapplyRoutes: FastifyPluginAsync<{ deps: FeeReapplyRoutesDeps }
   if (!app.hasRequestDecorator("session")) app.decorateRequest("session", null);
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (sendAccountDenial(error, reply)) return reply;
     const status =
       error.statusCode !== undefined && error.statusCode < 500 ? error.statusCode : 500;
     if (status >= 500) {
@@ -160,15 +164,17 @@ export const feeReapplyRoutes: FastifyPluginAsync<{ deps: FeeReapplyRoutesDeps }
     if (issue) return invalidPeriod(reply, issue);
     const { tenantId, userId } = callerOf(request);
 
-    const result = await deps.feeReapply.create(tenantId, {
-      id: deps.newId(),
-      createdBy: userId,
-      targetKind: body.targetKind,
-      targetId: body.targetId,
-      from: body.from,
-      to: body.to,
-      clientRequestId: body.clientRequestId,
-    });
+    const result = await withPanelWrite(request, deps, (tx) =>
+      createFeeReapplyRepo(tx).create(tenantId, {
+        id: deps.newId(),
+        createdBy: userId,
+        targetKind: body.targetKind,
+        targetId: body.targetId,
+        from: body.from,
+        to: body.to,
+        clientRequestId: body.clientRequestId,
+      }),
+    );
     switch (result.kind) {
       case "unknown_target":
         return reply.code(404).send({ code: "not_found" });

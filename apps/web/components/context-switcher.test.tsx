@@ -26,16 +26,13 @@ const U2 = "0190a000-0000-7000-8000-0000000000a2";
 
 function fakeApi(units: { id: string; name: string }[]) {
   const post = vi.fn(async () => undefined);
-  const api = {
-    get: vi.fn(async () => ({ units })),
-    post,
-    patch: vi.fn(),
-  } as unknown as ApiClient;
-  return { api, post };
+  const get = vi.fn(async (_path: string) => ({ units }));
+  const api = { get, post, patch: vi.fn() } as unknown as ApiClient;
+  return { api, get, post };
 }
 
 function renderSwitcher(me: FullMe, units: { id: string; name: string }[]) {
-  const { api, post } = fakeApi(units);
+  const { api, get, post } = fakeApi(units);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const ui = (current: FullMe) => (
     <QueryClientProvider client={queryClient}>
@@ -43,7 +40,7 @@ function renderSwitcher(me: FullMe, units: { id: string; name: string }[]) {
     </QueryClientProvider>
   );
   const { rerender } = render(ui(me));
-  return { post, queryClient, rerenderWith: (next: FullMe) => rerender(ui(next)) };
+  return { get, post, queryClient, rerenderWith: (next: FullMe) => rerender(ui(next)) };
 }
 
 const company = (tenantId: string, name: string, extra = {}) => ({
@@ -88,14 +85,33 @@ describe("seletor de empresa e unidade", () => {
     );
   });
 
-  it("uma empresa só: sem o link de todas as empresas", () => {
-    renderSwitcher(meFixture(), [
-      { id: U1, name: "Matriz" },
-      { id: U2, name: "Filial" },
-    ]);
+  // O dono pode ter outra empresa sem unidade ativa, que não entra no seletor (RNF02.R8, DD-55).
+  it.each([
+    {
+      name: "duas unidades",
+      units: [
+        { id: U1, name: "Matriz" },
+        { id: U2, name: "Filial" },
+      ],
+    },
+    { name: "uma unidade", units: [{ id: U1, name: "Matriz" }] },
+  ])(
+    "uma empresa só, com $name: o link de todas as empresas existe, sem consulta extra",
+    async ({ units }) => {
+      const { get } = renderSwitcher(
+        meFixture({ context: { ...meFixture().context, allUnits: false, unitId: U1 } }),
+        units,
+      );
 
-    expect(screen.queryByRole("link", { name: "Todas as empresas" })).not.toBeInTheDocument();
-  });
+      expect(screen.getByRole("link", { name: "Todas as empresas" })).toHaveAttribute(
+        "href",
+        "/empresas",
+      );
+      expect(screen.queryByLabelText("Empresa")).not.toBeInTheDocument();
+      await waitFor(() => expect(get).toHaveBeenCalled());
+      expect(get.mock.calls.map(([path]) => path)).toEqual(["/api/units"]);
+    },
+  );
 
   it("empresa cancelada aparece com a etiqueta cancelada", () => {
     const me = meFixture({

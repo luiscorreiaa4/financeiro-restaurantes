@@ -4,9 +4,11 @@ import { createLogger } from "./infra/logger";
 
 const env = loadEnv();
 const logger = createLogger(env.LOG_LEVEL);
-const { close } = await composeWorker(env, logger, (error) =>
+const { close, subscriptionWorker } = await composeWorker(env, logger, (error) =>
   logger.error({ errorName: error.name }, "erro na fila"),
 );
+
+if (subscriptionWorker) logger.info({}, "reconciliação de assinaturas em simulação");
 
 let closing = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

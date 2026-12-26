@@ -39,18 +39,20 @@ import {
   type QrCodeReader,
   RECENT_WINDOW_MS,
   type ReplyTarget,
+  readScopeKey,
   senderToActor,
   softDeleteEntry,
   type TenantExtractionContext,
   type Transcriber,
   type UsageLimits,
 } from "@app/core";
-import { IMPORTS_INBOUND_MESSAGE_UNIQUE, isUniqueViolation } from "@app/db";
+import { IMPORTS_INBOUND_MESSAGE_UNIQUE, InboundWriteDenied, isUniqueViolation } from "@app/db";
 import type { JobLogger } from "../../infra/logger";
 import { registerNfeXml } from "../fiscal/register-nfe-xml";
 import { enqueueAnalyzeImport } from "../imports/queues";
 import { whatsappImportFile } from "../imports/whatsapp-file";
 import {
+  CHOICE_APPLIED_TEXT,
   CHOICE_CANCELLED_TEXT,
   OUT_OF_SCOPE_TEXT,
   UNSUPPORTED_TYPE_TEXT,
@@ -70,11 +72,11 @@ import {
   confirmationText,
   correctionText,
   DOCUMENT_TOO_BIG_TEXT,
-  discardedText,
   duplicateReceiptText,
   EXTRACTION_FAILED_TEXT,
   IMAGE_TOO_BIG_TEXT,
   IMPORT_NOT_ALLOWED_TEXT,
+  importFailedText,
   importReceivedText,
   NFE_ALPHANUMERIC_KEY_TEXT,
   NFE_NOT_AUTHORIZED_TEXT,
@@ -176,10 +178,18 @@ function isSensitiveCategory(catalog: CatalogSnapshot, categoryId: string | null
   return category === undefined || category.isSensitive !== false;
 }
 
-/** Nome de quem lançou a nota só para dono e gerente; o lançador não o vê. */
-function duplicateAuthor(context: RouteContext, userName: string | null): string | null {
+/** Aviso de nota repetida. O nome de quem lançou é só para dono e gerente; o lançador não o vê. */
+function concludeDuplicate(
+  context: RouteContext,
+  registeredAt: Date,
+  userName: string | null,
+): Promise<void> {
   const { role } = context.sender;
-  return role === "owner" || role === "manager" ? userName : null;
+  const seesAuthor = userName !== null && (role === "owner" || role === "manager");
+  return context.conclude(
+    duplicateReceiptText(registeredAt, null),
+    seesAuthor ? { authorText: duplicateReceiptText(registeredAt, userName) } : {},
+  );
 }
 
 /** Resposta para cada motivo de recusa do XML (E14a); nada da nota entra no texto. */
@@ -215,6 +225,12 @@ function nfeRefusalText(code: string): string {
 
 export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
   const { store, clock, logger } = deps;
+  const proof = (context: RouteContext, unitId = context.defaultUnitId) => ({
+    messageId: context.message.id,
+    sender: context.sender,
+    clock,
+    unitId,
+  });
 
   const place = (context: RouteContext, catalog: CatalogSnapshot, unitId: string | null) =>
     placeLabel({
@@ -223,7 +239,10 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
       tenantCount: context.tenantCount,
     });
 
-  /** Reenvia o que faltou depois de uma queda: sem nova chamada de IA e sem duplicar. */
+  /**
+   * Reenvia o que faltou depois de uma queda: sem nova chamada de IA e sem duplicar. O aviso do que
+   * foi descartado não passa por aqui: o roteador o entrega em toda retomada.
+   */
   async function resend(
     context: RouteContext,
     entries: readonly Entry[],
@@ -289,22 +308,28 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
     const catalog = await store.loadCatalog(tenantId);
     const today = clock.today();
     const usage: AiUsageRecord[] = [];
-    const extracted = await deps.extractor.extract({
+    const recordUsage = () =>
+      usage.length > 0
+        ? store.recordAiUsage({ tenantId, inboundMessageId: messageId, usage })
+        : Promise.resolve();
+    const request: Parameters<EntryExtractor["extract"]>[0] = {
       ...(input.text === undefined ? {} : { text: input.text }),
       ...(input.image ? { image: input.image } : {}),
       context: extractionContext(catalog),
       today,
       onUsage: (record) => usage.push(record),
-    });
-    const recordUsage = () =>
-      usage.length > 0
-        ? store.recordAiUsage({ tenantId, inboundMessageId: messageId, usage })
-        : Promise.resolve();
+      // O modelo pode ser chamado de novo: mede a primeira chamada antes de recusar a segunda.
+      mayCallAgain: () => context.aiAllowed(recordUsage),
+    };
+    if (!(await context.aiAllowed())) return;
+    const extracted = await deps.extractor.extract(request);
 
     if (!extracted.ok) {
+      // Já medida e avisada por `aiAllowed`.
+      if (extracted.error.code === "ai_call_denied") return;
       await recordUsage();
       logger.warn({ inboundMessageId: messageId, code: extracted.error.code }, "extração falhou");
-      await context.reply(EXTRACTION_FAILED_TEXT, "notice");
+      await context.conclude(EXTRACTION_FAILED_TEXT);
       return;
     }
 
@@ -322,24 +347,67 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
     }
     if (interpretation.kind === "out_of_scope" || interpretation.kind === "query") {
       await recordUsage();
-      await context.reply(OUT_OF_SCOPE_TEXT, "notice");
+      await context.conclude(OUT_OF_SCOPE_TEXT);
+      return;
+    }
+
+    if (context.account.refusal) {
+      await recordUsage();
+      return context.refuse();
+    }
+
+    // A citada já inativa é recusada antes de abrir qualquer pergunta sobre o lançamento.
+    if (context.citedUnitId && isInactive(context, catalog, context.citedUnitId)) {
+      await recordUsage();
+      await context.conclude(UNIT_INACTIVE_TEXT);
       return;
     }
 
     const expiresAt = new Date(now.getTime() + PENDING_QUESTION_TTL_MS);
-    const closeOld = (status: "answered" | "cancelled") =>
-      input.pending ? { closePendingQuestion: { id: input.pending.id, status } } : {};
+    /**
+     * A pergunta que sai de cena com esta gravação. Com `dropped`, ou sendo a lista numerada, a
+     * pessoa precisa ser avisada: o que é devido vai na mesma transação (RF15.R6).
+     */
+    const closeOld = (dropped: readonly string[] = []) => {
+      const id = input.pending?.id ?? context.displacedChoiceId;
+      if (id === undefined) return {};
+      const discarded = !input.pending || dropped.length > 0;
+      return {
+        closePendingQuestion: {
+          id,
+          status: discarded ? ("cancelled" as const) : ("answered" as const),
+          ...(discarded
+            ? { discard: { descriptions: dropped, scope: readScopeKey(context.sender) } }
+            : {}),
+        },
+      };
+    };
+
+    const registerAnswer = async (registration: Parameters<EntryStore["register"]>[0]) => {
+      try {
+        await store.register({
+          ...registration,
+          ...(input.pending ? { answersQuestionId: input.pending.id } : {}),
+        });
+      } catch (error) {
+        // A IA foi consumida e o uso caiu junto com a gravação. A recusa já o mediu na transação
+        // dela. Medir não esconde o erro original.
+        if (!(error instanceof InboundWriteDenied)) await recordUsage().catch(() => undefined);
+        throw error;
+      }
+    };
 
     if (interpretation.kind === "unclear") {
       const question = `${interpretation.question}\n\n${OPEN_QUESTION_HINT}`;
-      await store.register({
+      await registerAnswer({
+        inboundWrite: proof(context),
         tenantId,
         userId,
         inboundMessageId: messageId,
         entries: [],
         newSuppliers: [],
         usage,
-        ...closeOld("answered"),
+        ...closeOld(),
         openPendingQuestion: {
           id: deps.newId(),
           draft: { originalText: input.text ?? "" } satisfies PendingDraft,
@@ -347,35 +415,28 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
           expiresAt,
         },
       });
+      await context.noticeDiscarded();
       await context.reply(question, "question");
       return;
     }
 
     // Unidade citada no texto > dica da IA > padrão > primeira de acesso; nunca uma de fora (DE-25).
-    const unitId = pickUnit({
-      catalog,
-      citedUnitId: context.citedUnitId,
-      hint: extracted.value.result.unit_hint,
-      defaultUnitId: context.defaultUnitId,
-      accessibleIds: accessibleUnitIds(context.sender),
-    });
+    const unitId = businessUnit(context, catalog, extracted.value.result.unit_hint);
     if (unitId === null) {
       await recordUsage();
-      await context.reply(UNIT_MISSING_TEXT, "notice");
+      await context.conclude(UNIT_MISSING_TEXT);
       return;
     }
-    // Unidade inativa não recebe lançamento (RF04.R5, CA03).
-    const chosenUnit = catalog.units.find((unit) => unit.id === unitId);
-    if (chosenUnit && chosenUnit.status !== "active") {
+    if (isInactive(context, catalog, unitId)) {
       await recordUsage();
-      await context.reply(UNIT_INACTIVE_TEXT, "notice");
+      await context.conclude(UNIT_INACTIVE_TEXT);
       return;
     }
 
     // Foto de nota: valor ilegível nunca é inventado (RF14.Obs1, CA05): nada é gravado.
     if (input.receipt && interpretation.pending.length > 0) {
       await recordUsage();
-      await context.reply(RECEIPT_UNREADABLE_TEXT, "notice");
+      await context.conclude(RECEIPT_UNREADABLE_TEXT);
       return;
     }
     const ready = input.receipt
@@ -398,7 +459,7 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
       plan.drafts.some(({ draft }) => !mayUseCategory(context, catalog, unitId, draft.categoryId))
     ) {
       await recordUsage();
-      await context.reply(SENSITIVE_CATEGORY_TEXT, "notice");
+      await context.conclude(SENSITIVE_CATEGORY_TEXT);
       return;
     }
     const changes = plan.drafts.map(({ position, draft }) => {
@@ -418,7 +479,6 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
     const droppedDescriptions = input.pending
       ? discardedDescriptions(input.pending, interpretation.ready, interpretation.pending)
       : [];
-    const pendingStatus = droppedDescriptions.length > 0 ? "cancelled" : "answered";
 
     // Pergunta junto do lançamento: só o lançamento é tratado (E12a, RF20).
     const mixed = interpretation.kind === "register" && interpretation.alsoAskedQuery;
@@ -430,7 +490,8 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
     const question =
       asked !== null && mixed && changes.length === 0 ? `${asked}\n\n${MIXED_MESSAGE_HINT}` : asked;
 
-    await store.register({
+    await registerAnswer({
+      inboundWrite: proof(context, unitId),
       tenantId,
       userId,
       inboundMessageId: messageId,
@@ -449,7 +510,7 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
             },
           }
         : {}),
-      ...closeOld(pendingStatus),
+      ...closeOld(droppedDescriptions),
       ...(hasPending && question
         ? {
             openPendingQuestion: {
@@ -465,9 +526,7 @@ export function createEntryHandlers(deps: EntryHandlerDeps): EntryHandlers {
         : {}),
     });
 
-    if (droppedDescriptions.length > 0) {
-      await context.reply(discardedText(droppedDescriptions), "notice");
-    }
+    await context.noticeDiscarded();
     if (changes.length > 0) {
       const entries = changes.map(({ change }) => change.entry);
       const text = confirmationText({
@@ -517,6 +576,9 @@ ${MIXED_MESSAGE_HINT}`
     return all.filter((entry) => entry.deletedAt === null);
   }
 
+  const businessUnitIds = (context: RouteContext) =>
+    context.businessUnitIds ?? accessibleUnitIds(context.sender);
+
   /** Staff mexe só nos próprios lançamentos; gerente e dono, nos da unidade (RF17.Obs1). */
   function mayChange(
     context: RouteContext,
@@ -525,6 +587,13 @@ ${MIXED_MESSAGE_HINT}`
     catalog: CatalogSnapshot,
   ): boolean {
     const { sender } = context;
+    // A pergunta sobre um lote histórico ainda pode listar seus itens. A mutação
+    // em unidade inativa é recusada depois de distinguir a pergunta da escrita.
+    if (
+      !businessUnitIds(context).includes(entry.unitId) &&
+      !context.inactiveUnitIds?.includes(entry.unitId)
+    )
+      return false;
     return can(senderToActor(sender), action, {
       unitId: entry.unitId,
       isOwnEntry: entry.createdBy === sender.userId,
@@ -545,25 +614,34 @@ ${MIXED_MESSAGE_HINT}`
     });
   }
 
-  /** Áudio (RF13): baixa, guarda, converte, confere a duração, transcreve e segue como texto. */
+  /** Áudio (RF13): o texto transcrito segue o mesmo caminho do texto digitado. */
   async function handleAudio(context: RouteContext): Promise<void> {
+    const text = await transcribedText(context);
+    if (text !== null) return handleText(context, { text, heard: text });
+  }
+
+  /**
+   * Baixa, guarda, converte, confere a duração e transcreve. Nulo quando não há o que seguir
+   * (a pessoa já foi avisada).
+   */
+  async function transcribedText(context: RouteContext): Promise<string | null> {
     const { tenantId } = context.sender;
     const messageId = context.message.id;
     const { media } = deps;
 
     // Retry depois de transcrever: reaproveita o texto, sem baixar nem pagar de novo.
     const already = await store.loadInboundText(tenantId, messageId);
-    if (already !== null && already !== "") {
-      return handleText(context, { text: already, heard: already });
-    }
+    if (already !== null && already !== "") return already;
 
     const mediaRef = context.message.media;
     if (mediaRef === null) {
-      await context.reply(UNSUPPORTED_TYPE_TEXT, "notice");
-      return;
+      await context.conclude(UNSUPPORTED_TYPE_TEXT);
+      return null;
     }
+    if (!(await context.mediaAllowed())) return null;
     const downloaded = await media.downloader.download(mediaRef.id);
     if (!downloaded.ok) throw new MediaFailedError(downloaded.error.detail);
+    if (!(await context.mediaAllowed())) return null;
     const stored = await media.store.put({
       tenantId,
       bytes: downloaded.value.bytes,
@@ -575,21 +653,23 @@ ${MIXED_MESSAGE_HINT}`
     if (!converted.ok) throw new MediaFailedError(converted.error.detail);
     const seconds = cbrAudioSeconds(converted.value.bytes.length, converted.value.bitsPerSecond);
     if (seconds > media.limits.maxAudioSeconds) {
-      await context.reply(AUDIO_TOO_LONG_TEXT, "notice");
-      return;
+      await context.conclude(AUDIO_TOO_LONG_TEXT);
+      return null;
     }
 
-    const transcription = await media.transcriber.transcribe({
+    const request: Parameters<Transcriber["transcribe"]>[0] = {
       audio: converted.value.bytes,
       contentType: converted.value.contentType,
       audioSeconds: seconds,
-    });
+    };
+    if (!(await context.aiAllowed())) return null;
+    const transcription = await media.transcriber.transcribe(request);
     if (!transcription.ok) {
       if (transcription.error.code === "MediaUnavailable") {
         throw new MediaFailedError(transcription.error.detail);
       }
-      await context.reply(AUDIO_UNINTELLIGIBLE_TEXT, "notice");
-      return;
+      await context.conclude(AUDIO_UNINTELLIGIBLE_TEXT);
+      return null;
     }
     await store.recordAiUsage({
       tenantId,
@@ -597,14 +677,11 @@ ${MIXED_MESSAGE_HINT}`
       usage: [transcription.value.usage],
     });
     if (transcription.value.text === "") {
-      await context.reply(AUDIO_UNINTELLIGIBLE_TEXT, "notice");
-      return;
+      await context.conclude(AUDIO_UNINTELLIGIBLE_TEXT);
+      return null;
     }
     await media.inbound.saveTranscription(messageId, transcription.value.text);
-    return handleText(context, {
-      text: transcription.value.text,
-      heard: transcription.value.text,
-    });
+    return transcription.value.text;
   }
 
   /** Foto de nota (RF14): QR primeiro para a chave e a duplicidade; a IA lê a imagem. */
@@ -615,17 +692,19 @@ ${MIXED_MESSAGE_HINT}`
 
     const mediaRef = context.message.media;
     if (mediaRef === null) {
-      await context.reply(UNSUPPORTED_TYPE_TEXT, "notice");
+      await context.conclude(UNSUPPORTED_TYPE_TEXT);
       return;
     }
     // Retry depois de gravar: não baixa de novo; o handleText reenvia o que faltou.
     if ((await store.findEntriesByInbound(tenantId, messageId)).length > 0) {
       return handleText(context, { receipt: { accessKey: null } });
     }
+    if (!(await context.mediaAllowed())) return;
     const downloaded = await media.downloader.download(mediaRef.id);
     if (!downloaded.ok) throw new MediaFailedError(downloaded.error.detail);
+    if (!(await context.mediaAllowed())) return;
     if (downloaded.value.bytes.length > media.limits.maxImageBytes) {
-      await context.reply(IMAGE_TOO_BIG_TEXT, "notice");
+      await context.conclude(IMAGE_TOO_BIG_TEXT);
       return;
     }
     const stored = await media.store.put({
@@ -634,19 +713,14 @@ ${MIXED_MESSAGE_HINT}`
       contentType: downloaded.value.contentType,
     });
     await media.inbound.attachMedia(messageId, stored.key);
+    if (!(await context.mediaAllowed())) return;
 
     const qr = media.qrReader.read(downloaded.value);
     const accessKey = qr === null ? null : parseNfceQr(qr);
     if (accessKey !== null) {
       const duplicate = await store.findFiscalDocument(tenantId, accessKey);
       if (duplicate) {
-        await context.reply(
-          duplicateReceiptText(
-            duplicate.registeredAt,
-            duplicateAuthor(context, duplicate.userName),
-          ),
-          "notice",
-        );
+        await concludeDuplicate(context, duplicate.registeredAt, duplicate.userName);
         return;
       }
     }
@@ -658,32 +732,46 @@ ${MIXED_MESSAGE_HINT}`
     });
   }
 
+  function businessUnit(context: RouteContext, catalog: CatalogSnapshot, hint: string | null) {
+    return pickUnit({
+      catalog,
+      citedUnitId: context.citedUnitId,
+      hint,
+      defaultUnitId: context.defaultUnitId,
+      accessibleIds: businessUnitIds(context),
+      inactiveIds: context.inactiveUnitIds ?? [],
+    });
+  }
+
+  /** Inativa na chegada ou agora: não recebe lançamento (RF04.R5, CA03). */
+  function isInactive(context: RouteContext, catalog: CatalogSnapshot, unitId: string): boolean {
+    const unit = catalog.units.find((item) => item.id === unitId);
+    return (
+      (context.inactiveUnitIds?.includes(unitId) ?? false) ||
+      (unit !== undefined && unit.status !== "active")
+    );
+  }
+
   /** Unidade atual de quem enviou o documento; responde e devolve nulo se não puder receber. */
   async function documentUnit(
     context: RouteContext,
     catalog: CatalogSnapshot,
   ): Promise<string | null> {
-    const unitId = pickUnit({
-      catalog,
-      citedUnitId: context.citedUnitId,
-      hint: null,
-      defaultUnitId: context.defaultUnitId,
-      accessibleIds: accessibleUnitIds(context.sender),
-    });
+    const unitId = businessUnit(context, catalog, null);
     if (unitId === null) {
-      await context.reply(UNIT_MISSING_TEXT, "notice");
+      await context.conclude(UNIT_MISSING_TEXT);
       return null;
     }
-    const chosenUnit = catalog.units.find((unit) => unit.id === unitId);
-    if (chosenUnit && chosenUnit.status !== "active") {
-      await context.reply(UNIT_INACTIVE_TEXT, "notice");
+    if (isInactive(context, catalog, unitId)) {
+      await context.conclude(UNIT_INACTIVE_TEXT);
       return null;
     }
     return unitId;
   }
 
-  /** Baixa o documento até 10 MB; maior que isso responde a recusa e devolve nulo. */
+  /** Baixa o documento até 10 MB; maior que isso, ou sem acesso, avisa e devolve nulo. */
   async function downloadDocument(context: RouteContext, mediaId: string) {
+    if (!(await context.mediaAllowed())) return null;
     // O teto vai ao downloader: arquivo maior é cortado na leitura, nunca carregado inteiro.
     const downloaded = await deps.media.downloader.download(mediaId, {
       maxBytes: DOCUMENT_MAX_BYTES,
@@ -692,9 +780,10 @@ ${MIXED_MESSAGE_HINT}`
       throw new MediaFailedError(downloaded.error.detail);
     }
     if (!downloaded.ok || downloaded.value.bytes.length > DOCUMENT_MAX_BYTES) {
-      await context.reply(DOCUMENT_TOO_BIG_TEXT, "notice");
+      await context.conclude(DOCUMENT_TOO_BIG_TEXT);
       return null;
     }
+    if (!(await context.mediaAllowed())) return null;
     return downloaded.value;
   }
 
@@ -711,27 +800,35 @@ ${MIXED_MESSAGE_HINT}`
     const { tenantId } = sender;
     const messageId = context.message.id;
     const { repo, queue, appUrl } = deps.imports;
-    if (!can(senderToActor(sender), "import:data")) {
-      await context.reply(IMPORT_NOT_ALLOWED_TEXT, "notice");
-      return;
-    }
-
     const answer = async (record: ImportRecord) => {
       // Ainda em análise: o job pode não ter ido para a fila (queda ou fila fora). A chave do job
       // é lote e versão, então reenfileirar não duplica. A falha sobe para o job ser retentado.
       if (record.status === "analyzing") {
         await enqueueAnalyzeImport(queue, { tenantId, importId: record.id }, record.version);
       }
+      // Aplicado, desfeito ou recusado pelo painel: "nada foi lançado ainda" já não é verdade.
+      // Já o recusado pela análise precisa de resposta: o silêncio não serve (RF19.R4).
+      const failed = record.status === "failed";
+      if (!failed && record.status !== "analyzing" && record.status !== "awaiting_confirmation")
+        return;
+      // Quem perdeu a permissão ou a unidade depois de criar o lote não recebe o aviso dele.
+      if (!can(senderToActor(sender), "import:data")) return;
+      if (!accessibleUnitIds(sender).includes(record.unitId)) return;
       if (await store.hasOutbound(tenantId, messageId, "notice")) return;
       // A unidade é a do lote, não a atual: numa retentativa a pessoa pode já ter trocado.
       const where = place(context, await store.loadCatalog(tenantId), record.unitId);
       const url = `${appUrl}/importacoes/${record.id}`;
-      await context.reply(importReceivedText(where, url, record.kind), "notice");
+      const text = failed ? importFailedText(url) : importReceivedText(where, url, record.kind);
+      await context.reply(text, "notice");
     };
 
     const byMessage = () => repo.findByInboundMessage(tenantId, messageId);
     const existing = await byMessage();
     if (existing) return answer(existing);
+    if (!can(senderToActor(sender), "import:data")) {
+      await context.conclude(IMPORT_NOT_ALLOWED_TEXT);
+      return;
+    }
 
     const unitId = await documentUnit(context, await store.loadCatalog(tenantId));
     if (unitId === null) return;
@@ -743,19 +840,22 @@ ${MIXED_MESSAGE_HINT}`
 
     let record: ImportRecord;
     try {
-      record = await repo.create({
-        id: deps.newId(),
-        tenantId,
-        unitId,
-        kind,
-        source: "whatsapp",
-        inboundMessageId: messageId,
-        fileKey: stored.key,
-        fileName,
-        fileSha256: createHash("sha256").update(file.bytes).digest("hex"),
-        fileSize: file.bytes.length,
-        createdBy: sender.userId,
-      });
+      record = await repo.create(
+        {
+          id: deps.newId(),
+          tenantId,
+          unitId,
+          kind,
+          source: "whatsapp",
+          inboundMessageId: messageId,
+          fileKey: stored.key,
+          fileName,
+          fileSha256: createHash("sha256").update(file.bytes).digest("hex"),
+          fileSize: file.bytes.length,
+          createdBy: sender.userId,
+        },
+        proof(context, unitId),
+      );
     } catch (error) {
       if (!isUniqueViolation(error, IMPORTS_INBOUND_MESSAGE_UNIQUE)) throw error;
       // Corrida de dois jobs da mesma mensagem: vale o lote de quem gravou primeiro.
@@ -778,18 +878,18 @@ ${MIXED_MESSAGE_HINT}`
 
     const mediaRef = context.message.media;
     if (mediaRef === null) {
-      await context.reply(UNSUPPORTED_TYPE_TEXT, "notice");
+      await context.conclude(UNSUPPORTED_TYPE_TEXT);
       return;
     }
     const kind = classifyDocument({ fileName: mediaRef.fileName, mimeType: mediaRef.mimeType });
     if (kind === "spreadsheet" || kind === "ofx") return handleImportFile(context, mediaRef);
     const actor = senderToActor(sender);
     if (!can(actor, "fiscal:send_xml")) {
-      await context.reply(SEND_XML_FORBIDDEN_TEXT, "notice");
+      await context.conclude(SEND_XML_FORBIDDEN_TEXT);
       return;
     }
     if (kind !== "nfe_xml") {
-      await context.reply(kind === "pdf" ? PDF_SEND_XML_TEXT : UNSUPPORTED_TYPE_TEXT, "notice");
+      await context.conclude(kind === "pdf" ? PDF_SEND_XML_TEXT : UNSUPPORTED_TYPE_TEXT);
       return;
     }
     // Retry depois de gravar: só reenvia o que faltou, sem baixar nem categorizar de novo.
@@ -808,12 +908,23 @@ ${MIXED_MESSAGE_HINT}`
       contentType: file.contentType,
     });
     await media.inbound.attachMedia(messageId, stored.key);
+    if (!(await context.mediaAllowed())) return;
 
     const result = await registerNfeXml(
-      { store, itemCategorizer: deps.itemCategorizer ?? null, clock, newId: deps.newId },
+      {
+        store: {
+          ...store,
+          register: (registration) =>
+            store.register({ ...registration, inboundWrite: proof(context, unitId) }),
+        },
+        itemCategorizer: deps.itemCategorizer ?? null,
+        aiAllowed: (beforeRefusal) => context.aiAllowed(beforeRefusal),
+        clock,
+        newId: deps.newId,
+      },
       {
         tenantId,
-        actor: { userId: sender.userId, actor, unitIds: accessibleUnitIds(sender) },
+        actor: { userId: sender.userId, actor, unitIds: businessUnitIds(context) },
         senderUnitId: unitId,
         bytes: file.bytes,
         fileKey: stored.key,
@@ -823,18 +934,13 @@ ${MIXED_MESSAGE_HINT}`
     );
     if (!result.ok) {
       const { code } = result.error;
+      if (code === "ai_not_allowed") return;
       if (code === "nfe_duplicate" && result.error.registeredAt) {
-        await context.reply(
-          duplicateReceiptText(
-            result.error.registeredAt,
-            duplicateAuthor(context, result.error.userName ?? null),
-          ),
-          "notice",
-        );
+        await concludeDuplicate(context, result.error.registeredAt, result.error.userName ?? null);
         return;
       }
       logger.warn({ inboundMessageId: messageId, code }, "XML de NF-e recusado");
-      await context.reply(nfeRefusalText(code), "notice");
+      await context.conclude(nfeRefusalText(code));
       return;
     }
     const text = nfeConfirmationText({
@@ -868,9 +974,12 @@ ${MIXED_MESSAGE_HINT}`
         tenantId,
         userId,
         now: clock.now(),
+        answerableBy: context.message.id,
       });
       const answer = context.message.text ?? "";
-      if (!pending) return handleText(context, { text: answer });
+      // Pergunta que a pessoa não recebeu não é respondida por ela.
+      if (!pending || (!pending.delivered && pending.inboundMessageId !== context.message.id))
+        return handleText(context, { text: answer });
       // Resposta à pergunta de uma consulta (RF20.Obs3): o interpretador recebe o texto original
       // mais a resposta, sem passar pela extração.
       if (isQueryDraft(pending.draft)) {
@@ -882,6 +991,8 @@ ${MIXED_MESSAGE_HINT}`
           pending,
         });
       }
+      if (context.account.refusal && pending.inboundMessageId !== context.message.id)
+        return handleText(context, { text: answer, pending, ownText: answer });
       const draft = pending.draft as PendingDraft;
       const lines = [
         draft.entries && draft.entries.length > 0
@@ -900,17 +1011,19 @@ ${MIXED_MESSAGE_HINT}`
         tenantId,
         userId,
         now: clock.now(),
+        cancellableBy: context.message.id,
       });
       if (!pending) {
-        await context.reply("Não há nenhuma pergunta aberta para cancelar.", "notice");
+        await context.conclude("Não há nenhuma pergunta aberta para cancelar.");
         return;
       }
       await store.closePendingQuestion(tenantId, pending.id, "cancelled");
       // A lista numerada de `trocar unidade`/`trocar empresa` não é um lançamento pendente (DE-26).
-      await context.reply(
-        pending.kind === "choice" ? CHOICE_CANCELLED_TEXT : PENDING_DISCARDED_TEXT,
-        "notice",
-      );
+      // Fechada a pergunta, a retentativa só avisa: não cancela uma que venha depois.
+      if (pending.kind !== "choice") return context.conclude(PENDING_DISCARDED_TEXT);
+      // Conferido depois de fechar: a partir daí nenhuma escolha entra nesta lista.
+      const applied = await context.choiceApplied(pending.id);
+      await context.conclude(applied ? CHOICE_APPLIED_TEXT : CHOICE_CANCELLED_TEXT);
     },
 
     async undo(context, target: ReplyTarget | null) {
@@ -926,13 +1039,19 @@ ${MIXED_MESSAGE_HINT}`
             since: new Date(now.getTime() - RECENT_WINDOW_MS),
           });
       const active = entries.filter((entry) => entry.deletedAt === null);
-      if (active.length === 0) {
-        await context.reply(target ? ALREADY_UNDONE_TEXT : NOTHING_TO_UNDO_24H_TEXT, "notice");
+      // As duas buscas partem de uma mensagem: o lote inteiro tem a mesma origem.
+      const sourceId = active[0]?.inboundMessageId;
+      if (!sourceId) {
+        await context.conclude(target ? ALREADY_UNDONE_TEXT : NOTHING_TO_UNDO_24H_TEXT);
         return;
       }
       const undoCatalog = await store.loadCatalog(tenantId);
       if (!active.every((entry) => mayChange(context, entry, "entry:delete", undoCatalog))) {
-        await context.reply(CANNOT_CHANGE_OTHERS_TEXT, "notice");
+        await context.conclude(CANNOT_CHANGE_OTHERS_TEXT);
+        return;
+      }
+      if (active.some((entry) => isInactive(context, undoCatalog, entry.unitId))) {
+        await context.conclude(UNIT_INACTIVE_TEXT);
         return;
       }
       const changes: EntryChange[] = [];
@@ -940,54 +1059,65 @@ ${MIXED_MESSAGE_HINT}`
         const deleted = softDeleteEntry(entry, { actorId: userId, channel: "whatsapp", at: now });
         if (deleted.ok) changes.push(deleted.value);
       }
-      if (!(await store.applyChanges(tenantId, changes))) {
-        await context.reply(CORRECTION_STALE_TEXT, "notice");
+      if (!(await store.applyChanges(tenantId, changes, { inboundWrite: proof(context) }))) {
+        await context.conclude(CORRECTION_STALE_TEXT);
         return;
       }
-      const catalog = undoCatalog;
-      await context.reply(
+      await context.replyChange(
+        "InboundUndo",
         undoText(
           changes.map((change) => change.entry),
-          catalog,
+          undoCatalog,
         ),
-        "notice",
+        sourceId,
       );
     },
 
     async correction(context, target) {
       const { tenantId, userId } = context.sender;
       const now = clock.now();
-      const entries =
-        target.inboundMessageId === null
-          ? []
-          : await activeEntries(context, target.inboundMessageId);
-      if (entries.length === 0) {
-        await context.reply(ALREADY_UNDONE_TEXT, "notice");
+      const notice = (text: string, sourceId?: string) =>
+        context.conclude(text, sourceId ? { sourceId } : {});
+      const sourceId = target.inboundMessageId;
+      const entries = sourceId === null ? [] : await activeEntries(context, sourceId);
+      if (!sourceId || entries.length === 0) {
+        await notice(ALREADY_UNDONE_TEXT);
         return;
       }
       const catalog = await store.loadCatalog(tenantId);
       if (!entries.every((entry) => mayChange(context, entry, "entry:edit", catalog))) {
-        await context.reply(CANNOT_CHANGE_OTHERS_TEXT, "notice");
+        await notice(CANNOT_CHANGE_OTHERS_TEXT);
         return;
       }
+      // Só depois da permissão: áudio de quem não pode corrigir não é baixado nem vai para a IA.
+      const said =
+        context.message.type === "audio"
+          ? await transcribedText(context)
+          : (context.message.text ?? "");
+      if (said === null) return;
       const today = clock.today();
       const usage: AiUsageRecord[] = [];
-      const extracted = await deps.correctionExtractor.extract({
-        text: context.message.text ?? "",
+      const recordUsage = () =>
+        usage.length > 0
+          ? store.recordAiUsage({ tenantId, inboundMessageId: context.message.id, usage })
+          : Promise.resolve();
+      const request: Parameters<CorrectionExtractor["extract"]>[0] = {
+        text: said,
         entries: entries.map((entry, index) => ({
           position: index + 1,
           summary: `${entry.description} — ${formatBRL(entry.amountCents)} — ${entry.occurredOn}`,
         })),
         today,
         onUsage: (record) => usage.push(record),
-      });
-      const recordUsage = () =>
-        usage.length > 0
-          ? store.recordAiUsage({ tenantId, inboundMessageId: context.message.id, usage })
-          : Promise.resolve();
+        mayCallAgain: () => context.aiAllowed(recordUsage),
+      };
+      // Depois de transcrever ou de achar a transcrição guardada.
+      if (!(await context.aiAllowed())) return;
+      const extracted = await deps.correctionExtractor.extract(request);
       if (!extracted.ok) {
+        if (extracted.error.code === "ai_call_denied") return;
         await recordUsage();
-        await context.reply(`${EXTRACTION_FAILED_TEXT}\n${CORRECTION_UNCLEAR_HINT}`, "notice");
+        await notice(`${EXTRACTION_FAILED_TEXT}\n${CORRECTION_UNCLEAR_HINT}`);
         return;
       }
       await recordUsage();
@@ -995,23 +1125,26 @@ ${MIXED_MESSAGE_HINT}`
       const outcome = planCorrection(extracted.value.result, entries, catalog, today);
       switch (outcome.kind) {
         case "out_of_scope":
-          await context.reply(CORRECTION_UNCLEAR_HINT, "notice");
+          await notice(CORRECTION_UNCLEAR_HINT);
           return;
         case "ask":
-          await context.reply(`${outcome.question}\n${CORRECTION_UNCLEAR_HINT}`, "notice");
+          await notice(`${outcome.question}\n${CORRECTION_UNCLEAR_HINT}`, sourceId);
           return;
         case "ask_which":
-          await context.reply(askWhichText(entries), "notice");
+          await notice(askWhichText(entries), sourceId);
           return;
         case "rejected":
-          await context.reply(
+          await notice(
             outcome.reason === "future_date"
               ? CORRECTION_FUTURE_DATE_TEXT
               : CORRECTION_NO_CHANGE_TEXT,
-            "notice",
           );
           return;
         case "ready": {
+          if (outcome.patches.some(({ entry }) => isInactive(context, catalog, entry.unitId))) {
+            await notice(UNIT_INACTIVE_TEXT);
+            return;
+          }
           // Mover para categoria sensível sem permissão também é recusado (RF06.R4).
           const blocked = outcome.patches.some(
             ({ entry, patch }) =>
@@ -1019,7 +1152,7 @@ ${MIXED_MESSAGE_HINT}`
               !mayUseCategory(context, catalog, entry.unitId, patch.categoryId),
           );
           if (blocked) {
-            await context.reply(SENSITIVE_CATEGORY_TEXT, "notice");
+            await notice(SENSITIVE_CATEGORY_TEXT);
             return;
           }
           const changes: EntryChange[] = [];
@@ -1032,20 +1165,21 @@ ${MIXED_MESSAGE_HINT}`
             if (edited.ok) changes.push(edited.value);
           }
           if (changes.length === 0) {
-            await context.reply(CORRECTION_NO_CHANGE_TEXT, "notice");
+            await notice(CORRECTION_NO_CHANGE_TEXT);
             return;
           }
-          if (!(await store.applyChanges(tenantId, changes))) {
-            await context.reply(CORRECTION_STALE_TEXT, "notice");
+          if (!(await store.applyChanges(tenantId, changes, { inboundWrite: proof(context) }))) {
+            await notice(CORRECTION_STALE_TEXT);
             return;
           }
           const text = correctionText(
             changes.map((change) => change.entry),
             catalog,
           );
-          await context.reply(
+          await context.replyChange(
+            "InboundEdit",
             outcome.unresolved.length > 0 ? `${text}\n${unresolvedText(outcome.unresolved)}` : text,
-            "notice",
+            sourceId,
           );
           return;
         }

@@ -200,7 +200,13 @@ export function classifyPanelEntry(
   const known = memberships.filter(hasKnownStatus);
   if (resolvePanelContext(known, null).ok) return { kind: "full" };
   if (
-    known.some((m) => m.role === "owner" && m.accountStatus !== "closed" && m.unitIds.length === 0)
+    known.some(
+      (m) =>
+        m.role === "owner" &&
+        m.status === "active" &&
+        m.accountStatus !== "closed" &&
+        m.unitIds.length === 0,
+    )
   ) {
     return { kind: "restricted", reason: "owner_no_unit" };
   }

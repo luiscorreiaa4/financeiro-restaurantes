@@ -20,11 +20,21 @@ function isContextChanged(e: ApiError): boolean {
   );
 }
 
+/** Há um diálogo com campo aberto: recarregar jogaria fora o que a pessoa está preenchendo. */
+function hasOpenForm(): boolean {
+  return (
+    document.querySelector(
+      ':is([role="dialog"], [role="alertdialog"]) :is(input, select, textarea)',
+    ) !== null
+  );
+}
+
 /**
  * Tratamento global de erro da API no navegador.
  * - 401 (query ou mutação): vai para /login?next=<rota atual, só caminho interno>.
- * - 409 context_changed: em leitura recarrega a página; em mutação não recarrega (o formulário
- *   não se perde) e o erro passa a carregar a mensagem para o usuário.
+ * - 409 context_changed: em leitura recarrega a página, menos com um diálogo de formulário aberto
+ *   (a leitura de volta à aba não pode apagar o digitado); em mutação não recarrega e o erro passa
+ *   a carregar a mensagem para o usuário.
  */
 export function handleBrowserApiError(
   e: ApiError,
@@ -38,8 +48,9 @@ export function handleBrowserApiError(
     return;
   }
   if (isContextChanged(e)) {
-    if (kind === "query") nav.reload();
-    else e.message = CONTEXT_CHANGED_MESSAGE;
+    if (kind === "query") {
+      if (!hasOpenForm()) nav.reload();
+    } else e.message = CONTEXT_CHANGED_MESSAGE;
   }
 }
 

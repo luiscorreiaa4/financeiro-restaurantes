@@ -162,17 +162,31 @@ export function pickUnit(input: {
   readonly hint: string | null;
   readonly defaultUnitId: string | null;
   readonly accessibleIds: readonly string[];
+  /**
+   * Unidades de acesso que já estavam inativas na chegada. Podem ser o destino citado, da dica ou
+   * padrão (para quem chama recusar), nunca a escolha por falta de outra, mesmo se reativadas.
+   */
+  readonly inactiveIds?: readonly string[];
 }): string | null {
-  const { catalog, accessibleIds } = input;
+  const { catalog, inactiveIds = [] } = input;
+  const accessibleIds = [...input.accessibleIds, ...inactiveIds];
   const exists = (id: string | null): id is string =>
     id !== null && accessibleIds.includes(id) && catalog.units.some((unit) => unit.id === id);
   if (exists(input.citedUnitId)) return input.citedUnitId;
-  const hinted = input.hint === null ? null : findUnit(catalog, input.hint, accessibleIds);
-  if (hinted) return hinted.id;
+  if (input.hint !== null) {
+    const key = normalizeName(input.hint);
+    // Sem ativa com esse nome, vale a de acesso inativada: quem chama avisa em vez de trocar.
+    const hinted =
+      findUnit(catalog, input.hint, input.accessibleIds) ??
+      catalog.units.find(
+        (unit) => accessibleIds.includes(unit.id) && matches(unit.name, unit.aliases, key),
+      );
+    if (hinted) return hinted.id;
+  }
   if (exists(input.defaultUnitId)) return input.defaultUnitId;
   return (
-    catalog.units.find((unit) => unit.status === "active" && accessibleIds.includes(unit.id))?.id ??
-    null
+    catalog.units.find((unit) => unit.status === "active" && input.accessibleIds.includes(unit.id))
+      ?.id ?? null
   );
 }
 

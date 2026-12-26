@@ -5,7 +5,7 @@ import { hashPassword } from "better-auth/crypto";
 import type { LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createInviteAccountant } from "../src/modules/accountants/invite-accountant";
-import { type AuthHarness, startAuthHarness } from "./support/auth-harness";
+import { type AuthHarness, seedTrial, startAuthHarness } from "./support/auth-harness";
 import { ACCOUNTANTS_ROUTE_MATRIX, PERSONAS, type Persona } from "./support/route-matrix";
 
 const PASSWORD = "senhaForte1";
@@ -44,6 +44,7 @@ async function addTenant(name: string, unitNames: string[], status = "active") {
     name,
     status,
   ]);
+  await seedTrial(h.db, tenantId);
   const unitIds: string[] = [];
   for (const unitName of unitNames) {
     const id = uuidv7();
@@ -515,11 +516,11 @@ describe("convidar o contador (RF36)", () => {
     const inviteAccountant = createInviteAccountant({
       accountants: createAccessRepo(createDatabase(h.appPool)),
       directory: {
-        findUserIdByEmail: (email) => real.findUserIdByEmail(email),
-        // O outro pedido grava o usuário entre a busca e a criação deste: o 23505 é do banco.
-        async createEmailUser(user) {
-          winner = await real.createEmailUser(user);
-          return real.createEmailUser(user);
+        async findUserIdByEmail(email) {
+          const found = await real.findUserIdByEmail(email);
+          // Grava o usuário entre a busca e o INSERT da transação do convite.
+          if (!winner) winner = await real.createEmailUser({ name: "Contadora", email });
+          return found;
         },
       },
       now: () => new Date(),

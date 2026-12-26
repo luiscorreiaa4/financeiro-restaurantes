@@ -515,7 +515,9 @@ describe("criar outra empresa com usuário logado (F1b, RF01)", () => {
   async function restrictedUser(kind: "owner_no_unit" | "no_membership"): Promise<SeededUser> {
     const user = await seedUser();
     if (kind === "owner_no_unit") {
-      await db.admin.query("delete from units where tenant_id = $1", [user.tenantId]);
+      await db.admin.query("update units set status='inactive' where tenant_id = $1", [
+        user.tenantId,
+      ]);
     } else {
       await db.admin.query(
         "update memberships set status = 'deactivated', deactivated_at = now() where user_id = $1",
@@ -545,7 +547,9 @@ describe("criar outra empresa com usuário logado (F1b, RF01)", () => {
 
   it("sessão de usuário recusado (gerente sem unidade ativa) → 401 e nada gravado", async () => {
     const user = await seedUser({ role: "manager" });
-    await db.admin.query("delete from units where tenant_id = $1", [user.tenantId]);
+    await db.admin.query("update units set status='inactive' where tenant_id = $1", [
+      user.tenantId,
+    ]);
     const body = ownForm(user);
     const response = await postCompany(body, user.cookie);
     expect(response.statusCode).toBe(401);

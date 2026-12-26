@@ -22,6 +22,7 @@ import {
   createInboundProcessingRepo,
   createInboundSenderRepo,
   createOutboundMessageRepo,
+  createSavedEffectCheck,
   createSenderDirectory,
   createTenantConversationRepo,
   createUsageGuardStore,
@@ -54,7 +55,11 @@ import {
 let db: TestDatabase;
 
 /** Estes testes não exercitam consultas (ver `whatsapp-queries.int.test.ts`). */
-const noQueries = { shortcut: async () => {}, freeForm: async () => {} };
+const noQueries = {
+  shortcut: async () => {},
+  freeForm: async () => {},
+  resume: async () => {},
+};
 
 beforeAll(async () => {
   db = await startTestDatabase();
@@ -110,7 +115,7 @@ function world(extractions: Parameters<typeof createFakeEntryExtractor>[0] = [])
   const ingestDb = createDatabase(db.ingest);
   const appDb = createDatabase(db.app);
   const sender = createDevMessageSender({
-    repo: createOutboundMessageRepo(ingestDb),
+    repo: createOutboundMessageRepo({ ingest: ingestDb, app: appDb }),
     nodeEnv: "test",
   });
   const clock = createSystemClock();
@@ -184,6 +189,9 @@ function world(extractions: Parameters<typeof createFakeEntryExtractor>[0] = [])
     logger,
     onFinalFailure: createFailureNotifier({
       sender,
+      senderRepo: createInboundSenderRepo(ingestDb),
+      clock: { now: () => new Date() },
+      savedEffect: createSavedEffectCheck(ingestDb, appDb),
       supportContact: "suporte@exemplo.com.br",
       logger,
     }),
@@ -272,7 +280,10 @@ describe("trocar unidade (RF19.CA03)", () => {
     await w.say(OWNER, "cancelar");
     expect((await lastReply())?.text).toBe(CHOICE_CANCELLED_TEXT);
     expect(await aiCalls()).toBe(0);
-    const open = await db.admin.query("select status from pending_questions");
+    // O recibo técnico do aviso entregue não é uma pergunta da conversa.
+    const open = await db.admin.query(
+      "select status from pending_questions where draft->>'kind' is distinct from 'correction_delivery'",
+    );
     expect(open.rows).toEqual([{ status: "cancelled" }]);
   });
 });
@@ -298,7 +309,9 @@ describe("trocar empresa (RF19, RF11.R5)", () => {
     const w = world();
     await w.say(OWNER, "trocar empresa");
     expect((await lastReply())?.text).toContain("só tem acesso a um restaurante");
-    const open = await db.admin.query("select 1 from pending_questions");
+    const open = await db.admin.query(
+      "select 1 from pending_questions where draft->>'kind' is distinct from 'correction_delivery'",
+    );
     expect(open.rows).toHaveLength(0);
   });
 });

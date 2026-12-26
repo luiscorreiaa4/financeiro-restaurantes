@@ -1,4 +1,4 @@
-import type { Actor, EntryStore, PanelMembership } from "@app/core";
+import type { Actor, PanelMembership } from "@app/core";
 import { entryItemSchema } from "@app/core/contracts";
 import type { Database, EntryRow, PanelAccessStore } from "@app/db";
 import Fastify from "fastify";
@@ -80,15 +80,6 @@ function build(
     activateInvited: async () => false,
   };
   const { db, state } = fakeDb(setup.rows, setup.fail);
-  // A edição só chega ao cadastro e à gravação depois do banco: nestes testes, nunca.
-  const store = new Proxy(
-    {},
-    {
-      get: () => async () => {
-        throw new Error("o store não devia ser chamado");
-      },
-    },
-  ) as EntryStore;
   const app = Fastify(
     setup.logStream ? { logger: { level: "error", stream: setup.logStream } } : {},
   );
@@ -100,7 +91,6 @@ function build(
       appDb: db,
       secure: false,
       clock: { now: () => new Date("2026-11-13T12:00:00Z"), today: () => "2026-11-13" },
-      store,
       newId: () => "0198a000-0000-7000-8000-0000000000f1",
     },
   });
@@ -688,7 +678,6 @@ describe("exclusão, restauração e lote: pedido recusado antes do banco (RF24)
     const requests: Array<["DELETE" | "POST", string, unknown]> = [
       ["DELETE", `/api/entries/${ENTRY_ID}`, { reason: "x" }],
       ["POST", `/api/entries/${ENTRY_ID}/restore`, undefined],
-      ["POST", "/api/entries/batch/preview", { ids: [ID_1] }],
       ["POST", "/api/entries/batch/delete", { ids: [ID_1] }],
     ];
     for (const [method, url, body] of requests) {

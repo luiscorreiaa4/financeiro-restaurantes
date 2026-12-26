@@ -158,6 +158,17 @@ test("protege arquivos de ambiente nos três clientes e deixa o exemplo acessív
     );
     assert.equal(out.decision ?? out.hookSpecificOutput?.permissionDecision, "deny", client);
   }
+  // Cada bloqueio diz a causa certa. Citar o comando num texto pelo terminal continua barrado.
+  for (const [command, reason] of [
+    ["pnpm db:migrate", /migration no banco de desenvolvimento/],
+    ["cat > guia.md <<'EOF'\nRode pnpm db:migrate\nEOF", /ferramenta de edição/],
+    ["pnpm db:migrate --env-file=.env", /migration no banco de desenvolvimento/],
+    ["cat .env", /Arquivo de ambiente protegido/],
+  ]) {
+    const out = invoke("claude", "PreToolUse", { tool_name: "Bash", tool_input: { command } });
+    assert.equal(out.hookSpecificOutput?.permissionDecision, "deny", command);
+    assert.match(out.hookSpecificOutput.permissionDecisionReason, reason);
+  }
   for (const command of [
     "Get-Content .env.example",
     "rg process.env apps/api",

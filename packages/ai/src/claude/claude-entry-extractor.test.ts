@@ -132,3 +132,71 @@ describe("extrator Claude (E6)", () => {
     expect(JSON.stringify(outcome)).not.toContain("segredo");
   });
 });
+
+describe("R18 F2 permissão antes da segunda chamada do extrator", () => {
+  const cases = [
+    ["saída inválida", { text: "isso não é json" }],
+    ["intenção unclear", { json: unclear }],
+  ] as const;
+  const extract = (
+    llm: ReturnType<typeof createFakeLlmClient>,
+    extra: Partial<Parameters<ReturnType<typeof createClaudeEntryExtractor>["extract"]>[0]>,
+  ) =>
+    createClaudeEntryExtractor({ llm, models: MODELS }).extract({
+      text: "camarão",
+      context: CONTEXT,
+      today: "2026-10-30",
+      ...extra,
+    });
+
+  it.each(cases)(
+    "%s e permissão negada: não chama de novo e devolve o erro próprio",
+    async (_, first) => {
+      const llm = createFakeLlmClient([first, { json: valid }]);
+      const usage: unknown[] = [];
+      const seen: number[] = [];
+      const outcome = await extract(llm, {
+        onUsage: (record) => usage.push(record),
+        mayCallAgain: async () => {
+          seen.push(llm.requests.length);
+          return false;
+        },
+      });
+      expect(outcome).toEqual({ ok: false, error: { code: "ai_call_denied" } });
+      expect(llm.requests).toHaveLength(1);
+      expect(usage).toHaveLength(1);
+      // Só depois da primeira chamada.
+      expect(seen).toEqual([1]);
+    },
+  );
+
+  it.each(cases)("%s e permissão dada: a segunda chamada acontece", async (_, first) => {
+    const llm = createFakeLlmClient([first, { json: valid }]);
+    const seen: number[] = [];
+    const outcome = await extract(llm, {
+      mayCallAgain: async () => {
+        seen.push(llm.requests.length);
+        return true;
+      },
+    });
+    expect(outcome.ok && outcome.value.result).toEqual(valid);
+    expect(llm.requests).toHaveLength(2);
+    expect(seen).toEqual([1]);
+  });
+
+  it.each(cases)("%s sem a dependência: a segunda chamada acontece", async (_, first) => {
+    const llm = createFakeLlmClient([first, { json: valid }]);
+    expect((await extract(llm, {})).ok).toBe(true);
+    expect(llm.requests).toHaveLength(2);
+  });
+
+  it("primeira resposta boa: a permissão nem é consultada", async () => {
+    const llm = createFakeLlmClient([{ json: valid }]);
+    const outcome = await extract(llm, {
+      mayCallAgain: async () => {
+        throw new Error("não devia consultar");
+      },
+    });
+    expect(outcome.ok).toBe(true);
+  });
+});

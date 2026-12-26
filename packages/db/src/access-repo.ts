@@ -7,6 +7,7 @@ import {
 import { and, asc, eq, inArray, isNull, max, type SQL, sql } from "drizzle-orm";
 import { auditLog, memberships, membershipUnits, users } from "../schema";
 import { type Database, type Transaction, withTenant } from "./client";
+import { inviteNewContactIn } from "./member-directory";
 import { assertContactUnchanged, ContactChangedError } from "./user-contact";
 import { uuidv7 } from "./uuid";
 
@@ -39,6 +40,7 @@ export interface AccessRepo {
     tenantId: string,
     plan: AccountantInvitePlan,
     email: string,
+    newUser?: boolean,
   ): Promise<{ created: boolean } | "contact_changed">;
   /** Só vínculos de contador desta empresa, por nome. */
   listAccountants(tenantId: string): Promise<AccountantRecord[]>;
@@ -136,29 +138,34 @@ async function readAccountants(
 /** Adaptador do acesso de colaboradores: papel `app`, sempre dentro de `withTenant` (regra 2). */
 export function createAccessRepo(db: Database): AccessRepo {
   return {
-    async inviteAccountant(tenantId, plan, email) {
+    async inviteAccountant(tenantId, plan, email, newUser) {
       const write = withTenant(db, tenantId, async (tx) => {
         const { membership, audit } = plan;
-        const inserted = await tx
-          .insert(memberships)
-          .values({
-            id: uuidv7(),
-            tenantId,
-            userId: membership.userId,
-            role: membership.role,
-            displayName: membership.displayName,
-            status: membership.status,
-            allUnits: membership.allUnits,
-            defaultUnitId: membership.defaultUnitId,
-            panelAccess: membership.panelAccess,
-            permissions: membership.permissions,
-            invitedBy: membership.invitedBy,
-            invitedAt: membership.invitedAt,
-          })
-          .onConflictDoNothing()
-          .returning({ id: memberships.id });
-        const created = inserted[0];
-        if (created === undefined) return { created: false };
+        const id = uuidv7();
+        if (newUser) {
+          await inviteNewContactIn(tx, tenantId, membership.userId, id, membership, email, null);
+        } else {
+          const inserted = await tx
+            .insert(memberships)
+            .values({
+              id,
+              tenantId,
+              userId: membership.userId,
+              role: membership.role,
+              displayName: membership.displayName,
+              status: membership.status,
+              allUnits: membership.allUnits,
+              defaultUnitId: membership.defaultUnitId,
+              panelAccess: membership.panelAccess,
+              permissions: membership.permissions,
+              invitedBy: membership.invitedBy,
+              invitedAt: membership.invitedAt,
+            })
+            .onConflictDoNothing()
+            .returning({ id: memberships.id });
+          const created = inserted[0];
+          if (created === undefined) return { created: false };
+        }
         await assertContactUnchanged(tx, membership.userId, { email });
 
         if (membership.unitIds.length > 0) {
@@ -166,7 +173,7 @@ export function createAccessRepo(db: Database): AccessRepo {
             membership.unitIds.map((unitId) => ({
               id: uuidv7(),
               tenantId,
-              membershipId: created.id,
+              membershipId: id,
               unitId,
             })),
           );

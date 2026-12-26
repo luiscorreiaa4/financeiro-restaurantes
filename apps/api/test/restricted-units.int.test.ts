@@ -1,7 +1,7 @@
 import { restrictedUnitsSchema } from "@app/core/contracts";
 import { uuidv7 } from "@app/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type AuthHarness, startAuthHarness } from "./support/auth-harness";
+import { type AuthHarness, seedTrial, startAuthHarness } from "./support/auth-harness";
 
 const PASSWORD = "senhaForte1";
 
@@ -128,6 +128,7 @@ describe("GET /api/restricted/units", () => {
     // B: o mesmo usuário também é dono de uma empresa sem unidade ativa.
     const tenantB = uuidv7();
     await admin("insert into tenants (id, name) values ($1, 'Empresa B própria')", [tenantB]);
+    await seedTrial(h.db, tenantB);
     const unitB = await addUnit(tenantB, "Unidade B própria", "inactive");
     await admin(
       "insert into memberships (id, tenant_id, user_id, role, all_units, status) values ($1, $2, $3, 'owner', true, 'active')",

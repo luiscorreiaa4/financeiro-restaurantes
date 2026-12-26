@@ -1,11 +1,11 @@
 import { type Actor, type DomainError, planAccountantInvite } from "@app/core";
 import type { AccountantInviteBody } from "@app/core/contracts";
 import type { AccessRepo, AccountantRecord, MemberDirectory } from "@app/db";
-import { isUniqueViolation } from "../members/shared";
+import { isUniqueViolation, uuidv7 } from "@app/db";
 
 export interface InviteAccountantDeps {
   readonly accountants: Pick<AccessRepo, "inviteAccountant" | "listAccountants">;
-  readonly directory: Pick<MemberDirectory, "findUserIdByEmail" | "createEmailUser">;
+  readonly directory: Pick<MemberDirectory, "findUserIdByEmail">;
   readonly now: () => Date;
 }
 
@@ -27,20 +27,6 @@ export type InviteAccountantOutcome =
  * (o dono não descobre que o e-mail já tinha conta).
  */
 export function createInviteAccountant(deps: InviteAccountantDeps) {
-  async function userIdFor(name: string, email: string): Promise<string> {
-    const existing = await deps.directory.findUserIdByEmail(email);
-    if (existing !== null) return existing;
-    try {
-      return await deps.directory.createEmailUser({ name, email });
-    } catch (error) {
-      if (!isUniqueViolation(error)) throw error;
-      // Convite simultâneo do mesmo e-mail (nesta ou em outra empresa): o outro criou o usuário.
-      const raced = await deps.directory.findUserIdByEmail(email);
-      if (raced === null) throw error;
-      return raced;
-    }
-  }
-
   return async function inviteAccountant(
     caller: InviteAccountantCaller,
     input: AccountantInviteBody,
@@ -65,11 +51,19 @@ export function createInviteAccountant(deps: InviteAccountantDeps) {
     if (!checked.ok) return { kind: "domain", error: checked.error };
     // O e-mail do usuário achado pode ser trocado antes do vínculo: aí a busca recomeça, uma vez.
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const userId = await userIdFor(checked.value.membership.displayName, email);
+      const existing = await deps.directory.findUserIdByEmail(email);
+      const userId = existing ?? uuidv7();
       const plan = planFor(userId);
       if (!plan.ok) return { kind: "domain", error: plan.error };
 
-      const result = await deps.accountants.inviteAccountant(caller.tenantId, plan.value, email);
+      const result = await deps.accountants
+        .inviteAccountant(caller.tenantId, plan.value, email, existing === null)
+        .catch((error: unknown) => {
+          // Outro convite criou o contato após a busca. O SAVEPOINT desfez o INSERT.
+          if (existing === null && isUniqueViolation(error, "users_email_unique"))
+            return "contact_changed" as const;
+          throw error;
+        });
       if (result === "contact_changed") continue;
       if (!result.created) return { kind: "already_member" };
       const record = (await deps.accountants.listAccountants(caller.tenantId)).find(

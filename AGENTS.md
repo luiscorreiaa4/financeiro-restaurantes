@@ -90,7 +90,7 @@ Cada regra aponta para o requisito que a detalha em `docs/requisitos.md`.
 - Mudou prompt ou schema de extração em `packages/ai`: rodar os evals (`pnpm --filter @app/ai eval`, gasta crédito; peça ao Luís antes) e não deixar a taxa de acerto cair.
 - Toda regra nova em `packages/core` vem com teste.
 - Testar o canal e a IA sem WhatsApp: `pnpm dev:chat` (chat de terminal, só para desenvolvimento; ver seção 3.6 de `docs/planos/canal-whatsapp.md`; usuários de exemplo em `pnpm db:seed:dev`). O WhatsApp real só é ligado no fim, na E10 (`CHANNEL_MODE=whatsapp`).
-- Prefira mudanças pequenas e verificáveis. Verifique pelo menor conjunto que prova a mudança (skill `testes-direcionados`: ciclo só no arquivo mexido, conclusão uma vez com os testes do assunto, typecheck do pacote e biome dos arquivos tocados). `pnpm typecheck && pnpm lint && pnpm test` inteiros só nos gatilhos da skill (schema, config, dependência, contrato compartilhado), no fechamento de etapa e antes de PR.
+- Ao planejar, delegar, corrigir, revisar ou concluir, siga a skill `testes-direcionados` para escolher testes, typecheck e Biome e reaproveitar evidências válidas entre agentes. A lista de gatilhos da suíte completa fica na skill. A classe de risco por si só não define o nível.
 - Commit e push só quando o Luís pedir; nunca force push, nunca push direto em `main`, nunca `git reset --hard` nem `git clean`.
 
 ## Regras por área
@@ -111,6 +111,7 @@ No Claude Code e no Antigravity estas regras carregam sozinhas. **No Codex, leia
 | `apps/api/src/modules/**` | `pergunta-pendente.md` |
 | `apps/api/src/infra/**`, `apps/api/src/jobs/**`, `apps/api/src/modules/inbound/**`, `apps/api/src/worker.ts` | `pg-boss.md` |
 | `apps/api/src/dev/**` | `apps/api/src/dev/CLAUDE.md` |
+| `apps/api/src/modules/subscription/**`, `packages/core/src/subscription/**` | `cobranca-assinatura.md` |
 | `packages/core/src/**` | `sensivel-falha-fechado.md` |
 | `packages/db/src/**` | `escrita-idempotente.md`, `sensivel-falha-fechado.md` |
 | `packages/db/schema/**` | `escrita-idempotente.md`, `tabela-nova.md` |

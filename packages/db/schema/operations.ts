@@ -28,6 +28,8 @@ export const aiUsage = pgTable(
       foreignColumns: [inboundMessages.tenantId, inboundMessages.id],
     }),
     index("ai_usage_tenant_created_idx").on(t.tenantId, t.createdAt),
+    // Encerramento (RF37.R6): sem ele, apagar cada mensagem varre o uso inteiro da empresa.
+    index("ai_usage_inbound_idx").on(t.inboundMessageId),
     ...appendOnly("ai_usage"),
     internalCanRead("ai_usage"),
   ],

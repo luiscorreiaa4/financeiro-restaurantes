@@ -6,6 +6,7 @@ import {
   subcategoryPatchSchema,
 } from "@app/core/contracts";
 import type { CategoriesScope, CategoriesSettingsRepo } from "@app/db";
+import { createCategoriesSettingsRepo } from "@app/db";
 import type { FastifyError, FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
@@ -15,6 +16,8 @@ import {
   requirePermission,
   requireTenantRoute,
   requireWritable,
+  sendAccountDenial,
+  withPanelWrite,
 } from "../panel/panel-context";
 
 export type CategoriesRoutesDeps = PanelDeps & {
@@ -79,6 +82,7 @@ export const categoriesRoutes: FastifyPluginAsync<{ deps: CategoriesRoutesDeps }
   if (!app.hasRequestDecorator("session")) app.decorateRequest("session", null);
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (sendAccountDenial(error, reply)) return reply;
     const status =
       error.statusCode !== undefined && error.statusCode < 500 ? error.statusCode : 500;
     if (status >= 500) {
@@ -151,11 +155,8 @@ export const categoriesRoutes: FastifyPluginAsync<{ deps: CategoriesRoutesDeps }
     const parsed = subcategoryInputSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ code: "invalid_request" });
     const { tenantId, userId, scope } = callerOf(request);
-    const result = await deps.categorySettings.createSubcategory(
-      tenantId,
-      userId,
-      parsed.data,
-      scope,
+    const result = await withPanelWrite(request, deps, (tx) =>
+      createCategoriesSettingsRepo(tx).createSubcategory(tenantId, userId, parsed.data, scope),
     );
     return respond(reply, result, 201);
   });
@@ -166,12 +167,8 @@ export const categoriesRoutes: FastifyPluginAsync<{ deps: CategoriesRoutesDeps }
     const id = idOf(request);
     if (id === null) return reply.code(404).send({ code: "not_found" });
     const { tenantId, userId, scope } = callerOf(request);
-    const result = await deps.categorySettings.updateSubcategory(
-      tenantId,
-      userId,
-      id,
-      parsed.data,
-      scope,
+    const result = await withPanelWrite(request, deps, (tx) =>
+      createCategoriesSettingsRepo(tx).updateSubcategory(tenantId, userId, id, parsed.data, scope),
     );
     return respond(reply, result, 200);
   });

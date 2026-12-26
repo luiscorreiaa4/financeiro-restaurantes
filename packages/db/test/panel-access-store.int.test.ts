@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createAuthStore } from "../src/auth-store";
 import { createDatabase, createPool, withTenant } from "../src/client";
 import {
+  createOwnedUnitsStore,
   createPanelAccessStore,
   createTenantUnitsReader,
   hasAnyActiveMembership,
@@ -48,13 +49,17 @@ async function newUser(): Promise<string> {
 
 async function newTenant(status = "active", name = "Empresa"): Promise<string> {
   const id = uuidv7();
-  await db.admin.query("insert into tenants (id, name, status) values ($1, $2, $3)", [
-    id,
-    name,
-    status,
-  ]);
+  await db.admin.query(
+    "insert into tenants (id,name,status,trial_started_at,trial_ends_at) values ($1,$2,$3,now()-interval '1 day',now()+interval '13 days')",
+    [id, name, status],
+  );
+  await db.admin.query("insert into subscriptions(id,tenant_id) values ($1,$2)", [uuidv7(), id]);
   return id;
 }
+
+/** Empresa encerrada não recebe dado novo (RF37.R6): encerre depois de cadastrar tudo. */
+const closeTenant = (tenantId: string) =>
+  db.admin.query("update tenants set status = 'closed' where id = $1", [tenantId]);
 
 async function newUnit(tenantId: string, name: string, status = "active"): Promise<string> {
   const id = uuidv7();
@@ -303,9 +308,10 @@ describe("listPanelMemberships", () => {
 describe("hasActiveMembership (DD-31)", () => {
   it("falso quando a única empresa está closed", async () => {
     const user = await newUser();
-    const t = await newTenant("closed");
+    const t = await newTenant();
     await newUnit(t, "Loja");
     await newMembership(t, user, { role: "owner", allUnits: true });
+    await closeTenant(t);
     expect(await authStore.hasActiveMembership(user)).toBe(false);
   });
 
@@ -365,7 +371,8 @@ describe("hasActiveMembership (DD-31)", () => {
     let denied = 0;
     for (const p of personas) {
       const user = await newUser();
-      const t = await newTenant(p.tenantStatus);
+      const closed = p.tenantStatus === "closed";
+      const t = await newTenant(closed ? "active" : p.tenantStatus);
       const u = await newUnit(t, "Loja", p.unitStatus ?? "active");
       await newMembership(t, user, {
         role: p.role,
@@ -375,6 +382,7 @@ describe("hasActiveMembership (DD-31)", () => {
         status: p.status ?? "active",
         unitIds: p.allUnits || p.withUnits === false ? [] : [u],
       });
+      if (closed) await closeTenant(t);
       const expected = (await authStore.panelEntry(user)).kind === "full";
       expect(await authStore.hasActiveMembership(user), JSON.stringify(p)).toBe(expected);
       // RF05.R8: convidado com painel entra; sem painel ou desativado, não.
@@ -465,9 +473,10 @@ describe("panelEntry (DD-33, A4)", () => {
 
   it("dono de empresa closed: recusado no_access", async () => {
     const user = await newUser();
-    const t = await newTenant("closed");
+    const t = await newTenant();
     await newUnit(t, "Loja");
     await newMembership(t, user, { role: "owner", allUnits: true });
+    await closeTenant(t);
     expect(await authStore.panelEntry(user)).toEqual({ kind: "refused", reason: "no_access" });
   });
 
@@ -615,5 +624,55 @@ describe("createTenantUnitsReader", () => {
 
     const forT = await withTenant(appDb, t, (tx) => reader.listActiveUnits(tx));
     expect(forT.map((u) => u.name)).toEqual(["Alfa", "Zeta"]);
+  });
+});
+
+describe("ownedCompanies (F9, DD-55)", () => {
+  it("traz só empresa não encerrada, sem unidade ativa, com vínculo ativo de dono da pessoa", async () => {
+    const store = createOwnedUnitsStore(createDatabase(authPool));
+    const me = await newUser();
+    const other = await newUser();
+    const insert = async (tenantId: string, userId: string, role: string, status = "active") => {
+      const id = uuidv7();
+      await db.admin.query(
+        `insert into memberships (id, tenant_id, user_id, role, all_units, status, deactivated_at)
+         values ($1, $2, $3, $4, true, $5, $6)`,
+        [id, tenantId, userId, role, status, status === "deactivated" ? new Date() : null],
+      );
+      return id;
+    };
+    const noUnit = await newTenant("active", "Zeta sem unidade");
+    const inactiveUnit = await newTenant("active", "Alfa com inativa");
+    await newUnit(inactiveUnit, "Fechada", "inactive");
+    const mine = [await insert(noUnit, me, "owner"), await insert(inactiveUnit, me, "owner")];
+    const withUnit = await newTenant("active", "Com unidade");
+    await newUnit(withUnit, "Aberta");
+    await insert(withUnit, me, "owner");
+    for (const [role, status] of [
+      ["manager", "active"],
+      ["accountant", "active"],
+      ["owner", "deactivated"],
+      ["owner", "invited"],
+    ] as const)
+      await insert(await newTenant(), me, role, status);
+    await insert(await newTenant(), other, "owner");
+    const closed = await newTenant();
+    await insert(closed, me, "owner");
+    await closeTenant(closed);
+
+    expect(await store.ownedCompanies(me)).toEqual([
+      {
+        membershipId: mine[1],
+        tenantId: inactiveUnit,
+        tenantName: "Alfa com inativa",
+        accountStatus: "active",
+      },
+      {
+        membershipId: mine[0],
+        tenantId: noUnit,
+        tenantName: "Zeta sem unidade",
+        accountStatus: "active",
+      },
+    ]);
   });
 });

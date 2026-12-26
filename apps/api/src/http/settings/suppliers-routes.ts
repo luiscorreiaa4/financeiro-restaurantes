@@ -10,6 +10,7 @@ import {
   supplierSettingsSchema,
 } from "@app/core/contracts";
 import type { MergeFailure, SuppliersPeriod, SuppliersScope, SuppliersSettingsRepo } from "@app/db";
+import { createSuppliersSettingsRepo } from "@app/db";
 import type { FastifyError, FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
@@ -19,6 +20,8 @@ import {
   requirePermission,
   requireTenantRoute,
   requireWritable,
+  sendAccountDenial,
+  withPanelWrite,
 } from "../panel/panel-context";
 
 export type SuppliersRoutesDeps = PanelDeps & {
@@ -94,6 +97,7 @@ export const suppliersRoutes: FastifyPluginAsync<{ deps: SuppliersRoutesDeps }> 
   if (!app.hasRequestDecorator("session")) app.decorateRequest("session", null);
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (sendAccountDenial(error, reply)) return reply;
     const status =
       error.statusCode !== undefined && error.statusCode < 500 ? error.statusCode : 500;
     if (status >= 500) {
@@ -108,12 +112,12 @@ export const suppliersRoutes: FastifyPluginAsync<{ deps: SuppliersRoutesDeps }> 
     requireTenantRoute(),
     requirePermission("supplier:view"),
   ];
-  const write = [
+  const manage = [
     requirePanelContext(deps),
     requireTenantRoute(),
     requirePermission("supplier:manage"),
-    requireWritable(),
   ];
+  const write = [...manage, requireWritable()];
 
   /** Tenant, autor e recorte vêm do contexto revalidado, nunca do corpo ou da URL. */
   function callerOf(request: FastifyRequest): {
@@ -171,13 +175,15 @@ export const suppliersRoutes: FastifyPluginAsync<{ deps: SuppliersRoutesDeps }> 
     const id = idOf(request);
     if (id === null) return reply.code(404).send({ code: "not_found" });
     const { tenantId, userId, scope } = callerOf(request);
-    const result = await deps.supplierSettings.update(
-      tenantId,
-      userId,
-      id,
-      parsed.data,
-      scope,
-      monthOf(deps.clock.today()),
+    const result = await withPanelWrite(request, deps, (tx) =>
+      createSuppliersSettingsRepo(tx).update(
+        tenantId,
+        userId,
+        id,
+        parsed.data,
+        scope,
+        monthOf(deps.clock.today()),
+      ),
     );
     if (result === null) return reply.code(404).send({ code: "not_found" });
     if (!result.ok) return sendDomainError(reply, result.error);
@@ -186,7 +192,7 @@ export const suppliersRoutes: FastifyPluginAsync<{ deps: SuppliersRoutesDeps }> 
 
   app.post(
     "/api/settings/suppliers/:id/merge/preview",
-    { preHandler: write },
+    { preHandler: manage },
     async (request, reply) => {
       const parsed = mergeInputSchema.safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ code: "invalid_request" });
@@ -211,17 +217,12 @@ export const suppliersRoutes: FastifyPluginAsync<{ deps: SuppliersRoutesDeps }> 
     const id = idOf(request);
     if (id === null) return reply.code(404).send({ code: "not_found" });
     const { tenantId, userId, scope } = callerOf(request);
-    const result = await deps.supplierSettings.merge(
-      tenantId,
-      userId,
-      id,
-      parsed.data.targetId,
-      scope,
-      {
+    const result = await withPanelWrite(request, deps, (tx) =>
+      createSuppliersSettingsRepo(tx).merge(tenantId, userId, id, parsed.data.targetId, scope, {
         now: deps.clock.now(),
         period: monthOf(deps.clock.today()),
         ...(deps.mergeLimit !== undefined ? { limit: deps.mergeLimit } : {}),
-      },
+      }),
     );
     if (result === null) return reply.code(404).send({ code: "not_found" });
     if (!result.ok) return sendDomainError(reply, result.error);

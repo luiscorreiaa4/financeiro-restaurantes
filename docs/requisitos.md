@@ -2,7 +2,8 @@
 
 > **Papel deste documento:** diz **o quê** o produto faz e quais são as regras de negócio. É a **fonte única** das regras. O porquê das escolhas fica em [`decisoes.md`](decisoes.md); o como (técnica) em [`arquitetura.md`](arquitetura.md); a ordem de execução nos planos de desenvolvimento.
 
-- **Versão:** 1.32 (16/12/2026). DD-54 (painel interno): RF38.R3 com revogação, motivo, sem categoria sensível e lista de acessos para o Dono; RF38.Obs1 com app autenticador e sessão de 12 h; limites de custo em RF21.R4 e RNF08.R2 (P20); RF01.R14 com o cadastro dos códigos; RF03.Obs2 com o código no e-mail novo; duas linhas na matriz 2.3; pendência P20.
+- **Versão:** 1.33 (21/12/2026). DD-55 (assinatura e encerramento): situação efetiva da conta, capacidade e cotas, bloqueio de lançamentos nos dois canais, acesso do Dono sem unidade ativa e janela de portabilidade e eliminação.
+- **Versão anterior:** 1.32 (16/12/2026). DD-54 (painel interno): RF38.R3 com revogação, motivo, sem categoria sensível e lista de acessos para o Dono; RF38.Obs1 com app autenticador e sessão de 12 h; limites de custo em RF21.R4 e RNF08.R2 (P20); RF01.R14 com o cadastro dos códigos; RF03.Obs2 com o código no e-mail novo; duas linhas na matriz 2.3; pendência P20.
 - **Versão anterior:** 1.31 (16/12/2026). DD-53: RF28 (PDF do fechamento mensal), RF30, RF33 e RF34 passam da v1.1 para o MVP; ator Sistema (recorrências e resumos) no MVP.
 - **Versão anterior:** 1.30 (14/12/2026). F12b, DD-52 (decisões de execução): RF39.R2 com a janela da vigência (até 12 meses à frente) e o liga/desliga na configuração mais recente.
 - **Versão anterior:** 1.29 (14/12/2026). F12, DD-52: DRE na tela com linha estimada, sublinhas das deduções e recorrentes pelo histórico (RF28.R2, CA02, Obs3), RF27.R3 sem a proposta da P05, "Configurar imposto estimado" só do Dono na matriz 2.3, RF39.R3 (RBT12 pelo histórico, valor informado como reserva) e RF39.R6 (aba do XLSX).
@@ -377,8 +378,8 @@ Requisito responsável pela criação de uma nova conta (empresa cliente) pelo p
 - **R12** Senha é opcional, porque o acesso pode ser feito só com código por e-mail (RF02). Quando informada, deve ter de 8 a 64 caracteres, com letras e números, ser diferente do e-mail e igual à confirmação. Nunca é exibida nem armazenada em texto puro (RNF01).
 - **R13** O aceite é obrigatório e sem valor pré-marcado. O sistema registra a data e a hora do aceite e a versão vigente dos Termos de Uso, da Política de Privacidade e do Acordo de Tratamento de Dados (DPA), no qual o restaurante é o controlador e o produto é o operador dos dados (LGPD).
 - **R14** Código de Indicação é opcional e identifica o contador ou parceiro que indicou o produto (canal de vendas). Código inexistente é recusado com mensagem, sem bloquear o cadastro se o campo for apagado. Os códigos são cadastrados pela equipe do produto no painel interno (RF38, DD-54); código inativo é recusado como o inexistente.
-- **R15** Toda conta nasce com Plano = TESTE. A duração do teste é configurada pela equipe do produto (sugestão: 14 dias; pilotos podem receber 60 a 90 dias). Os demais planos são ESSENCIAL e PROFISSIONAL (RF37). **[PROVISÓRIO – P03]** Duração do teste, planos e preços ainda serão definidos pelos sócios. Proposta adotada: teste de 14 dias; pilotos com 60 a 90 dias.
-- **R16** Situação da Conta pode ser ATIVA, SOMENTE_LEITURA (teste vencido ou pagamento pendente: o painel continua consultável, mas novos lançamentos são recusados com aviso), CANCELADA (encerramento solicitado; dados disponíveis por 90 dias) ou ENCERRADA (dados eliminados ou anonimizados após o prazo). As transições estão no RF37.
+- **R15** Toda conta nasce com Plano = TESTE. **[PROVISÓRIO – P03]** Proposta adotada de teste de 14 dias, com possibilidade de a equipe estender o piloto para 60 a 90 dias. Elegibilidade ao plano FUNDADOR é explícita. Os planos, limites e preços seguem RF37.
+- **R16** Situação da Conta pode ser ATIVA, SOMENTE_LEITURA (teste vencido sem contratação confirmada ou pagamento atrasado), CANCELADA (encerramento solicitado, com leitura e exportação pelo Dono até o fim de D90) ou ENCERRADA (conta indisponível, com eliminação ou anonimização dos dados conforme RF37). Pendência de fatura dentro da carência de contrato vigente ainda permite operar. As transições e a exceção por entrega pendente estão no RF37 (DD-55).
 
 - **Obs1:** Atores: Visitante (futuro Dono). Sistemas externos: serviço de envio de e-mail e, opcionalmente, consulta pública de CNPJ. A tela de cadastro é acessível sem login.
 - **Obs2:** A gravação acontece em uma única transação ao final: empresa, unidade, usuário Dono, vínculo do Dono com todas as unidades, formas de pagamento e canais de venda padrão (RF08 e RF09). Abandonar o cadastro ou falhar em qualquer etapa não deixa registro parcial.
@@ -455,12 +456,13 @@ Requisito responsável pelo acesso ao painel. O usuário entra com e-mail e senh
 - **R7** Após 5 tentativas de senha erradas seguidas, o acesso por senha fica bloqueado por 15 minutos (o acesso por código continua disponível). O bloqueio é informado sem dizer se o e-mail existe.
 - **R8** O usuário pode ver suas sessões ativas (dispositivo, data do último uso) e encerrar todas as outras. Desativar o usuário (RF05) encerra todas as sessões dele. Trocar a senha pelo "Meu perfil" encerra as **outras** sessões e mantém a atual (RF02.CA09). Concluir a recuperação de acesso (RF03) encerra **todas** as sessões.
 
-- **R9** Telas de acesso com sessão aberta (DD-33): quem já está logado e abre `/login`, `/cadastro` ou `/recuperar-senha` vai para a página inicial (ou para o destino seguro informado). `/redefinir-senha` abre mesmo com sessão; ao salvar a nova senha, a sessão do aparelho é encerrada e a pessoa volta ao login. Cookie vencido ou inválido não gera redirecionamento em laço. A sessão restrita só enxerga a tela de acesso restrito e só alcança `GET /api/me`, `POST /api/companies` e o encerramento de sessão.
+- **R9** Telas de acesso com sessão aberta (DD-33): quem já está logado e abre `/login`, `/cadastro` ou `/recuperar-senha` vai para a página inicial (ou para o destino seguro informado). `/redefinir-senha` abre mesmo com sessão; ao salvar a nova senha, a sessão do aparelho é encerrada e a pessoa volta ao login. Cookie vencido ou inválido não gera redirecionamento em laço. A sessão restrita enxerga a tela de acesso restrito e alcança `GET /api/me`, `POST /api/companies` e o encerramento de sessão. As rotas do vínculo elegível de Dono seguem a Obs6.
 - **Obs1:** Atores: todos os usuários com acesso ao painel (Dono, Gerente, Contador e o Lançador, quando o dono liberar o painel para ele).
 - **Obs2:** A autorização real acontece no servidor em toda leitura e ação. Esconder botões na tela é conforto, não segurança.
 - **Obs3:** "Meu perfil" permite ao usuário alterar o próprio nome, definir ou trocar a senha (exige a senha atual ou um código recém-enviado) e trocar o e-mail (o novo e-mail só passa a valer depois de verificado por código; até lá vale o anterior). O celular não é alterado pelo próprio usuário: é alterado pelo Dono (RF05), porque é a identidade no WhatsApp.
 - **Obs4:** Segundo fator de autenticação opcional para o Dono (código por e-mail após a senha) está previsto para a Fase: v1.1.
 - **Obs5:** O nome informado em "Meu perfil" é normalizado antes de gravar: forma Unicode NFC, sem caracteres invisíveis ou de controle e sem espaços nas pontas. Depois da limpeza precisa restar ao menos uma letra ou número; senão o nome é recusado (DD-32 item 4, DD-34).
+- **Obs6:** Nas exceções de R1 e R9, o Dono com vínculo ativo de empresa não encerrada e sem unidade ativa pode reativar unidade (DD-43), gerir assinatura e solicitar ou receber a portabilidade integral (DD-55), conforme a situação da conta. Os caminhos limitados ao vínculo também ficam disponíveis ao Dono que já acessa o painel por outra empresa. A sessão de quem não tem vínculo ativo segue limitada às operações de R9, com suporte na tela de acesso restrito (RNF02.R8).
 
 **Alteração:**
 
@@ -485,7 +487,7 @@ Não se aplica.
 - **CA07** – Dado um usuário desativado pelo Dono, quando tenta usar uma sessão aberta antes da desativação, então é desconectado na próxima requisição.
 - **CA08** – Dada uma página protegida acessada sem sessão, quando é aberta, então o visitante é levado à tela de acesso; e a API recusa a chamada mesmo que a tela seja contornada.
 - **CA09** – Dada a troca de senha, quando é concluída, então todas as outras sessões do usuário são encerradas.
-- **CA10** – Dado o Dono cuja empresa ficou sem unidade ativa, quando entra, então vê o modo restrito com a opção de criar outra empresa; dado um Gerente na mesma situação, quando tenta entrar, então é recusado com a orientação de pedir ao Dono que reative uma unidade.
+- **CA10** – Dado o Dono cuja única empresa ficou sem unidade ativa, quando entra, então vê o modo restrito com a opção de criar outra empresa e as operações do próprio vínculo habilitadas pela situação da conta (Obs6). Dado o Dono que entra por outra empresa, as operações limitadas ao vínculo da empresa sem unidade ativa também ficam disponíveis. Dado um Gerente sem unidade ativa, quando tenta entrar, então é recusado com a orientação de pedir ao Dono que reative uma unidade.
 - **CA11** – Dado um Gerente cuja empresa ficou sem unidade ativa, quando erra o código ou a senha, então recebe o erro genérico; quando acerta, então é recusado com a orientação, sem sessão e sem cookie (DD-33).
 - **CA12** – Dado um usuário já logado, quando abre `/login`, então vai para a página inicial; dado o mesmo usuário em `/redefinir-senha` com um link válido, quando salva a nova senha, então a sessão do aparelho é encerrada e ele volta ao login (DD-33).
 
@@ -562,7 +564,7 @@ Requisito responsável pelo cadastro das unidades (restaurantes, filiais ou pont
 - **R6** Canal Padrão da Receita (DD-08) é escolhido pelo Dono para cada unidade no assistente inicial (sugestão: Salão). É o canal usado quando uma receita chega sem canal (RF09, Obs3). Pode ser trocado depois; a troca não altera lançamentos antigos.
 
 - **Obs1:** Atores: Dono. Gerente apenas consulta.
-- **Obs2:** A quantidade máxima de unidades depende do plano (RF37). Ao atingir o limite, o sistema oferece a mudança de plano.
+- **Obs2:** A quantidade máxima de unidades ativas na empresa considera o plano e a quantidade contratada (RF37). Ao atingir o limite, o sistema oferece a mudança de plano.
 - **Obs3:** Ao criar uma unidade, os colaboradores com acesso a TODAS as unidades passam a ter acesso a ela automaticamente.
 
 **Alteração:**
@@ -636,7 +638,7 @@ Requisito responsável pelo cadastro das pessoas que usam o produto em uma empre
 - **Obs1:** Atores: Dono (cadastra, altera e desativa). Gerente apenas consulta a lista de colaboradores das suas unidades, sem e-mail e sem celular completos.
 - **Obs2:** Ao cadastrar, o sistema mostra ao Dono um texto pronto para enviar ao colaborador (e um link wa.me com mensagem pré-preenchida), explicando que ele deve mandar um "Oi" para o número do produto. O produto não inicia a conversa com o colaborador, porque isso exigiria modelo de mensagem aprovado e consentimento prévio. Quando Acesso ao Painel = Sim, o colaborador também recebe um e-mail de convite.
 - **Obs3:** Deve existir sempre pelo menos um Dono com vínculo ATIVO na empresa. Transferir a posição de Dono exige que o Dono atual promova outro colaborador a Dono antes de rebaixar a si mesmo.
-- **Obs4:** A quantidade máxima de colaboradores depende do plano (RF37).
+- **Obs4:** A capacidade do plano conta os vínculos ativos ou convidados de Dono, Gerente e Lançador na empresa. Vínculos desativados e Contador ficam fora da contagem. Aceitar um convite já contado não ocupa outra vaga (RF37, DD-55).
 
 **Alteração:**
 
@@ -1524,7 +1526,7 @@ Requisito responsável por limitar o uso do WhatsApp e da IA para manter o custo
 
 - **R1** Conforme RF13.
 - **R2** Valores iniciais sugeridos: 60 mensagens por usuário por hora e 1.000 por empresa por dia, configuráveis por plano. Acima do limite, o usuário recebe uma única vez por hora: "Recebi muitas mensagens seguidas. Aguarde alguns minutos e tente de novo." As mensagens excedentes são guardadas e não processadas.
-- **R3** Cota mensal generosa por plano (sugestão: 300 consultas no Essencial, 1.000 no Profissional). Ao atingir 80%, o Dono recebe aviso no painel; ao atingir 100%, as consultas pelo WhatsApp são recusadas com orientação para usar o painel, que não tem cota. **[PROVISÓRIO – P03]** Cotas por plano dependem da definição dos planos.
+- **R3** Cota mensal generosa por plano. **[PROVISÓRIO – P03]** Proposta adotada de 300 consultas no Essencial, no Teste e no Fundador, e 1.000 no Profissional. Se houver cota configurada para a empresa pela equipe, ela prevalece, inclusive zero. Ao atingir 80%, o Dono recebe aviso no painel. Ao atingir 100%, as consultas pelo WhatsApp são recusadas com orientação para usar o painel, que não usa essa cota (DD-55).
 - **R4** Ao ultrapassar o limite de custo configurado pela equipe do produto, a equipe é alertada (RF38). O cliente não é bloqueado automaticamente por custo. Valor padrão: US$ 5 por empresa no mês, ajustável por empresa (DD-54). **[PROVISÓRIO – P20]**
 
 - **Obs1:** Os limites e a contagem ficam visíveis à equipe interna (RF38); o Dono vê apenas a cota de consultas.
@@ -1953,6 +1955,7 @@ Requisito responsável por exportar os lançamentos em planilha, para o dono, pa
 
 - **Obs1:** Permissão: Dono sempre; Gerente com EXPORTAR_DADOS; Contador sempre (MVP, DD-03). Toda exportação é registrada na trilha de auditoria (quem, quando, filtros e quantidade de linhas). (DD-42: tetos de 100 mil linhas por arquivo, iguais nos dois formatos (`too_many_rows`), e de 3 pedidos pendentes por usuário e empresa (429 `too_many_pending`); a idempotência é checada antes do teto, então um reenvio volta 200. Os downloads também entram na trilha de auditoria.)
 - **Obs2:** O pacote mensal para o contador (planilha + DRE em PDF + imagens das notas do mês, em um arquivo compactado) é evolução da Fase: v1.1, com conteúdo definido pelo sócio contador.
+- **Obs3:** A portabilidade integral do RF37 é só do Dono, inclui todas as unidades, inclusive inativas, e todo o conteúdo COMPLETO, sem filtro da tela. O pacote usa partes CSV em ZIP com os lançamentos e o histórico, cada parte limitada a até 24 meses e até 100 mil lançamentos. A janela por destinatário na entrega decorrente do cancelamento segue RF37.R6, com a validade de link e arquivo de R5 (DD-55).
 
 **Alteração:**
 
@@ -2365,20 +2368,20 @@ Requisito responsável pelo ciclo de vida comercial da conta: período de teste,
 
 - **R1** Plano: TESTE, ESSENCIAL, PROFISSIONAL ou FUNDADOR (preço especial para os pilotos). Limites por plano (usuários, unidades, cota de consultas) e preços são pendência dos sócios (P03). **[PROVISÓRIO – P03]** Limites por plano e preços são decisão dos sócios.
 - **R2** Cobrança por restaurante (unidade), com desconto por unidade adicional.
-- **R3** Situação: EM_DIA, PENDENTE (até 7 dias após o vencimento, com avisos ao Dono), ATRASADO (após 7 dias: conta em SOMENTE_LEITURA, RF01 regra 16).
+- **R3** Em contrato vigente, considerar a fatura exigível mais antiga em aberto. Situação EM_DIA até o dia civil do vencimento, PENDENTE de D+1 a D+7 (permite escritas autorizadas, com avisos ao Dono) e ATRASADO a partir de D+8 (conta em SOMENTE_LEITURA). As datas civis usam o fuso de São Paulo. Um pagamento confirmado recalcula a situação da conta imediatamente (RF01.R16, DD-55).
 - **R4** Os dados de cartão ficam exclusivamente no provedor de pagamentos; o produto nunca os recebe nem armazena. A escolha do provedor (Pix recorrente, boleto, cartão) é pendência dos sócios.
 - **R5** Motivo: PRECO, NAO_USEI, FALTOU_FUNCIONALIDADE, FECHOU_O_RESTAURANTE, MUDEI_DE_SISTEMA ou OUTRO, com texto opcional.
-- **R6** Após o cancelamento, o Dono mantém acesso de leitura e exportação por 90 dias. Depois disso, os dados da empresa são eliminados ou anonimizados de forma irreversível, exceto o que houver obrigação legal de guardar (dados de cobrança), e a situação passa a ENCERRADA.
+- **R6** O dia civil do pedido de cancelamento é D0. Até o fim de D90, só o Dono mantém leitura e exportação. Em D84 inicia-se a entrega automática da exportação integral aos donos elegíveis. A eliminação só pode começar a partir de D91, após a confirmação do aviso privado e de sete dias de disponibilidade do pacote para cada destinatário. Se faltar destinatário elegível, aviso, arquivo ou prazo de entrega, o processo é suspenso, a equipe é avisada e a entrega é retomada. Depois de D90, o acesso fica limitado à entrega, à reversão e ao suporte. Se a entrega atrasar, os arquivos são regenerados para garantir sete dias após a entrega. O fechamento torna a conta indisponível e elimina ou anonimiza irreversivelmente os dados, ressalvadas as obrigações documentadas de guarda de cobrança. A eliminação só é confirmada após verificar dados e arquivos, inclusive quando a remoção física requer nova tentativa (DD-55).
 
 - **Obs1:** Atores: Dono. Só o Dono vê a assinatura e os valores cobrados.
-- **Obs2:** Ao fim do teste sem plano escolhido, a conta vai para SOMENTE_LEITURA: o painel continua consultável e as mensagens de lançamento recebem "O período de teste terminou. Peça ao responsável para escolher um plano." O lançamento volta a funcionar no momento da contratação.
-- **Obs3:** Mensagens recebidas enquanto a conta está em SOMENTE_LEITURA são guardadas, mas não viram lançamentos.
+- **Obs2:** No instante de fim do teste sem contratação confirmada, inclusive com primeira cobrança pendente, a conta entra em SOMENTE_LEITURA. As leituras autorizadas continuam e as mutações de negócio são recusadas. A tentativa de lançamento recebe "O período de teste terminou. Peça ao responsável para escolher um plano." Novos lançamentos voltam a funcionar na confirmação da contratação. A extensão de teste da equipe só libera a escrita quando o bloqueio for pelo fim do teste (DD-55).
+- **Obs3:** Mensagem com escrita impedida na chegada, no processamento ou na gravação conserva o conteúdo original e a referência recebida e nunca vira lançamento, mesmo quando a conta volta a escrever. Mídia bloqueada fica sem download ou análise. Quando chegar áudio bloqueado, orientar o envio da consulta por texto. Consultas por texto seguem permitidas em SOMENTE_LEITURA conforme RF20 e RF21 (DD-55).
 - **Obs4:** O Dono pode exportar todos os dados a qualquer momento (RF29, conteúdo COMPLETO), inclusive durante os 90 dias após o cancelamento.
-- **Obs5:** O cancelamento pode ser revertido pelo Dono enquanto a situação não for ENCERRADA.
+- **Obs5:** O Dono pode reverter até a transição para ENCERRADA, inclusive após D90 quando houver entrega pendente. A reversão recalcula a situação vigente, preservando as obrigações e o prazo de teste anteriores (DD-55).
 
 **Alteração:**
 
-Mudança de plano: para cima, imediata; para baixo, no próximo ciclo, desde que os limites do novo plano sejam atendidos (o sistema mostra o que precisa ser ajustado).
+Mudança para plano superior vale na confirmação. Redução vale no próximo ciclo, se as unidades ativas e os usuários contados estiverem dentro dos novos limites. O sistema informa quantos excedentes precisam de ajuste. Se a capacidade tiver sido excedida quando for aplicar a redução, mantém o contrato e a cobrança anteriores e avisa o Dono (DD-55).
 
 **Exclusão:**
 
@@ -2391,7 +2394,7 @@ Histórico de cobranças e faturas para o Dono.
 **Critérios de aceite:**
 
 - **CA01** – Dada uma conta em teste que venceu, quando um colaborador lança pelo WhatsApp, então recebe o aviso de fim do teste e nenhum lançamento é criado; e o painel continua consultável.
-- **CA02** – Dada uma conta cancelada há 91 dias, quando o processo de eliminação roda, então os lançamentos, mensagens e arquivos da empresa não existem mais e a situação é ENCERRADA.
+- **CA02** – Dada uma conta cancelada há pelo menos 91 dias com a janela de entrega de R6 cumprida, quando o processo de eliminação conclui, então os lançamentos, mensagens e arquivos da empresa não existem mais e a situação é ENCERRADA. Se a entrega ainda estiver pendente, a eliminação aguarda as condições de R6 e a leitura normal continua bloqueada.
 - **CA03** – Dada uma conta cancelada há 30 dias, quando o Dono pede a exportação completa, então o arquivo é gerado.
 - **CA04** – Dada uma tentativa de mudar para um plano com menos unidades do que as ativas, quando é solicitada, então o sistema bloqueia e mostra quantas unidades precisam ser inativadas.
 
@@ -2527,7 +2530,7 @@ Não se aplica.
 - **R5** Um teste automatizado percorre todas as tabelas e falha se alguma tabela com dados de cliente estiver sem a política ligada.
 - **R6** Nenhum dado de empresa é guardado em cache compartilhado do servidor; chaves de cache no navegador incluem empresa e unidade.
 - **R7** A IA recebe apenas o contexto da empresa da mensagem.
-- **R8** Sessão de painel em modo restrito (RF02.R1) não tem contexto de empresa e é recusada em toda rota de tenant; a única escrita permitida a ela é criar a própria empresa nova (DD-33).
+- **R8** A sessão de painel em modo restrito (RF02.R1) não tem contexto de empresa e é recusada em toda rota que exige esse contexto. Além das operações gerais de RF02.R9, as rotas próprias de reativação de unidade, assinatura e portabilidade integral conferem o vínculo ativo de Dono com a empresa sem unidade ativa em cada ação. Quem não tem vínculo ativo pode criar a própria empresa nova, consultar a própria sessão e sair (DD-33, DD-43, DD-55).
 
 **Critérios de aceite:**
 
@@ -2541,7 +2544,7 @@ Não se aplica.
 - **R1** Papéis: o restaurante (empresa cliente) é o controlador dos dados; o produto é o operador. Isso consta dos Termos de Uso, da Política de Privacidade e do Acordo de Tratamento de Dados (DPA), aceitos no cadastro (RF01).
 - **R2** Dados pessoais tratados: nome, celular e e-mail de colaboradores; CPF de fornecedores pessoa física; valores de salário (folha de pagamento); conteúdo de mensagens, áudios e imagens. Folha de pagamento é acessível ao Dono, a quem ele autorizar (RF06) e ao Contador convidado, depois do aviso confirmado pelo Dono (DD-04).
 - **R3** Minimização: a descrição dos lançamentos nunca guarda CPF, número de cartão ou de conta bancária (RF12, regra 3). O produto nunca pede esses dados pelo WhatsApp.
-- **R4** Retenção: áudios por 90 dias (depois, só a transcrição); imagens de notas enquanto a conta existir; arquivos de exportação por 7 dias; dados da conta até 90 dias após o cancelamento, quando são eliminados ou anonimizados (RF37). Antes da eliminação o Dono é avisado e recebe a exportação COMPLETA (RF29); os Termos dizem que o produto não substitui a guarda fiscal de 5 anos, que é do contador (DD-06).
+- **R4** Retenção de 90 dias para áudios (depois, só a transcrição), enquanto a conta existir para imagens de notas e de 7 dias para arquivos de exportação. Os dados da conta ficam disponíveis ao Dono até o fim de D90 após cancelamento. Antes da eliminação ou anonimização, o Dono é avisado e recebe a exportação COMPLETA (RF29). Se a entrega se atrasar, aplica-se a janela limitada de entrega, reversão e suporte de RF37.R6, com acompanhamento pela equipe. Os Termos dizem que o produto não substitui a guarda fiscal de 5 anos, que é do contador (DD-06, DD-55).
 - **R5** Portabilidade: o Dono exporta todos os dados a qualquer momento (RF29).
 - **R6** Provedores de IA e de transcrição contratados por API, configurados para não usar os dados para treinamento. Os dados de mensagens do WhatsApp não são usados para treinar ou melhorar modelos (política da Meta).
 - **R7** Hospedagem preferencialmente no Brasil (região de São Paulo). Transferências internacionais (provedores de IA) cobertas por cláusulas contratuais e informadas na Política de Privacidade.
