@@ -2,7 +2,7 @@
 
 > **Só índice.** Cada linha aponta para o arquivo que explica a pendência; o texto, o contexto e a decisão moram lá. Ao fechar uma pendência, marque na fonte e **tire a linha daqui**. Pendência nova entra primeiro na fonte e depois ganha uma linha aqui, na etapa de origem.
 >
-> Atualizado em 17/12/2026 (F10c feita: entraram F10c-1 a F10c-4; saíram E12a-4, F1b-9, F1b-13 e F10b-5). Antes, em 17/12/2026 (F10b feita: entraram F10b-1 a F10b-6; saiu F10a-4 e ficou o resto dela em F10b-6). Antes, em 14/12/2026 (F12 feita: entraram F12-1 a F12-12; saiu F4-3). Antes, em 14/12/2026 (evals rodados: saíram E12a-1, E12b-2, E14a-2, E14b-2 e F6c-1; entrou E12b-8). Antes, em 14/12/2026 (F13b feita: entraram F13b-1 a F13b-3; saíram E14b-5 e E14c-8). Antes, em 10/12/2026 (F13a feita: entraram F13a-1 a F13a-6; saíram F2-5 e F6b-4). Antes, em 08/12/2026 (E14c feita: entraram E14c-1 a E14c-8). Antes, em 07/12/2026 (E14b feita: entraram E14b-1 a E14b-11). Antes, em 04/12/2026 (DD-48: entraram E14-1 e P19). Antes, em 02/12/2026 (migrations até a 0027 no banco dev: saíram E12a-2 e E12b-1; entrou E12b-6). Antes, em 02/12/2026 (E12b feita: saiu E12a-5; entraram E12b-1 a E12b-5). Antes, em 02/12/2026 (E12a feita: entraram E12a-1 a E12a-6). Antes, em 26/11/2026 (F7 feita: entrou F7-1; F0-1 ganhou a nota do ícone provisório). Antes, em 25/11/2026 (F6c feita: entraram F6c-1 a F6c-7). Antes, em 24/11/2026 (F6b feita: saiu F2-4; entraram F6b-1 a F6b-4). Antes, em 23/11/2026 (F6a feita: saiu F2-2). Antes, em 23/11/2026 (DD-43: entrou F6-1; F2-2 entrou com destino F6a; F2-4 passa para F6b). Antes, em 23/11/2026 (DD-42: entraram F5-1 e F5-2). Antes, em 17/11/2026 (DD-40: saiu F3b-6). Antes, em 17/11/2026 (DD-39: saíram F3-3, F3-4, F3-6, F3b-2, F3b-3, F3b-4, F3c-5 e E11-2; F3-5 reduzida; entrou F3b-6). Antes, em 17/11/2026 (entrou F3c-8). Antes, em 16/11/2026 (pendências da F3 fechadas: saíram F3b-1, F3c-3, F3c-4 e F3c-7, DD-38). Antes, em 16/11/2026 (F3b feita: saiu F2-3; entraram F3b-1 a F3b-5; F3-5 passa para a F3c). Antes, em 16/11/2026 (DD-37, RF26 no MVP: entraram F3c-1, F3c-2 e E11-2). Antes, em 14/11/2026 (F3a feita: entraram F3-3 a F3-6). Antes, em 13/11/2026 (DD-36: saiu F0-3; F0-4 sem o TanStack Table; entraram F3-1 e F3-2). Antes, em 13/11/2026 (DD-34: saíram PF2-1, PF2-2, PF2-3, PF2-4, PF2-6, PF2-7 e PF2-8, e a PF2-9, corrigida no teste; fica PF2-5). Antes, em 11/11/2026 (fechamento do bloco pós-F2, DD-33: saíram F1b-8, F1b-14, F1c-8, F1c-9, F1c-10, F1c-12, F1c-17, F2-1, F2-2, F2-6 e F2-7; entraram PF2-1 a PF2-9). Antes, em 11/11/2026 (entrevista de pendências, DD-32: F0-2 e F1c-11 saíram; "pós-F2" é o bloco de código antes da F3). Antes, em 10/11/2026 (F2 feita: F1a-1, F1b-12 e F1c-6 saíram daqui). Só entram itens abertos. Não entram: `escopo-por-fase.md` (é escopo, não pendência) e os planos das etapas.
+> Atualizado em 26/12/2026 (F9 feita: entraram F9-1 a F9-12; saiu E14b-7). Antes, em 17/12/2026 (F10c feita: entraram F10c-1 a F10c-4; saíram E12a-4, F1b-9, F1b-13 e F10b-5). Antes, em 17/12/2026 (F10b feita: entraram F10b-1 a F10b-6; saiu F10a-4 e ficou o resto dela em F10b-6). Antes, em 14/12/2026 (F12 feita: entraram F12-1 a F12-12; saiu F4-3). Antes, em 14/12/2026 (evals rodados: saíram E12a-1, E12b-2, E14a-2, E14b-2 e F6c-1; entrou E12b-8). Antes, em 14/12/2026 (F13b feita: entraram F13b-1 a F13b-3; saíram E14b-5 e E14c-8). Antes, em 10/12/2026 (F13a feita: entraram F13a-1 a F13a-6; saíram F2-5 e F6b-4). Antes, em 08/12/2026 (E14c feita: entraram E14c-1 a E14c-8). Antes, em 07/12/2026 (E14b feita: entraram E14b-1 a E14b-11). Antes, em 04/12/2026 (DD-48: entraram E14-1 e P19). Antes, em 02/12/2026 (migrations até a 0027 no banco dev: saíram E12a-2 e E12b-1; entrou E12b-6). Antes, em 02/12/2026 (E12b feita: saiu E12a-5; entraram E12b-1 a E12b-5). Antes, em 02/12/2026 (E12a feita: entraram E12a-1 a E12a-6). Antes, em 26/11/2026 (F7 feita: entrou F7-1; F0-1 ganhou a nota do ícone provisório). Antes, em 25/11/2026 (F6c feita: entraram F6c-1 a F6c-7). Antes, em 24/11/2026 (F6b feita: saiu F2-4; entraram F6b-1 a F6b-4). Antes, em 23/11/2026 (F6a feita: saiu F2-2). Antes, em 23/11/2026 (DD-43: entrou F6-1; F2-2 entrou com destino F6a; F2-4 passa para F6b). Antes, em 23/11/2026 (DD-42: entraram F5-1 e F5-2). Antes, em 17/11/2026 (DD-40: saiu F3b-6). Antes, em 17/11/2026 (DD-39: saíram F3-3, F3-4, F3-6, F3b-2, F3b-3, F3b-4, F3c-5 e E11-2; F3-5 reduzida; entrou F3b-6). Antes, em 17/11/2026 (entrou F3c-8). Antes, em 16/11/2026 (pendências da F3 fechadas: saíram F3b-1, F3c-3, F3c-4 e F3c-7, DD-38). Antes, em 16/11/2026 (F3b feita: saiu F2-3; entraram F3b-1 a F3b-5; F3-5 passa para a F3c). Antes, em 16/11/2026 (DD-37, RF26 no MVP: entraram F3c-1, F3c-2 e E11-2). Antes, em 14/11/2026 (F3a feita: entraram F3-3 a F3-6). Antes, em 13/11/2026 (DD-36: saiu F0-3; F0-4 sem o TanStack Table; entraram F3-1 e F3-2). Antes, em 13/11/2026 (DD-34: saíram PF2-1, PF2-2, PF2-3, PF2-4, PF2-6, PF2-7 e PF2-8, e a PF2-9, corrigida no teste; fica PF2-5). Antes, em 11/11/2026 (fechamento do bloco pós-F2, DD-33: saíram F1b-8, F1b-14, F1c-8, F1c-9, F1c-10, F1c-12, F1c-17, F2-1, F2-2, F2-6 e F2-7; entraram PF2-1 a PF2-9). Antes, em 11/11/2026 (entrevista de pendências, DD-32: F0-2 e F1c-11 saíram; "pós-F2" é o bloco de código antes da F3). Antes, em 10/11/2026 (F2 feita: F1a-1, F1b-12 e F1c-6 saíram daqui). Só entram itens abertos. Não entram: `escopo-por-fase.md` (é escopo, não pendência) e os planos das etapas.
 
 **Fontes:** [`andamento.md`](andamento.md) (pendências técnicas, quem está travado e documentação) · [`requisitos.md` §5](../requisitos.md#5-pendências-e-decisões-em-aberto) (pendências de negócio P01 a P20) · [`contingencia-canal.md`](contingencia-canal.md) · [`politica-meta-whatsapp.md`](../politica-meta-whatsapp.md) · `matheus.md` e `luis.md` (locais, fora do git).
 
@@ -23,7 +23,8 @@ Tudo o que ficou para testar à mão quando o desenvolvimento básico fechar, na
 | 5 | Painel: PWA e celular | [`f7-roteiro.md`](f7-roteiro.md) | F7-1 |
 | 6 | Painel: DRE e imposto estimado | [`f12-roteiro.md`](f12-roteiro.md) | F12-1 |
 | 7 | Painel: contador, importações e XML | [`f13-roteiro.md`](f13-roteiro.md) | F13a-1, F13b-1 |
-| 8 | Painel interno: preencher `INTERNAL_STAFF_EMAILS` no `.env`, convidar, ativar o app autenticador (parte A) e as ações de suporte e o acesso do dono (parte B), o código de indicação e a faixa de 80% da cota (parte C) | [`f10-roteiro.md`](f10-roteiro.md) | F10a-1, F10b-1, F10c-1 |
+| 8 | Assinatura: teste vencido no WhatsApp, contratação simulada e pacote integral (antes, `pnpm db:migrate`: 0036 a 0038) | [`F9-roteiro.md`](F9-roteiro.md) | F9-1 |
+| 9 | Painel interno: preencher `INTERNAL_STAFF_EMAILS` no `.env`, convidar, ativar o app autenticador (parte A) e as ações de suporte e o acesso do dono (parte B), o código de indicação e a faixa de 80% da cota (parte C) | [`f10-roteiro.md`](f10-roteiro.md) | F10a-1, F10b-1, F10c-1 |
 
 ## Travado por fora 🔴
 
@@ -65,7 +66,6 @@ Tudo o que ficou para testar à mão quando o desenvolvimento básico fechar, na
 | E14b-3 | Planilha real anonimizada (Matheus) | E14b | [andamento §5](andamento.md#da-e14-importações-e-xml-de-nf-e-04122026) |
 | E14b-4 | Roteiro à mão da E14b (Luís) | E14b | [andamento §5](andamento.md#da-e14-importações-e-xml-de-nf-e-04122026) |
 | E14b-6 | Lotes que podem ficar parados, sem varredura | E10 | [andamento §5](andamento.md#da-e14-importações-e-xml-de-nf-e-04122026) |
-| E14b-7 | WhatsApp não recusa conta somente leitura (RF37) | F9 | [andamento §5](andamento.md#da-e14-importações-e-xml-de-nf-e-04122026) |
 | E14b-8 | Separador decimal mapeado errado arredonda sem erro | F13 | [andamento §5](andamento.md#da-e14-importações-e-xml-de-nf-e-04122026) |
 | E14b-10 | Linha com erro sem categoria pode reabrir salários a quem perdeu o acesso à folha: decidir | Decisão | [andamento §5](andamento.md#da-e14-importações-e-xml-de-nf-e-04122026) |
 | E14b-11 | Limites que restam na leitura de arquivo e na duplicidade simultânea | E10 | [andamento §5](andamento.md#da-e14-importações-e-xml-de-nf-e-04122026) |
@@ -184,6 +184,23 @@ Tudo o que ficou para testar à mão quando o desenvolvimento básico fechar, na
 | ID | Pendência | Resolver em | Detalhe |
 |---|---|---|---|
 | F7-1 | Roteiro à mão da F7 (instalação, modo avião, exportação, 360 px e máscara com leitor de tela) | F7 | [f7-roteiro.md](f7-roteiro.md) |
+
+### F9
+
+| ID | Pendência | Resolver em | Detalhe |
+|---|---|---|---|
+| F9-1 | Aplicar as migrations 0036 a 0038 no banco dev e rodar o roteiro à mão | Luís | [andamento §6](andamento.md#6-painel) · bloco "F9" |
+| F9-2 | Preços, tetos e ordem dos planos: sem eles não há venda | Matheus (P03) | [andamento §6](andamento.md#6-painel) · bloco "F9" |
+| F9-3 | Provedor de cobrança: adaptador, worker em produção, pagamento em dobro, comando sem resposta | antes do piloto | [andamento §6](andamento.md#6-painel) · bloco "F9" |
+| F9-4 | Validar o que fica guardado depois do encerramento | antes do piloto (jurídico) | [andamento §6](andamento.md#6-painel) · bloco "F9" |
+| F9-5 | Status do WhatsApp depois do encerramento guarda o telefone | E10 | [andamento §6](andamento.md#6-painel) · bloco "F9" |
+| F9-6 | Empresa cancelada antes da migration 0036 não encerra nem reverte | antes do piloto | [andamento §6](andamento.md#6-painel) · bloco "F9" |
+| F9-7 | Confirmar os provisórios da execução e a redação da DE-26 (4) e (5) | Luís | [andamento §6](andamento.md#6-painel) · bloco "F9" |
+| F9-8 | Refatorar o canal: o que foi gravado, o que falta entregar e a autorização da mídia | depois da F9 | [andamento §6](andamento.md#6-painel) · bloco "F9" |
+| F9-9 | Minors da tela da assinatura e da casca | sem etapa | [andamento §6](andamento.md#6-painel) · bloco "F9" |
+| F9-10 | Minors da API e do banco (pacote integral, encerramento, alertas) | sem etapa | [andamento §6](andamento.md#6-painel) · bloco "F9" |
+| F9-11 | Provas que faltam e diferenças da API falsa | sem etapa | [andamento §6](andamento.md#6-painel) · bloco "F9" |
+| F9-12 | Tabelas e PDF da F11 no encerramento da conta | F11 | [andamento §6](andamento.md#6-painel) · bloco "F9" |
 
 ### F13
 
