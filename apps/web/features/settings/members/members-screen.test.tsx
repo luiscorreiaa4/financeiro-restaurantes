@@ -60,6 +60,46 @@ describe("MembersScreen", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it.each(["cadastrar", "reativar"] as const)(
+    "RF05.Obs4: %s além do plano oferece a mudança de plano, e não uma nova tentativa",
+    async (action) => {
+      const refuse = vi
+        .fn()
+        .mockRejectedValue(
+          new ApiError("x", 422, { code: "plan_limits_exceeded", excessUnits: 0, excessUsers: 2 }),
+        );
+      const list = () => Promise.resolve([memberFixture({ status: "deactivated" })]);
+      renderWithQuery(
+        <MembersScreen scope={scopeOf({ list, create: refuse, reactivate: refuse })} />,
+      );
+      await userEvent.click(
+        await screen.findByRole("button", {
+          name: action === "cadastrar" ? "Novo colaborador" : "Reativar Ana",
+        }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      if (action === "cadastrar") {
+        await userEvent.type(within(dialog).getByLabelText("Nome"), "Bia");
+        await userEvent.type(within(dialog).getByLabelText("Celular (com DDD)"), "11987654321");
+        await userEvent.click(within(dialog).getByLabelText("Centro"));
+      }
+      await userEvent.click(
+        within(dialog).getByRole("button", {
+          name: action === "cadastrar" ? "Salvar" : /reativar/i,
+        }),
+      );
+      const alert = await within(dialog).findByRole("alert");
+      expect(alert).toHaveTextContent(
+        "O plano contratado não comporta mais este colaborador (2 além do limite).",
+      );
+      expect(within(alert).getByRole("link", { name: "Ver assinatura" })).toHaveAttribute(
+        "href",
+        "/configuracoes/assinatura",
+      );
+      expect(refuse).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("gerente consulta sem botões de gravar", async () => {
     renderWithQuery(<MembersScreen scope={scopeOf({}, false)} />);
     expect(await screen.findByText("Ana")).toBeInTheDocument();

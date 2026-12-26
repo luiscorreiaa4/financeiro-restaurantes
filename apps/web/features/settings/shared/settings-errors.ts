@@ -21,13 +21,35 @@ const VALIDATION: Record<string, string> = {
   "is_default_card.inactive": "A forma de cartão padrão não pode ficar inativa.",
 };
 
-export type SettingsErrorText = { message: string; conflict: boolean };
+export type SettingsErrorText = {
+  message: string;
+  conflict: boolean;
+  /** Teto do plano (RF04.Obs2, RF05.Obs4): repetir não adianta, a saída é a assinatura. */
+  planLimit?: boolean;
+};
+
+/** O servidor devolve quantas unidades ou pessoas passam do contratado (RF37). Nulo: outro erro. */
+export function planLimitError(error: unknown): SettingsErrorText | null {
+  if (!(error instanceof ApiError)) return null;
+  const body = (error.body ?? {}) as { code?: string; excessUnits?: number; excessUsers?: number };
+  if (body.code !== "plan_limits_exceeded") return null;
+  const units = body.excessUnits ?? 0;
+  const [subject, excess] =
+    units > 0 ? ["esta unidade", units] : ["este colaborador", body.excessUsers ?? 0];
+  return {
+    message: `O plano contratado não comporta mais ${subject} (${excess} além do limite). Inative o excedente ou mude de plano.`,
+    conflict: false,
+    planLimit: true,
+  };
+}
 
 /** Texto de erro do formulário de cadastro. `conflict` = nome já existe (a tela mostra "Já existe"). */
 export function settingsErrorText(
   error: unknown,
   extra: Record<string, string> = {},
 ): SettingsErrorText {
+  const planLimit = planLimitError(error);
+  if (planLimit) return planLimit;
   if (!(error instanceof ApiError)) return { message: FALLBACK, conflict: false };
   const body = (error.body ?? {}) as { code?: string; field?: string; reason?: string };
   if (error.status === 403)

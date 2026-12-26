@@ -59,6 +59,60 @@ describe("UnitsScreen", () => {
     expect(keys).toContain(JSON.stringify(["t", scopeOf(base()).ctx.tenantId, "all", "units"]));
   });
 
+  const limit = () =>
+    new ApiError("x", 422, { code: "plan_limits_exceeded", excessUnits: 1, excessUsers: 0 });
+  const expectPlanOffer = async (where: HTMLElement) => {
+    const alert = await within(where).findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "O plano contratado não comporta mais esta unidade (1 além do limite).",
+    );
+    expect(within(alert).getByRole("link", { name: "Ver assinatura" })).toHaveAttribute(
+      "href",
+      "/configuracoes/assinatura",
+    );
+  };
+
+  it("RF04.Obs2: criar além do plano oferece a mudança de plano, e não uma nova tentativa", async () => {
+    const createUnit = vi.fn().mockRejectedValue(limit());
+    renderWithQuery(<UnitsScreen scope={scopeOf(base({ createUnit }))} loadCities={cities} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Nova unidade" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.type(within(dialog).getByLabelText("Nome"), "Filial");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Salvar" }));
+    await expectPlanOffer(dialog);
+  });
+
+  it("RF04.Obs2: reativar além do plano explica na tela; outra falha pede nova tentativa", async () => {
+    const reactivateUnit = vi
+      .fn()
+      .mockRejectedValueOnce(limit())
+      .mockRejectedValueOnce(new Error("rede"))
+      .mockResolvedValue(unitFixture());
+    const listUnits = () =>
+      Promise.resolve([
+        unitFixture({ status: "inactive" }),
+        unitFixture({ id: uuid(8), name: "Praia" }),
+      ]);
+    renderWithQuery(
+      <UnitsScreen scope={scopeOf(base({ listUnits, reactivateUnit }))} loadCities={cities} />,
+    );
+    const reactivate = await screen.findByRole("button", { name: "Reativar Centro" });
+    await userEvent.click(reactivate);
+    await expectPlanOffer(document.body);
+    // Quem vai inativar outra para abrir a vaga não fica com o aviso antigo na tela.
+    await userEvent.click(screen.getByRole("button", { name: "Inativar Praia" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+    expect(screen.queryByRole("link", { name: "Ver assinatura" })).not.toBeInTheDocument();
+    await userEvent.click(reactivate);
+    expect(
+      await screen.findByText("Não foi possível reativar. Tente de novo."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Ver assinatura" })).not.toBeInTheDocument();
+    await userEvent.click(reactivate);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
   it("gerente não vê criar, editar nem inativar", async () => {
     renderWithQuery(<UnitsScreen scope={scopeOf(base(), false)} loadCities={cities} />);
     expect(await screen.findByText("Centro")).toBeInTheDocument();

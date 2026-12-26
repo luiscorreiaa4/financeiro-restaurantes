@@ -22,6 +22,8 @@ import { ApiError } from "@/lib/api/client";
 import { tenantKey } from "@/lib/query/keys";
 import { AccountantsSection } from "../accountants/accountants-section";
 import type { AccountantsScope } from "../accountants/use-accountants";
+import { SettingsAlert } from "../shared/settings-alert";
+import { planLimitError, type SettingsErrorText } from "../shared/settings-errors";
 import { useDebounced } from "../shared/use-settings";
 import { InviteDialog } from "./invite-dialog";
 import { MemberForm } from "./member-form";
@@ -62,7 +64,7 @@ export function MembersScreen({
     item: MemberSettings;
     to: "deactivate" | "reactivate";
   } | null>(null);
-  const [toggleError, setToggleError] = useState<string | null>(null);
+  const [toggleError, setToggleError] = useState<SettingsErrorText | null>(null);
   const term = useDebounced(search);
 
   const members = useQuery({
@@ -105,7 +107,11 @@ export function MembersScreen({
     } catch (e) {
       const body = e instanceof ApiError ? (e.body as { code?: string } | undefined) : undefined;
       setToggleError(
-        (body?.code && MEMBER_ERRORS[body.code]) || "Não foi possível concluir. Tente de novo.",
+        planLimitError(e) ?? {
+          message:
+            (body?.code && MEMBER_ERRORS[body.code]) || "Não foi possível concluir. Tente de novo.",
+          conflict: false,
+        },
       );
     }
   }
@@ -262,11 +268,7 @@ export function MembersScreen({
                 : "A pessoa volta a lançar. Se ainda não respondeu ao convite, fica como convidada."}
             </DialogDescription>
           </DialogHeader>
-          {toggleError !== null && (
-            <p role="alert" className="text-sm text-destructive">
-              {toggleError}
-            </p>
-          )}
+          {toggleError !== null && <SettingsAlert error={toggleError} />}
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setToggling(null)}>
               Cancelar

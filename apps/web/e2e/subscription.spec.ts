@@ -177,6 +177,29 @@ test.describe("retomada e pagamento", () => {
     await expect(page.getByRole("link", { name: "Nova importação" })).toBeVisible();
   });
 
+  test("a confirmação chega com a página aberta: a volta à aba tira a faixa, sem recarregar", async ({
+    page,
+  }) => {
+    await asOwner(page, "vencida");
+    await openPage(page);
+    await button(page, "Cotar plano Essencial").click();
+    await button(page, "Contratar plano").click();
+    await expect(processing(page)).toBeVisible();
+    await expect(banner(page, READ_ONLY)).toBeVisible();
+    let loads = 0;
+    page.on("load", () => {
+      loads += 1;
+    });
+
+    await outside(page, "confirm");
+    await page.evaluate(() => {
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+    });
+    await expect(fact(page, "Situação do pagamento")).toHaveText("Em dia");
+    await expect(banner(page, READ_ONLY)).toHaveCount(0);
+    expect(loads).toBe(0);
+  });
+
   test("pagamento pendente: a conta segue ativa e regulariza pelo resumo", async ({ page }) => {
     await asOwner(page, "pendente");
     await openPage(page);

@@ -14,6 +14,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { ApiError } from "@/lib/api/client";
 import { tenantKey } from "@/lib/query/keys";
+import { SettingsAlert } from "../shared/settings-alert";
+import { planLimitError } from "../shared/settings-errors";
 import { StatusBadge } from "../shared/status-badge";
 import type { SettingsScope } from "../shared/use-settings";
 import { type LoadCities, UnitForm } from "./unit-form";
@@ -126,6 +128,16 @@ export function UnitsScreen({
         </select>
       </div>
 
+      {reactivate.isError && (
+        <SettingsAlert
+          error={
+            planLimitError(reactivate.error) ?? {
+              message: "Não foi possível reativar. Tente de novo.",
+              conflict: false,
+            }
+          }
+        />
+      )}
       {units.isPending && <p role="status">Carregando…</p>}
       {units.isError && <p role="alert">Não foi possível carregar as unidades.</p>}
       <ul className="flex flex-col gap-2">
@@ -159,6 +171,8 @@ export function UnitsScreen({
                   aria-label={`Inativar ${unit.name}`}
                   onClick={() => {
                     setDeactivateError(null);
+                    // Inativar abre a vaga: o aviso do teto deixa de valer.
+                    reactivate.reset();
                     setDeactivating(unit);
                   }}
                 >

@@ -506,7 +506,7 @@ function SubscriptionPanel({
 }: {
   scope: SubscriptionScope;
   heading: SubscriptionHeading;
-  /** Depois de um comando ou da passagem de D90: quem hospeda relê o que mostra fora daqui. */
+  /** Depois de um comando, de D90 ou de uma confirmação: quem hospeda relê o que mostra fora daqui. */
   onChanged: () => void;
   onReloadPage?: () => void;
 }) {
@@ -536,7 +536,12 @@ function SubscriptionPanel({
   });
 
   const quoteHook = useSubscriptionQuote(scope);
-  const commandHook = useSubscriptionCommand(scope, refreshShell);
+  // Situação que a casca já conhece. Nula: a próxima visão vira a referência, sem reler nada.
+  const shellStatusRef = useRef<string | null>(null);
+  const commandHook = useSubscriptionCommand(scope, () => {
+    shellStatusRef.current = null;
+    refreshShell();
+  });
 
   const [selectedCycle, setSelectedCycle] = useState<BillingCycle>("monthly");
   const [selectedUnitsInput, setSelectedUnitsInput] = useState<string>("1");
@@ -568,6 +573,7 @@ function SubscriptionPanel({
     setCancelReasonText("");
     initializedForScopeRef.current = null;
     previousModeRef.current = null;
+    shellStatusRef.current = null;
   }, [tenantScopeKey]);
 
   // Inicializa seleção de simulação uma vez por empresa quando a visão completa chega.
@@ -599,6 +605,17 @@ function SubscriptionPanel({
     }
     previousModeRef.current = view.mode;
   }, [view]);
+
+  // A cobrança confirma depois do comando: a visão relida muda de situação e a faixa da casca
+  // seguiria em "somente leitura". Durante um comando, quem atualiza a casca é ele.
+  const commandPending = commandHook.pending;
+  useEffect(() => {
+    if (!view || commandPending) return;
+    const status = view.mode === "full" ? view.accountStatus : null;
+    const known = shellStatusRef.current;
+    shellStatusRef.current = status;
+    if (known !== null && status !== null && known !== status) refreshShellRef.current();
+  }, [view, commandPending]);
 
   function captureTrigger() {
     if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {

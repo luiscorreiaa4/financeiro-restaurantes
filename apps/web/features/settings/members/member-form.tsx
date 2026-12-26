@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ReadOnlyNotice } from "../shared/read-only-notice";
+import { SettingsAlert } from "../shared/settings-alert";
 import { type SettingsErrorText, settingsErrorText } from "../shared/settings-errors";
 import { MEMBER_ERRORS, PERMISSION_LABELS, ROLE_LABELS } from "./member-labels";
 
@@ -328,11 +329,7 @@ export function MemberForm({ scope, initial, units, onCreate, onUpdate, onDone }
           ))}
         </fieldset>
       )}
-      {error !== null && (
-        <p role="alert" className="text-sm text-destructive">
-          {error.message}
-        </p>
-      )}
+      {error !== null && <SettingsAlert error={error} />}
       {!locked && (
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onDone}>

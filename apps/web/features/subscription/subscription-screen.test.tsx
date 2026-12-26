@@ -1249,6 +1249,28 @@ describe("SubscriptionScreen — fluxos de negócio, zero cálculo e concorrênc
     expect(onRefreshShell).toHaveBeenCalledTimes(1);
   });
 
+  it("confirmação que chega com a página aberta atualiza a casca uma vez, sem comando novo", async () => {
+    const mock = createMockApi(makeFullView({ accountStatus: "read_only" }));
+    const onRefreshShell = vi.fn();
+    const { queryClient } = renderWithQuery(
+      <SubscriptionScreen
+        me={ownerMe(IDS.tenantA, IDS.unitA, "read_only")}
+        api={mock.api}
+        onRefreshShell={onRefreshShell}
+      />,
+    );
+    await screen.findByText("Resumo da assinatura");
+    // Mudança que não mexe na situação da conta não relê a casca.
+    mock.getView.mockResolvedValue(makeFullView({ accountStatus: "read_only", version: 5 }));
+    await queryClient.invalidateQueries();
+    expect(onRefreshShell).not.toHaveBeenCalled();
+    mock.getView.mockResolvedValue(makeFullView({ accountStatus: "active", version: 6 }));
+    await queryClient.invalidateQueries();
+    await waitFor(() => expect(onRefreshShell).toHaveBeenCalledTimes(1));
+    await queryClient.invalidateQueries();
+    expect(onRefreshShell).toHaveBeenCalledTimes(1);
+  });
+
   it("com um diálogo aberto, voltar à aba não relê a assinatura; com ele fechado, relê", async () => {
     const { api, getView, listInvoices } = createMockApi(makeFullView());
     renderWithQuery(<SubscriptionScreen me={ownerMe(IDS.tenantA, IDS.unitA)} api={api} />);

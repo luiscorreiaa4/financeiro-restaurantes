@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AliasesInput } from "../shared/aliases-input";
 import { ReadOnlyNotice } from "../shared/read-only-notice";
+import { SettingsAlert } from "../shared/settings-alert";
 import { type SettingsErrorText, settingsErrorText } from "../shared/settings-errors";
 import type { SettingsScope } from "../shared/use-settings";
 
@@ -213,11 +214,7 @@ export function UnitForm({
           ))}
         </select>
       </div>
-      {error !== null && (
-        <p role="alert" className="text-sm text-destructive">
-          {error.message}
-        </p>
-      )}
+      {error !== null && <SettingsAlert error={error} />}
       {!locked && (
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onDone}>
